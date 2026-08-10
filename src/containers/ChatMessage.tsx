@@ -12,6 +12,9 @@ import { useAui, useAuiState } from "@assistant-ui/store";
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
+import "katex/dist/katex.min.css";
 import {
   AgentTimeline,
   type TimelineEvent,
@@ -1275,7 +1278,8 @@ const ChatMessageContent = ({
             </pre>
           ) : (
             <ReactMarkdown
-              remarkPlugins={[remarkGfm, remarkBreaks]}
+              remarkPlugins={[remarkGfm, remarkBreaks, remarkMath]}
+              rehypePlugins={[rehypeKatex as any]}
               components={{
                 // Enhanced code block with file path detection
                 code({ inline, className, children, ...props }: any) {
@@ -1462,8 +1466,8 @@ const ChatMessageContent = ({
     );
   };
 
-  const handleCopyResponse = useCallback(async () => {
-    if (!children || typeof children !== "string") {
+  const handleCopyResponse = useCallback(async (text: string) => {
+    if (!text || typeof text !== "string") {
       return;
     }
 
@@ -1472,7 +1476,7 @@ const ChatMessageContent = ({
     }
 
     try {
-      const didCopy = await clipboard.writeText(children);
+      const didCopy = await clipboard.writeText(text);
 
       if (!didCopy) {
         throw new Error("Clipboard copy did not complete");
@@ -1488,9 +1492,11 @@ const ChatMessageContent = ({
       setResponseCopyStatus("idle");
       copyResponseTimeoutRef.current = null;
     }, 1200);
-  }, [children]);
+  }, []);
 
   const renderMessageActions = () => {
+    const responseText = typeof children === "string" ? children : "";
+    const hasResponseText = responseText.trim().length > 0;
     const copyButtonLabel =
       responseCopyStatus === "success"
         ? "Copied"
@@ -1498,14 +1504,71 @@ const ChatMessageContent = ({
           ? COPY_BUTTON_ERROR_LABEL
           : "Copy";
     const canRetry = typeof onRegenerateResponse === "function";
-    const canCopyResponse = typeof children === "string" && children.length > 0;
-    const hasResponseText = typeof children === "string" && children.trim().length > 0;
+    const canCopyResponse = responseText.length > 0;
     const modelDisplay = formatModelIdLabel(modelId);
     const usageDisplay = formatUsageLabel(usage);
+    const canShowStreamingActions = !isUserSubmitted && isActivelyStreaming && hasResponseText;
 
     const isFinalizedAssistantTurn =
       !isUserSubmitted &&
       (isComplete || (!isActivelyStreaming && !isLoading && hasResponseText));
+
+    if (canShowStreamingActions && canCopyResponse) {
+      const streamingCopyLabel =
+        responseCopyStatus === "success"
+          ? "Draft copied"
+          : responseCopyStatus === "error"
+            ? COPY_BUTTON_ERROR_LABEL
+            : "Copy draft";
+
+      return (
+        <div className="chat-message-actions chat-message-actions--streaming">
+          <span className="chat-message-streaming-indicator" role="status" aria-live="polite">
+            <span className="chat-message-streaming-dot" aria-hidden="true" />
+            <span className="chat-message-streaming-label">
+              {workingFunLabel ? `${workingFunLabel}` : "Streaming response"}
+            </span>
+          </span>
+          <button
+            className={`chat-message-action-button chat-message-action-button--labeled ${responseCopyStatus === "success"
+              ? "active"
+              : responseCopyStatus === "error"
+                ? "error"
+                : ""
+              }`.trim()}
+            type="button"
+            onClick={() => {
+              void handleCopyResponse(responseText);
+            }}
+            title={streamingCopyLabel}
+            aria-label={streamingCopyLabel}
+          >
+            <CopyIcon width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+            <span className="chat-message-action-label">Copy draft</span>
+          </button>
+          {modelDisplay ? (
+            <span
+              className="chat-message-model-used"
+              title={
+                modelDisplay.provider
+                  ? `${modelDisplay.model} · ${modelDisplay.provider}`
+                  : modelDisplay.model
+              }
+            >
+              <span className="chat-message-model-used-id">{modelDisplay.model}</span>
+              {modelDisplay.provider ? (
+                <span className="chat-message-model-provider">{modelDisplay.provider}</span>
+              ) : null}
+              {usageDisplay ? (
+                <span className="chat-message-model-usage" title={usageDisplay.title}>
+                  {usageDisplay.label}
+                </span>
+              ) : null}
+            </span>
+          ) : null}
+        </div>
+      );
+    }
 
     if (
       isFinalizedAssistantTurn &&
@@ -1518,8 +1581,8 @@ const ChatMessageContent = ({
               className="chat-message-action-button"
               type="button"
               onClick={onRegenerateResponse}
-              title="Retry"
-              aria-label="Retry"
+              title="Regenerate response (Cmd/Ctrl+Shift+R)"
+              aria-label="Regenerate response (Cmd/Ctrl+Shift+R)"
             >
               <Refresh width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
@@ -1533,11 +1596,13 @@ const ChatMessageContent = ({
                   : ""
                 }`.trim()}
               type="button"
-              onClick={handleCopyResponse}
-              title={copyButtonLabel}
-              aria-label={copyButtonLabel}
+              onClick={() => {
+                void handleCopyResponse(responseText);
+              }}
+              title={copyButtonLabel === "Copy" ? "Copy response" : copyButtonLabel}
+              aria-label={copyButtonLabel === "Copy" ? "Copy response" : copyButtonLabel}
             >
-              <Files width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+              <CopyIcon width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
           ) : null}
           {modelDisplay ? (
