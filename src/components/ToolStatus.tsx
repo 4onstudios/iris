@@ -3,11 +3,53 @@ import { CheckMark, CircleOutline, Warning } from "./icons";
 import { ICON_SIZE } from "../library/iconSizes";
 import "../styles/ToolStatus.css";
 
+type ToolStatusArgs = {
+  filePath?: string;
+  path?: string;
+  dirPath?: string;
+  startLine?: number;
+  endLine?: number;
+  includePattern?: string;
+  searchText?: string;
+  pattern?: string;
+  command?: string;
+};
+
+type ToolStatusResult = {
+  success?: boolean;
+  is_error?: boolean;
+  error?: unknown;
+  linesAdded?: number;
+  linesRemoved?: number;
+};
+
+type ToolStatusItem = {
+  name: string;
+  args?: ToolStatusArgs;
+  isExecuting?: boolean;
+  result?: ToolStatusResult;
+  status?: string;
+};
+
+type ToolStatusProps = {
+  toolName: string;
+  args?: ToolStatusArgs;
+  isExecuting?: boolean;
+  result?: ToolStatusResult;
+  status?: string;
+};
+
 /**
  * VS Code-style tool execution status indicator
  * Shows "✓ Reading file.js", "✓ Edited file.js", etc.
  */
-const ToolStatus = ({ toolName, args, isExecuting = true, result, status }) => {
+const ToolStatus = ({
+  toolName,
+  args,
+  isExecuting = true,
+  result,
+  status,
+}: ToolStatusProps) => {
   const normalizedStatus =
     typeof status === "string" ? status.toLowerCase() : null;
   const hasErrorResult =
@@ -30,7 +72,7 @@ const ToolStatus = ({ toolName, args, isExecuting = true, result, status }) => {
       case "read_file": {
         const lineRange =
           typeof args?.startLine === "number" && typeof args?.endLine === "number"
-            ? ` , lines ${args.startLine} to ${args.endLine}`
+            ? `, lines ${args.startLine} to ${args.endLine}`
             : "";
         return { action: "Read", file: `${baseName}${lineRange}`, detail: "" };
       }
@@ -126,7 +168,7 @@ const ToolStatus = ({ toolName, args, isExecuting = true, result, status }) => {
 /**
  * Component to show multiple tool executions in sequence with collapsible sections
  */
-export const ToolStatusGroup = ({ tools }) => {
+export const ToolStatusGroup = ({ tools }: { tools?: ToolStatusItem[] }) => {
   const [isExpanded, setIsExpanded] = useState(true);
 
   if (!tools || tools.length === 0) return null;
