@@ -87,7 +87,7 @@ type ChatRole = "user" | "assistant" | "system" | "tool";
 type ConversationMessage = {
   role: ChatRole;
   content: string;
-  continuationType?: "tool_results";
+  continuationType?: "tool_results" | "final_synthesis";
 };
 
 type MultimodalContentPart =
@@ -514,14 +514,17 @@ const sleep = (ms: number) =>
     setTimeout(resolve, ms);
   });
 
-const isToolResultsContinuationMessage = (
+const isSynthesisOnlyContinuationMessage = (
   message: ConversationMessage | undefined,
 ): boolean => {
   if (!message || message.role !== "user") {
     return false;
   }
 
-  return message.continuationType === "tool_results";
+  return (
+    message.continuationType === "tool_results" ||
+    message.continuationType === "final_synthesis"
+  );
 };
 
 const normalizeEnabledSkills = (input: unknown): string[] => {
@@ -1689,7 +1692,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       maxConversationMessages: MAX_CONVERSATION_MESSAGES,
       maxConversationMessageTokens: MAX_CONVERSATION_MESSAGE_TOKENS,
       continuationInstruction:
-        isToolResultsContinuationMessage(messages[messages.length - 1])
+        isSynthesisOnlyContinuationMessage(messages[messages.length - 1])
           ? "**IMPORTANT:** The tool results above contain the information needed to answer the user's question. Please analyze these results and provide a clear, detailed response that directly answers what the user asked. Do not request more tools unless absolutely necessary."
           : undefined,
     });
@@ -1737,9 +1740,9 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     // - If conversation history contains tool results, we want a TEXT RESPONSE, not more tools
     // - Otherwise, get tool calls and return them to frontend
 
-    // Check if last message contains tool results (indicates continuation after tool execution)
+    // Check whether the last message requires a synthesis-only continuation.
     const lastMessage = messages[messages.length - 1];
-    const hasToolResults = isToolResultsContinuationMessage(lastMessage);
+    const isSynthesisOnlyContinuation = isSynthesisOnlyContinuationMessage(lastMessage);
 
     // Extract any relevant options from the request body
     // Note: isWebWorkspace already declared at line 89
@@ -1799,8 +1802,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       ),
     };
 
-    // Tool-result continuations are synthesis-only turns.
-    if (hasToolResults) {
+    if (isSynthesisOnlyContinuation) {
       generateOptions.maxSteps = 1;
       generateOptions.toolChoice = "none";
     }
