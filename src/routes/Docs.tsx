@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState, type ComponentType } from "react";
+import React, { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { MDXProvider } from "@mdx-js/react";
 import { Sun, Moon, Auto } from "../components/icons";
@@ -53,6 +53,7 @@ import SettingsReferenceDoc from "../docs/15.settings-reference.mdx";
 import ExtensionsDoc from "../docs/16.extensions.mdx";
 import FaqDoc from "../docs/17.faq.mdx";
 import ReleaseNotesDoc from "../docs/18.release-notes.mdx";
+import { searchDocs, type SearchDocument } from "../docs/searchIndex";
 
 import "../styles/Docs.css";
 
@@ -271,7 +272,7 @@ const PAGE_HEADINGS: Record<string, TocEntry[]> = {
   ],
   "keyboard-shortcuts": [],
   "privacy-security": [
-    h2("What never leaves your machine"),
+    h2("What stays on your machine"),
     h2("What does leave your machine"),
     h2("API key storage"),
     h2("Analytics"),
@@ -280,6 +281,100 @@ const PAGE_HEADINGS: Record<string, TocEntry[]> = {
     h2("Open source"),
   ],
 };
+
+function DocsSearch({
+  open,
+  onClose,
+  documents,
+  onNavigate,
+}: {
+  open: boolean;
+  onClose: () => void;
+  documents: SearchDocument[];
+  onNavigate: (id: string) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const results = useMemo(() => searchDocs(query, documents).slice(0, 8), [query, documents]);
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    setActiveIndex(0);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, [open]);
+
+  useEffect(() => {
+    setActiveIndex((current) => Math.min(current, Math.max(results.length - 1, 0)));
+  }, [results.length]);
+
+  if (!open) return null;
+
+  function choose(id: string) {
+    onNavigate(id);
+    onClose();
+  }
+
+  function onKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Escape") {
+      onClose();
+    } else if (event.key === "ArrowDown" && results.length) {
+      event.preventDefault();
+      setActiveIndex((current) => (current + 1) % results.length);
+    } else if (event.key === "ArrowUp" && results.length) {
+      event.preventDefault();
+      setActiveIndex((current) => (current - 1 + results.length) % results.length);
+    } else if (event.key === "Enter" && results[activeIndex]) {
+      event.preventDefault();
+      choose(results[activeIndex].id);
+    }
+  }
+
+  return (
+    <div className="docs-search-backdrop" role="presentation" onMouseDown={onClose}>
+      <section
+        className="docs-search-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Search AIRIS documentation"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <div className="docs-search-input-wrap">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="11" cy="11" r="6" /><path d="m16 16 4 4" /></svg>
+          <input
+            ref={inputRef}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={onKeyDown}
+            placeholder="Search documentation…"
+            aria-label="Search documentation"
+          />
+          <kbd>Esc</kbd>
+        </div>
+        <div className="docs-search-results" role="listbox" aria-label="Search results">
+          {!query && <p className="docs-search-empty">Search pages, summaries, and section headings.</p>}
+          {query && !results.length && <p className="docs-search-empty">No documentation found for “{query}”.</p>}
+          {results.map((result, index) => (
+            <button
+              key={result.id}
+              type="button"
+              role="option"
+              aria-selected={index === activeIndex}
+              className={`docs-search-result${index === activeIndex ? " active" : ""}`}
+              onMouseEnter={() => setActiveIndex(index)}
+              onClick={() => choose(result.id)}
+            >
+              <span className="docs-search-result-title">{result.title}</span>
+              <span className="docs-search-result-description">{result.description}</span>
+            </button>
+          ))}
+        </div>
+        <footer className="docs-search-help"><span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span><span><kbd>↵</kbd> Open</span><span><kbd>Esc</kbd> Close</span></footer>
+      </section>
+    </div>
+  );
+}
 
 function getDocMeta(doc: ComponentType, fallback: DocMeta): DocMeta {
   return (doc as ComponentType & { meta?: DocMeta }).meta ?? fallback;
@@ -752,6 +847,7 @@ export default function Docs() {
   const navigate = useNavigate();
   const { theme, mode, cycle } = useDocsTheme();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
 
 
   const activeSection = useMemo(() => {
@@ -772,11 +868,34 @@ export default function Docs() {
     [activeSection],
   );
   const ActiveComponent = activeDoc.component as ComponentType<{ components?: typeof mdxComponents }>;
+  const searchDocuments = useMemo<SearchDocument[]>(
+    () => docsSections.map((doc) => ({
+      id: doc.id,
+      title: doc.meta.title,
+      description: doc.meta.description,
+      headings: (PAGE_HEADINGS[doc.id] ?? []).map((heading) => heading.text),
+    })),
+    [],
+  );
 
   // The document is the scroll container for Docs routes.
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, [activeSection]);
+
+  // This is deliberately scoped to Docs, so it does not affect the editor's
+  // own keyboard shortcuts. Cmd+K is standard for command-palette search.
+  useEffect(() => {
+    function onGlobalKeyDown(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSearchOpen(true);
+      }
+      if (event.key === "Escape") setSearchOpen(false);
+    }
+    window.addEventListener("keydown", onGlobalKeyDown);
+    return () => window.removeEventListener("keydown", onGlobalKeyDown);
+  }, []);
 
   function navigateTo(id: string) { navigate(`/docs/${id}`); }
   function toggleGroup(label: string) {
@@ -816,7 +935,13 @@ export default function Docs() {
 
       <main className="docs-content">
         <header className="docs-header">
-          <p className="docs-eyebrow">Documentation</p>
+          <div className="docs-header-topline">
+            <p className="docs-eyebrow">Documentation</p>
+            <button type="button" className="docs-search-trigger" onClick={() => setSearchOpen(true)}>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="11" cy="11" r="6" /><path d="m16 16 4 4" /></svg>
+              Search docs <kbd>{navigator.platform.includes("Mac") ? "⌘K" : "Ctrl K"}</kbd>
+            </button>
+          </div>
           <h1>{activeDoc.meta.title}</h1>
           <p>{activeDoc.meta.description}</p>
         </header>
@@ -842,6 +967,7 @@ export default function Docs() {
 
         <DocsFooter />
       </main>
+      <DocsSearch open={searchOpen} onClose={() => setSearchOpen(false)} documents={searchDocuments} onNavigate={navigateTo} />
     </div>
   );
 }

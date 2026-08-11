@@ -1,10 +1,4 @@
-/**
- * Starter building block for documentation search.
- *
- * This file does not render a search UI or choose a ranking strategy for you.
- * It gives a small, testable index and an intentionally simple baseline search
- * so you can understand the data flow before adding a dialog or fuzzy matcher.
- */
+
 export type SearchDocument = {
   id: string;
   title: string;
