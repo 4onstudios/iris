@@ -1749,11 +1749,12 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     // so the user-configured value is always honoured.
     const requestedMaxSteps = req.body.maxSteps;
     const defaultMaxSteps = modelProfile.maxStepsCapDesktop;
-    const hardCap = modelProfile.maxStepsCapDesktop;
+    const hardCap = 100;
     let maxSteps = Math.max(
       1,
       Math.min(hardCap, typeof requestedMaxSteps === "number" ? requestedMaxSteps : defaultMaxSteps),
     );
+    const maxToolCalls = maxSteps;
 
     // Cap completion tokens so providers don't bill for the model's full max
     // context window. Honors a per-request override, clamped to a safe range.
@@ -1771,9 +1772,17 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     const generateOptions = {
       maxSteps: maxSteps,
       maxOutputTokens,
+      toolChoice: "auto" as "auto" | "none" | "required",
+      toolCallConcurrency: 1,
+      stopWhen: ({ steps }: { steps: Array<{ toolCalls?: unknown[] }> }) =>
+        steps.reduce(
+          (total, step) => total + (Array.isArray(step.toolCalls) ? step.toolCalls.length : 0),
+          0,
+        ) >= maxToolCalls,
       requestContext: createAgentRequestContext(
         enabledSkills,
         {
+          toolCallBudget: { limit: maxToolCalls, admitted: 0 },
           workspaceRoot: workspacePath,
           isWebWorkspace,
           gitDetected,
@@ -1790,12 +1799,10 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       ),
     };
 
-    // If we have tool results, we want final text response without more tool calls
-    // Set maxSteps to 1 and disable tool usage to force text response
+    // Tool-result continuations are synthesis-only turns.
     if (hasToolResults) {
       generateOptions.maxSteps = 1;
-      // Mastra doesn't have a direct "no tools" option, but with maxSteps: 1
-      // and tool results in history, it should provide text response
+      generateOptions.toolChoice = "none";
     }
 
     if (req.body.stream) {
@@ -2105,6 +2112,24 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
         const finalText = await streamResult.text;
         const streamedToolCalls = await streamResult.toolCalls;
+        const streamSteps = await Promise.resolve(
+          (streamResult as unknown as {
+            steps?: Promise<Array<{ toolCalls?: unknown[] }>>;
+          }).steps,
+        ).catch(() => undefined);
+        const streamStepsUsed = Array.isArray(streamSteps) ? streamSteps.length : 0;
+        const streamToolCallsFromSteps = Array.isArray(streamSteps)
+          ? streamSteps.reduce(
+              (total, step) =>
+                total + (Array.isArray(step.toolCalls) ? step.toolCalls.length : 0),
+              0,
+            )
+          : undefined;
+        const streamLastStep = Array.isArray(streamSteps)
+          ? streamSteps[streamSteps.length - 1]
+          : undefined;
+        const streamLastStepHadToolCalls =
+          Array.isArray(streamLastStep?.toolCalls) && streamLastStep.toolCalls.length > 0;
         const streamUsageFromResult = normalizeTokenUsage(
           await Promise.resolve(
             (streamResult as unknown as { usage?: unknown }).usage,
@@ -2160,6 +2185,14 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             toolCallId: toolResult.toolCallId,
             status: resolveToolExecutionStatus(toolResult.result),
           }));
+        const streamToolCallsUsed =
+          typeof streamToolCallsFromSteps === "number"
+            ? streamToolCallsFromSteps
+            : normalizedStreamToolCalls.length + normalizedStreamExecutedResults.length;
+        const streamBudgetReached =
+          streamToolCallsUsed >= maxToolCalls &&
+          (streamLastStepHadToolCalls ||
+            (!Array.isArray(streamSteps) && normalizedStreamToolCalls.length > 0));
 
         const streamPendingConfirmations = normalizedStreamExecutedResults.filter(
           (toolResult) =>
@@ -2187,6 +2220,9 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             pendingToolCalls: normalizedStreamToolCalls.length,
             suspendedTools: streamedSuspendedTools.length,
             pendingConfirmations: streamPendingConfirmations.length,
+            stepsUsed: streamStepsUsed,
+            toolCallsUsed: streamToolCallsUsed,
+            budgetReached: streamBudgetReached,
           },
         );
         writeEvent("lifecycle", {
@@ -2208,9 +2244,11 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           model: modelId,
           autoFixAttempted: false,
           autoFixFailureCount: 0,
-          maxStepsReached: false,
-          stepsUsed: 0,
+          maxStepsReached: streamBudgetReached,
+          stepsUsed: streamStepsUsed,
           maxSteps: maxSteps,
+          toolCallsUsed: streamToolCallsUsed,
+          maxToolCalls,
           usage: streamTokenUsage,
           ...(buildTokenUsageDebug({ mode: "stream", source: streamUsageSource })
             ? {
@@ -2941,9 +2979,15 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       });
     }
 
-    // Check if max steps was reached
+    const toolCallsUsed = result.steps?.reduce(
+      (total, step) => total + (Array.isArray(step.toolCalls) ? step.toolCalls.length : 0),
+      0,
+    ) ?? normalizedToolCalls.length + normalizedExecutedToolResults.length;
+
+    // Tool-call budget should only be considered exhausted when we still
+    // have pending tool calls to execute.
     const maxStepsReached =
-      stepsCount >= effectiveMaxSteps && normalizedToolCalls.length > 0;
+      toolCallsUsed >= maxToolCalls && normalizedToolCalls.length > 0;
 
     let completionState: RunLifecycleState = "succeeded";
     let completionStopReason: RunStopReason = "completed";
@@ -2956,6 +3000,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
     await persistLifecycle(completionState, completionStopReason, "response_ready", {
       stepsUsed: stepsCount,
+      toolCallsUsed,
       maxSteps: effectiveMaxSteps,
       pendingToolCalls: normalizedToolCalls.length,
       reflectionStopReason,
@@ -2988,6 +3033,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         : {}),
       maxStepsReached: maxStepsReached, // Indicate if max steps was reached
       stepsUsed: stepsCount,
+      toolCallsUsed,
       maxSteps: effectiveMaxSteps,
     });
   } catch (error) {

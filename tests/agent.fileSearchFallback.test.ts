@@ -112,6 +112,49 @@ describe("agent file tool terminal fallback", () => {
     expect(result.totalLines).toBe(5);
   });
 
+  it("chunks large text reads and returns the next line range", async () => {
+    const targetPath = path.join(tempRoot, "large.txt");
+    await fs.writeFile(
+      targetPath,
+      Array.from({ length: 1200 }, (_, index) => `line ${index + 1}`).join("\n"),
+      "utf8",
+    );
+
+    const firstChunk = await readFileToolExecute({
+      filePath: targetPath,
+      parseWithKnowledgeGraph: false,
+    });
+
+    expect(firstChunk.success).toBe(true);
+    if (!firstChunk.success || !("content" in firstChunk)) {
+      throw new Error("Expected successful chunked read result");
+    }
+
+    expect(firstChunk.content.split("\n")).toHaveLength(500);
+    expect(firstChunk.startLine).toBe(1);
+    expect(firstChunk.endLine).toBe(500);
+    expect(firstChunk.totalLines).toBe(1200);
+    expect(firstChunk.hasMore).toBe(true);
+    expect(firstChunk.nextStartLine).toBe(501);
+    expect(firstChunk.nextEndLine).toBe(1000);
+
+    const secondChunk = await readFileToolExecute({
+      filePath: targetPath,
+      parseWithKnowledgeGraph: false,
+      startLine: firstChunk.nextStartLine,
+      endLine: 1200,
+    });
+
+    expect(secondChunk.success).toBe(true);
+    if (!secondChunk.success || !("content" in secondChunk)) {
+      throw new Error("Expected successful continuation read result");
+    }
+
+    expect(secondChunk.startLine).toBe(501);
+    expect(secondChunk.endLine).toBe(1000);
+    expect(secondChunk.nextStartLine).toBe(1001);
+  });
+
   it("requires both startLine and endLine for readFile", async () => {
     const targetPath = path.join(tempRoot, "slice.txt");
     await fs.writeFile(targetPath, "line one\nline two\n", "utf8");

@@ -418,4 +418,65 @@ describe("runConversationLoop", () => {
       ]),
     );
   });
+
+  it("requests exactly one max-budget synthesis continuation and returns the final answer", async () => {
+    (global.fetch as jest.Mock)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: {
+          get: jest.fn(() => "application/json"),
+        },
+        json: jest.fn().mockResolvedValue({
+          success: true,
+          response: "Exploration budget reached after tool execution.",
+          toolCalls: [],
+          executedToolResults: [
+            {
+              name: "readFile",
+              args: { filePath: "README.md" },
+              result: { success: true, output: "README content" },
+              status: "completed",
+            },
+          ],
+          maxStepsReached: true,
+          stepsUsed: 1,
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: {
+          get: jest.fn(() => "application/json"),
+        },
+        json: jest.fn().mockResolvedValue({
+          success: true,
+          response: "Final synthesized answer from collected tool results.",
+          toolCalls: [],
+          executedToolResults: [],
+          maxStepsReached: false,
+          stepsUsed: 1,
+        }),
+      });
+
+    const { params } = createParams();
+    const result = await runConversationLoop(params as any);
+
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({
+      success: true,
+      response: "Final synthesized answer from collected tool results.",
+      waitingForUserInput: false,
+    });
+
+    const secondCall = (global.fetch as jest.Mock).mock.calls[1];
+    const secondBody = JSON.parse(String(secondCall?.[1]?.body || "{}"));
+    const continuationMessages = (secondBody.conversationHistory || []).filter(
+      (msg: any) => msg?.role === "user" && msg?.continuationType === "tool_results",
+    );
+
+    expect(continuationMessages).toHaveLength(1);
+    expect(continuationMessages[0].content).toContain("Tool execution results:");
+    expect(continuationMessages[0].content).toContain("Tool: readFile");
+  });
 });

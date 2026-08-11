@@ -77,6 +77,10 @@ import { RequestContext } from "@mastra/core/request-context";
 import type { McpServerConfig } from "../library/mcpSettings";
 import type { TerminalAutoApproveRules } from "../library/terminalAutoApproveSettings";
 import { buildMcpTools, generateMcpToolsDocs } from "./tools/mcpTools";
+import {
+  enforceToolCallBudgetForTools,
+  type ToolCallBudget,
+} from "./utils/toolCallBudget";
 
 type AgentFactoryOptions = {
   id?: string;
@@ -104,6 +108,7 @@ type AgentFactoryOptions = {
 
 type AgentRequestContextValues = {
   enabledSkills?: string[];
+  toolCallBudget?: ToolCallBudget;
   workspaceRoot?: string;
   isWebWorkspace?: boolean;
   gitDetected?: boolean;
@@ -1913,7 +1918,7 @@ User: "Fix the error in server.js"
 
     model: getModel(modelId),
     workspace,
-    tools: {
+    tools: enforceToolCallBudgetForTools({
       readFile: wrappedReadFile,
       searchFiles: wrappedSearchFiles,
       writeFile: wrappedWriteFile,
@@ -1952,7 +1957,7 @@ User: "Fix the error in server.js"
       //for web search
       webSearch: wrappedWebSearch,
       ...mcpTools,
-    },
+    }),
 
     // Add memory for conversation context with token-aware budgeting.
     // TokenLimiterProcessor moved to inputProcessors (new Mastra API).

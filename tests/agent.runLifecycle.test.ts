@@ -14,6 +14,14 @@ const runStorePath = path.join(
 );
 process.env.IRIS_AGENT_RUNS_DB_PATH = runStorePath;
 
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const {
+  safePersistRunLifecycleEvent,
+  requestRunCancellation,
+  getRunSnapshot,
+  listRunEvents,
+} = require("../api/data/runStore");
+
 jest.mock("../api/core/agent/index", () => ({
   createCodingAgent: (...args: unknown[]) => mockCreateCodingAgent(...args),
   createAgentRequestContext: jest.fn((enabledSkills?: string[]) => ({ enabledSkills })),
@@ -366,6 +374,68 @@ describe("agent run lifecycle APIs", () => {
       }
 
       await stopServer(server);
+    }
+  });
+
+  it("persists overlapping lifecycle and cancellation writes without transaction errors", async () => {
+    const runId = `run-concurrent-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+    await safePersistRunLifecycleEvent({
+      runId,
+      lifecycleState: "queued",
+      stopReason: "none",
+      eventType: "request_received",
+      payload: { phase: "seed" },
+      objective: "concurrency test",
+      workspacePath: "/tmp/run-lifecycle",
+      modelId: "gpt-4o",
+    });
+
+    const overlappingLifecycleWrites = Array.from({ length: 12 }, (_, index) =>
+      safePersistRunLifecycleEvent({
+        runId,
+        lifecycleState: "running",
+        stopReason: "none",
+        eventType: `concurrent_write_${index}`,
+        payload: { index },
+      }),
+    );
+
+    const overlappingCancellationWrites = Array.from({ length: 6 }, () =>
+      requestRunCancellation(runId),
+    );
+
+    await expect(
+      Promise.all([...overlappingLifecycleWrites, ...overlappingCancellationWrites]),
+    ).resolves.toBeTruthy();
+
+    await safePersistRunLifecycleEvent({
+      runId,
+      lifecycleState: "succeeded",
+      stopReason: "completed",
+      eventType: "response_ready",
+      payload: { phase: "finalize" },
+    });
+
+    const snapshot = await getRunSnapshot(runId);
+    expect(snapshot).toBeTruthy();
+    expect(snapshot.run).toMatchObject({
+      run_id: runId,
+      stop_reason: "completed",
+      cancel_requested: 1,
+    });
+
+    const events = await listRunEvents(runId, 0, 200);
+    expect(events.length).toBe(14);
+    expect(events.map((event: { sequence: number }) => event.sequence)).toEqual(
+      Array.from({ length: 14 }, (_, index) => index + 1),
+    );
+
+    const eventTypes = events.map((event: { event_type: string }) => event.event_type);
+    expect(eventTypes[0]).toBe("request_received");
+    expect(eventTypes[eventTypes.length - 1]).toBe("response_ready");
+    for (let index = 0; index < 12; index += 1) {
+      expect(eventTypes).toContain(`concurrent_write_${index}`);
     }
   });
 });

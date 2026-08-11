@@ -57,6 +57,17 @@ const RUN_STORE_DB_PATH =
 
 let runStorePromise: Promise<SqliteDatabase> | null = null;
 
+// Serialize all write operations so concurrent calls never overlap on one SQLite connection.
+let writeQueue: Promise<unknown> = Promise.resolve();
+const enqueueWrite = <T>(fn: () => Promise<T>): Promise<T> => {
+  const next = writeQueue.then(fn, fn);
+  writeQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+};
+
 const initializeRunStore = async (): Promise<SqliteDatabase> => {
   await fs.mkdir(path.dirname(RUN_STORE_DB_PATH), { recursive: true });
   const db = await open({
@@ -139,6 +150,7 @@ const persistRunLifecycleEvent = async (params: {
   workspacePath?: string;
   modelId?: string;
 }): Promise<void> => {
+  return enqueueWrite(async () => {
   const db = await getRunStore();
 
   await db.exec("BEGIN IMMEDIATE TRANSACTION;");
@@ -194,6 +206,7 @@ const persistRunLifecycleEvent = async (params: {
     await db.exec("ROLLBACK;");
     throw error;
   }
+  });
 };
 
 export const safePersistRunLifecycleEvent = async (
@@ -208,19 +221,21 @@ export const safePersistRunLifecycleEvent = async (
 };
 
 export const requestRunCancellation = async (runId: string): Promise<boolean> => {
-  const db = await getRunStore();
-  const result = await db.run(
-    `
-      UPDATE agent_runs
-      SET cancel_requested = 1,
-          cancel_requested_at = CURRENT_TIMESTAMP,
-          updated_at = CURRENT_TIMESTAMP
-      WHERE run_id = ?
-    `,
-    runId,
-  );
+  return enqueueWrite(async () => {
+    const db = await getRunStore();
+    const result = await db.run(
+      `
+        UPDATE agent_runs
+        SET cancel_requested = 1,
+            cancel_requested_at = CURRENT_TIMESTAMP,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE run_id = ?
+      `,
+      runId,
+    );
 
-  return typeof result?.changes === "number" && result.changes > 0;
+    return typeof result?.changes === "number" && result.changes > 0;
+  });
 };
 
 export const isRunCancellationRequested = async (runId: string): Promise<boolean> => {
@@ -234,31 +249,35 @@ export const isRunCancellationRequested = async (runId: string): Promise<boolean
 };
 
 export const clearRunCancellationRequest = async (runId: string): Promise<void> => {
-  const db = await getRunStore();
-  await db.run(
-    `
-      UPDATE agent_runs
-      SET cancel_requested = 0,
-          cancel_requested_at = NULL,
-          updated_at = CURRENT_TIMESTAMP
-      WHERE run_id = ?
-    `,
-    runId,
-  );
+  return enqueueWrite(async () => {
+    const db = await getRunStore();
+    await db.run(
+      `
+        UPDATE agent_runs
+        SET cancel_requested = 0,
+            cancel_requested_at = NULL,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE run_id = ?
+      `,
+      runId,
+    );
+  });
 };
 
 const deleteRunData = async (runId: string): Promise<void> => {
-  const db = await getRunStore();
-  await db.exec("BEGIN IMMEDIATE TRANSACTION;");
+  return enqueueWrite(async () => {
+    const db = await getRunStore();
+    await db.exec("BEGIN IMMEDIATE TRANSACTION;");
 
-  try {
-    await db.run("DELETE FROM agent_run_checkpoints WHERE run_id = ?", runId);
-    await db.run("DELETE FROM agent_runs WHERE run_id = ?", runId);
-    await db.exec("COMMIT;");
-  } catch (error) {
-    await db.exec("ROLLBACK;");
-    throw error;
-  }
+    try {
+      await db.run("DELETE FROM agent_run_checkpoints WHERE run_id = ?", runId);
+      await db.run("DELETE FROM agent_runs WHERE run_id = ?", runId);
+      await db.exec("COMMIT;");
+    } catch (error) {
+      await db.exec("ROLLBACK;");
+      throw error;
+    }
+  });
 };
 
 export const deleteRunDataBatch = async (runIds: string[]): Promise<void> => {

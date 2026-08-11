@@ -2,10 +2,15 @@ import express from "express";
 import http from "http";
 
 const mockCreateCodingAgent = jest.fn();
+const mockCreateAgentRequestContext = jest.fn((enabledSkills?: string[], requestValues?: Record<string, unknown>) => ({
+  enabledSkills,
+  ...requestValues,
+}));
 
 jest.mock("../api/core/agent/index", () => ({
   createCodingAgent: (...args: unknown[]) => mockCreateCodingAgent(...args),
-  createAgentRequestContext: jest.fn((enabledSkills?: string[]) => ({ enabledSkills })),
+  createAgentRequestContext: (...args: Parameters<typeof mockCreateAgentRequestContext>) =>
+    mockCreateAgentRequestContext(...args),
   getSkillsList: jest.fn(async () => []),
 }));
 
@@ -173,6 +178,7 @@ const createMockFullStream = (chunks: Array<Record<string, unknown>>) => {
 describe("agent chat streaming", () => {
   beforeEach(() => {
     mockCreateCodingAgent.mockReset();
+    mockCreateAgentRequestContext.mockClear();
 
     mockCreateCodingAgent.mockResolvedValue({
       generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
@@ -230,7 +236,7 @@ describe("agent chat streaming", () => {
     }
   }, 30000);
 
-  it("streams tool_call and tool_result events before done", async () => {
+  it("marks the budget reached when stopWhen halts after the last allowed tool", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
       generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
       stream: jest.fn(async () => ({
@@ -259,6 +265,11 @@ describe("agent chat streaming", () => {
         ]),
         text: Promise.resolve("Done."),
         toolCalls: Promise.resolve([]),
+        steps: Promise.resolve([
+          {
+            toolCalls: [{ toolName: "read_file" }],
+          },
+        ]),
       })),
     });
 
@@ -271,6 +282,7 @@ describe("agent chat streaming", () => {
         workspaceRoot: "/tmp/stream-tools",
         isTauri: false,
         stream: true,
+        maxSteps: 1,
       });
 
       expect(response.status).toBe(200);
@@ -288,6 +300,16 @@ describe("agent chat streaming", () => {
 
       expect(response.body).toContain("read_file");
       expect(response.body).toContain("call_1");
+      expect(response.body).toContain('"maxStepsReached":true');
+      expect(response.body).toContain('"stepsUsed":1');
+      expect(response.body).toContain('"toolCallsUsed":1');
+
+      expect(mockCreateAgentRequestContext).toHaveBeenCalledWith(
+        [],
+        expect.objectContaining({
+          toolCallBudget: { limit: 1, admitted: 0 },
+        }),
+      );
 
       const doneChunk = response.body
         .split("\n\n")
@@ -310,6 +332,67 @@ describe("agent chat streaming", () => {
           status: "completed",
         },
       ]);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
+  it("does not mark maxStepsReached when only a final text step exceeds step count", async () => {
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "src/containers/ChatBot.tsx" },
+              toolCallId: "call_1",
+            },
+          },
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "src/containers/ChatBot.tsx" },
+              toolCallId: "call_1",
+              result: { success: true },
+            },
+          },
+          {
+            type: "text-delta",
+            payload: { text: "Final answer." },
+          },
+        ]),
+        text: Promise.resolve("Final answer."),
+        toolCalls: Promise.resolve([]),
+        steps: Promise.resolve([
+          {
+            toolCalls: [{ toolName: "read_file" }],
+          },
+          {
+            toolCalls: [],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "run tool then answer",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-tools-final-step",
+        isTauri: false,
+        stream: true,
+        maxSteps: 1,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toContain('"stepsUsed":2');
+      expect(response.body).toContain('"toolCallsUsed":1');
+      expect(response.body).toContain('"maxStepsReached":false');
     } finally {
       await stopServer(server);
     }
