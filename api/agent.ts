@@ -1754,6 +1754,12 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       1,
       Math.min(hardCap, typeof requestedMaxSteps === "number" ? requestedMaxSteps : defaultMaxSteps),
     );
+    const maxToolCalls = asPositiveInt(
+      process.env.IRIS_AGENT_MAX_TOOL_CALLS,
+      Math.min(20, maxSteps),
+      4,
+      100,
+    );
 
     // Cap completion tokens so providers don't bill for the model's full max
     // context window. Honors a per-request override, clamped to a safe range.
@@ -1771,6 +1777,12 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     const generateOptions = {
       maxSteps: maxSteps,
       maxOutputTokens,
+      toolChoice: "auto" as "auto" | "none" | "required",
+      stopWhen: ({ steps }: { steps: Array<{ toolCalls?: unknown[] }> }) =>
+        steps.reduce(
+          (total, step) => total + (Array.isArray(step.toolCalls) ? step.toolCalls.length : 0),
+          0,
+        ) >= maxToolCalls,
       requestContext: createAgentRequestContext(
         enabledSkills,
         {
@@ -1790,12 +1802,10 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       ),
     };
 
-    // If we have tool results, we want final text response without more tool calls
-    // Set maxSteps to 1 and disable tool usage to force text response
+    // Tool-result continuations are synthesis-only turns.
     if (hasToolResults) {
       generateOptions.maxSteps = 1;
-      // Mastra doesn't have a direct "no tools" option, but with maxSteps: 1
-      // and tool results in history, it should provide text response
+      generateOptions.toolChoice = "none";
     }
 
     if (req.body.stream) {
@@ -2105,6 +2115,21 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
         const finalText = await streamResult.text;
         const streamedToolCalls = await streamResult.toolCalls;
+        const streamSteps = await Promise.resolve(
+          (streamResult as unknown as {
+            steps?: Promise<Array<{ toolCalls?: unknown[] }>>;
+          }).steps,
+        ).catch(() => undefined);
+        const streamStepsUsed = Array.isArray(streamSteps) ? streamSteps.length : 0;
+        const streamToolCallsUsed = Array.isArray(streamSteps)
+          ? streamSteps.reduce(
+              (total, step) =>
+                total + (Array.isArray(step.toolCalls) ? step.toolCalls.length : 0),
+              0,
+            )
+          : streamedPendingToolCalls.length;
+        const streamBudgetReached =
+          streamStepsUsed >= maxSteps || streamToolCallsUsed >= maxToolCalls;
         const streamUsageFromResult = normalizeTokenUsage(
           await Promise.resolve(
             (streamResult as unknown as { usage?: unknown }).usage,
@@ -2187,6 +2212,9 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             pendingToolCalls: normalizedStreamToolCalls.length,
             suspendedTools: streamedSuspendedTools.length,
             pendingConfirmations: streamPendingConfirmations.length,
+            stepsUsed: streamStepsUsed,
+            toolCallsUsed: streamToolCallsUsed,
+            budgetReached: streamBudgetReached,
           },
         );
         writeEvent("lifecycle", {
@@ -2208,9 +2236,11 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           model: modelId,
           autoFixAttempted: false,
           autoFixFailureCount: 0,
-          maxStepsReached: false,
-          stepsUsed: 0,
+          maxStepsReached: streamBudgetReached,
+          stepsUsed: streamStepsUsed,
           maxSteps: maxSteps,
+          toolCallsUsed: streamToolCallsUsed,
+          maxToolCalls,
           usage: streamTokenUsage,
           ...(buildTokenUsageDebug({ mode: "stream", source: streamUsageSource })
             ? {

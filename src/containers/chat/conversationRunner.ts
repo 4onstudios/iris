@@ -20,6 +20,7 @@ import {
 import { orchestrateAgentSseStream } from "./streamOrchestrator";
 import { accumulateContextFromToolResults } from "./contextAccumulator";
 import {
+  appendToolResultsToConversation,
   extractToolResultsFromConversation,
 } from "./conversationHelpers";
 import {
@@ -333,6 +334,7 @@ export async function runConversationLoop<T extends AnyRecord>({
   let toolResultIterations = 0;
   let emptyPostToolResponseRetries = 0;
   let streamRecoveryContinuationAttempts = 0;
+  let maxStepsSynthesisAttempts = 0;
   let lastAIResponse = "";
   let latestUsage: AnyRecord | undefined;
   const allExecutedToolResults: ChatToolResult[] = [];
@@ -1011,11 +1013,26 @@ export async function runConversationLoop<T extends AnyRecord>({
         );
       }
 
-      if (maxStepsReached && toolCalls.length > 0) {
-        console.log("⚠️ Max steps reached with pending tool calls");
+      if (maxStepsReached && normalizedExecutedToolResults.length > 0) {
+        console.log("⚠️ Agent exploration budget reached");
 
         if (aiResponse && aiResponse.trim().length > 0) {
           lastAIResponse = aiResponse;
+        }
+
+        if (maxStepsSynthesisAttempts < 1 && allExecutedToolResults.length > 0) {
+          maxStepsSynthesisAttempts += 1;
+          conversationMessages.push({
+            role: "assistant",
+            content: aiResponse,
+            toolCalls: [],
+          });
+          appendToolResultsToConversation(
+            conversationMessages,
+            allExecutedToolResults,
+          );
+          console.warn("⚠️ Step limit reached. Requesting one final-answer synthesis turn.");
+          continue;
         }
 
         return buildMaxStepsBranchResult({

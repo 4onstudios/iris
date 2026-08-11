@@ -259,6 +259,11 @@ describe("agent chat streaming", () => {
         ]),
         text: Promise.resolve("Done."),
         toolCalls: Promise.resolve([]),
+        steps: Promise.resolve([
+          {
+            toolCalls: [{ toolName: "read_file" }],
+          },
+        ]),
       })),
     });
 
@@ -271,6 +276,7 @@ describe("agent chat streaming", () => {
         workspaceRoot: "/tmp/stream-tools",
         isTauri: false,
         stream: true,
+        maxSteps: 1,
       });
 
       expect(response.status).toBe(200);
@@ -288,6 +294,8 @@ describe("agent chat streaming", () => {
 
       expect(response.body).toContain("read_file");
       expect(response.body).toContain("call_1");
+      expect(response.body).toContain('"maxStepsReached":true');
+      expect(response.body).toContain('"stepsUsed":1');
 
       const doneChunk = response.body
         .split("\n\n")

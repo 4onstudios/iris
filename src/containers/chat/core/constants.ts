@@ -10,7 +10,7 @@ export const CHAT_EDITING_REVEAL_NEXT_CHANGE_SETTING_KEY =
   "settings.chat.editing.revealNextChangeOnResolve";
 
 export const ACTION_REQUEST_PATTERN =
-  /\b(work on|edit|fix|update|change|refactor|add to|modify|debug|improve|implement in|create in|build)\b/i;
+  /\b(work on|edit|fix|update|change|refactor|add to|modify|debug|improve|implement in|create in|build|investigate|analyse|analyze|explore|research|review|examine|audit|explain)\b/i;
 
 export const CHOICE_PROMPT_PATTERN =
   /which (one|file|option|index)/i;
