@@ -56,6 +56,28 @@ describe("chatbot stream reducer", () => {
     expect(next.streamedToolResults[0].status).toBe("pending_confirmation");
   });
 
+  it("strips raw <tool_call> XML that GLM-style models leak into text deltas", () => {
+    const initial = createInitialStreamReducerState();
+
+    const withLeak = applyStreamEventToState(initial, {
+      type: "text_delta",
+      text: 'Let me search.<tool_call>grepSearch({"pattern":"complex"})',
+    });
+    expect(withLeak.answerText).toBe("Let me search.");
+
+    const withClosed = applyStreamEventToState(withLeak, {
+      type: "text_delta",
+      text: '<tool_call>grepSearch({"q":"x"})</tool_call> Done.',
+    });
+    expect(withClosed.answerText).toBe("Let me search.Done.");
+
+    const cleanDelta = applyStreamEventToState(withClosed, {
+      type: "text_delta",
+      text: " Final word.",
+    });
+    expect(cleanDelta.answerText).toBe("Let me search.Done. Final word.");
+  });
+
   it("preserves pending_confirmation status from wrapped result payload", () => {
     const initial = createInitialStreamReducerState();
 

@@ -75,6 +75,14 @@ const getThoughtStepsForState = (state: StreamReducerState): string[] => {
   return steps;
 };
 
+// Some models (e.g. GLM, Qwen-style) leak tool invocations as raw XML in text deltas.
+const TOOL_CALL_XML_RE = /<tool_call>[\s\S]*?(?:<\/tool_call>|$)/g;
+const stripRawToolCallXml = (text: string): string => {
+  const stripped = text.replace(TOOL_CALL_XML_RE, "");
+  // Only trim leading whitespace when something was removed to avoid stripping intentional spaces.
+  return stripped.length < text.length ? stripped.trimStart() : stripped;
+};
+
 export const applyStreamEventToState = (
   state: StreamReducerState,
   event:
@@ -95,9 +103,11 @@ export const applyStreamEventToState = (
   }
 
   if (event.type === "text_delta") {
+    const clean = stripRawToolCallXml(event.text);
+    if (!clean) return state;
     return {
       ...state,
-      answerText: `${state.answerText}${event.text}`,
+      answerText: `${state.answerText}${clean}`,
     };
   }
 
