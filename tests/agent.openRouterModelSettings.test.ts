@@ -15,4 +15,14 @@ describe("resolveOpenRouterModelSettings", () => {
   it("does not change other OpenRouter models", () => {
     expect(resolveOpenRouterModelSettings("openai/gpt-5.3-codex")).toBeUndefined();
   });
+
+  it("routes GLM-5 to native z-ai endpoint and requires standard tool format", () => {
+    expect(resolveOpenRouterModelSettings("z-ai/glm-5")).toEqual({
+      provider: {
+        order: ["z-ai"],
+        allow_fallbacks: false,
+        require_parameters: true,
+      },
+    });
+  });
 });
