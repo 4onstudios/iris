@@ -4055,6 +4055,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             onPrefill={handleTodoPrefill}
           />
         ) : null}
+        {composerSessionActive ? (
+          <div className="chatbot-streaming-bar" role="status" aria-live="polite">
+            <span className="chat-message-streaming-dot" aria-hidden="true" />
+            <span className="chatbot-streaming-bar-label">Generating response</span>
+          </div>
+        ) : null}
         <TextField
           onSubmit={handleComposerSubmit}
           value={composerValue}

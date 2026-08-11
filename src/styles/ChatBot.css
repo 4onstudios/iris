@@ -996,6 +996,29 @@
 }
 
 
+.chatbot-streaming-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    margin-bottom: 6px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--color-primary) 40%, var(--color-border) 60%);
+    background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+    color: var(--color-text-secondary);
+    font-size: var(--app-ui-small-font-size);
+    font-weight: 600;
+    line-height: 1;
+    width: fit-content;
+}
+
+.chatbot-streaming-bar-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .chatbot-composer {
     margin-top: 0 !important;
     width: calc(100% + 24px);

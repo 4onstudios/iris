@@ -1507,68 +1507,11 @@ const ChatMessageContent = ({
     const canCopyResponse = responseText.length > 0;
     const modelDisplay = formatModelIdLabel(modelId);
     const usageDisplay = formatUsageLabel(usage);
-    const canShowStreamingActions = !isUserSubmitted && isActivelyStreaming && hasResponseText;
-
     const isFinalizedAssistantTurn =
       !isUserSubmitted &&
       (isComplete || (!isActivelyStreaming && !isLoading && hasResponseText));
 
-    if (canShowStreamingActions && canCopyResponse) {
-      const streamingCopyLabel =
-        responseCopyStatus === "success"
-          ? "Draft copied"
-          : responseCopyStatus === "error"
-            ? COPY_BUTTON_ERROR_LABEL
-            : "Copy draft";
 
-      return (
-        <div className="chat-message-actions chat-message-actions--streaming">
-          <span className="chat-message-streaming-indicator" role="status" aria-live="polite">
-            <span className="chat-message-streaming-dot" aria-hidden="true" />
-            <span className="chat-message-streaming-label">
-              {workingFunLabel ? `${workingFunLabel}` : "Streaming response"}
-            </span>
-          </span>
-          <button
-            className={`chat-message-action-button chat-message-action-button--labeled ${responseCopyStatus === "success"
-              ? "active"
-              : responseCopyStatus === "error"
-                ? "error"
-                : ""
-              }`.trim()}
-            type="button"
-            onClick={() => {
-              void handleCopyResponse(responseText);
-            }}
-            title={streamingCopyLabel}
-            aria-label={streamingCopyLabel}
-          >
-            <CopyIcon width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-            <span className="chat-message-action-label">Copy draft</span>
-          </button>
-          {modelDisplay ? (
-            <span
-              className="chat-message-model-used"
-              title={
-                modelDisplay.provider
-                  ? `${modelDisplay.model} · ${modelDisplay.provider}`
-                  : modelDisplay.model
-              }
-            >
-              <span className="chat-message-model-used-id">{modelDisplay.model}</span>
-              {modelDisplay.provider ? (
-                <span className="chat-message-model-provider">{modelDisplay.provider}</span>
-              ) : null}
-              {usageDisplay ? (
-                <span className="chat-message-model-usage" title={usageDisplay.title}>
-                  {usageDisplay.label}
-                </span>
-              ) : null}
-            </span>
-          ) : null}
-        </div>
-      );
-    }
 
     if (
       isFinalizedAssistantTurn &&
