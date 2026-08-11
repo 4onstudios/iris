@@ -30,7 +30,7 @@ const ToolStatus = ({ toolName, args, isExecuting = true, result, status }) => {
       case "read_file": {
         const lineRange =
           typeof args?.startLine === "number" && typeof args?.endLine === "number"
-            ? ` ${args.startLine} – ${args.endLine}`
+            ? ` , lines ${args.startLine} to ${args.endLine}`
             : "";
         return { action: "Read", file: `${baseName}${lineRange}`, detail: "" };
       }

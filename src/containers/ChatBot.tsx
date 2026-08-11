@@ -351,7 +351,7 @@ const toolDetailFromArgs = (name: string, args: AnyRecord | undefined): string |
       typeof args?.startLine === "number" &&
       typeof args?.endLine === "number"
     ) {
-      return `${base} ${args.startLine} – ${args.endLine}`;
+      return `${base} , lines ${args.startLine} to ${args.endLine}`;
     }
     return base;
   }
