@@ -835,8 +835,8 @@
     margin-right: 0;
     padding-left: 24px;
     padding-right: 24px;
-    padding-top: 8px;
-    padding-bottom: 14px;
+    padding-top: 6px;
+    padding-bottom: 10px;
     z-index: 100;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
@@ -922,8 +922,8 @@
     margin-bottom: 0;
     padding-left: 14px;
     padding-right: 20px;
-    padding-top: 8px;
-    padding-bottom: 6px;
+    padding-top: 6px;
+    padding-bottom: 4px;
     width: 100%;
     flex: 1;
     min-height: 0;
@@ -956,6 +956,8 @@
         padding-bottom: 8px;
     }
     #messages .chatbot-virtuoso-item {
+        width: 100%;
+        max-width: 100%;
         padding-right: 8px;
     }
 }

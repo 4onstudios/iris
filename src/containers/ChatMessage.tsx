@@ -1259,7 +1259,14 @@ const ChatMessageContent = ({
         ) : null}
         <div className="markdown-body">
           {isUserSubmitted ? (
-            <p className="chat-user-message-text">{renderedMessageContent}</p>
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm, remarkBreaks]}
+              components={{
+                p: ({ children }) => <p className="chat-user-message-text">{children}</p>,
+              }}
+            >
+              {renderedMessageContent}
+            </ReactMarkdown>
           ) : shouldUsePlainStreamingRender ? (
             <pre className="chat-streaming-plain-text">
               <span className="chat-streaming-sentence-list" aria-hidden="true">
