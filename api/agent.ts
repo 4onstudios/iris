@@ -2125,6 +2125,11 @@ _You have discovered the following in earlier interactions. Use this to avoid re
               0,
             )
           : undefined;
+        const streamLastStep = Array.isArray(streamSteps)
+          ? streamSteps[streamSteps.length - 1]
+          : undefined;
+        const streamLastStepHadToolCalls =
+          Array.isArray(streamLastStep?.toolCalls) && streamLastStep.toolCalls.length > 0;
         const streamUsageFromResult = normalizeTokenUsage(
           await Promise.resolve(
             (streamResult as unknown as { usage?: unknown }).usage,
@@ -2185,7 +2190,9 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             ? streamToolCallsFromSteps
             : normalizedStreamToolCalls.length + normalizedStreamExecutedResults.length;
         const streamBudgetReached =
-          streamToolCallsUsed >= maxToolCalls && normalizedStreamToolCalls.length > 0;
+          streamToolCallsUsed >= maxToolCalls &&
+          (streamLastStepHadToolCalls ||
+            (!Array.isArray(streamSteps) && normalizedStreamToolCalls.length > 0));
 
         const streamPendingConfirmations = normalizedStreamExecutedResults.filter(
           (toolResult) =>

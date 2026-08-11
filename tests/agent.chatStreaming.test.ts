@@ -236,7 +236,7 @@ describe("agent chat streaming", () => {
     }
   }, 30000);
 
-  it("streams tool_call and tool_result events before done", async () => {
+  it("marks the budget reached when stopWhen halts after the last allowed tool", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
       generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
       stream: jest.fn(async () => ({
@@ -300,7 +300,7 @@ describe("agent chat streaming", () => {
 
       expect(response.body).toContain("read_file");
       expect(response.body).toContain("call_1");
-      expect(response.body).toContain('"maxStepsReached":false');
+      expect(response.body).toContain('"maxStepsReached":true');
       expect(response.body).toContain('"stepsUsed":1');
       expect(response.body).toContain('"toolCallsUsed":1');
 
