@@ -1488,9 +1488,9 @@ const Settings = ({
     agent: [
       {
         id: "agentMaxSteps",
-        label: "Max Steps",
+        label: "Max Tool Calls",
         description:
-          "Maximum number of steps the agent can take (like VS Code Copilot)",
+          "Maximum number of tool calls the agent can make before producing an answer",
         type: "number",
         value: settings.agentMaxSteps,
         min: 1,

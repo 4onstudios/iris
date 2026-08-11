@@ -1749,17 +1749,12 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     // so the user-configured value is always honoured.
     const requestedMaxSteps = req.body.maxSteps;
     const defaultMaxSteps = modelProfile.maxStepsCapDesktop;
-    const hardCap = modelProfile.maxStepsCapDesktop;
+    const hardCap = 100;
     let maxSteps = Math.max(
       1,
       Math.min(hardCap, typeof requestedMaxSteps === "number" ? requestedMaxSteps : defaultMaxSteps),
     );
-    const maxToolCalls = asPositiveInt(
-      process.env.IRIS_AGENT_MAX_TOOL_CALLS,
-      Math.min(20, maxSteps),
-      4,
-      100,
-    );
+    const maxToolCalls = maxSteps;
 
     // Cap completion tokens so providers don't bill for the model's full max
     // context window. Honors a per-request override, clamped to a safe range.
@@ -1778,6 +1773,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       maxSteps: maxSteps,
       maxOutputTokens,
       toolChoice: "auto" as "auto" | "none" | "required",
+      toolCallConcurrency: 1,
       stopWhen: ({ steps }: { steps: Array<{ toolCalls?: unknown[] }> }) =>
         steps.reduce(
           (total, step) => total + (Array.isArray(step.toolCalls) ? step.toolCalls.length : 0),

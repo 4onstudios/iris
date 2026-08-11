@@ -59,4 +59,24 @@ describe("appendToolResultsToConversation", () => {
     expect(content).toContain("tasks/dramatiq_tasks.py");
     expect(content).toContain("@dramatiq.actor");
   });
+
+  it("bounds large continuation payloads while preserving recent results", () => {
+    const conversationMessages: Array<Record<string, unknown>> = [];
+
+    appendToolResultsToConversation(
+      conversationMessages,
+      Array.from({ length: 30 }, (_, index) => ({
+        tool: "readFile",
+        result: {
+          filePath: `file-${index}.py`,
+          content: `${index}:${"x".repeat(20_000)}`,
+        },
+      })),
+    );
+
+    const content = String((conversationMessages[0] as Record<string, unknown>).content || "");
+    expect(content.length).toBeLessThan(250_000);
+    expect(content).toContain("truncated for final-answer synthesis");
+    expect(content).toContain("file-29.py");
+  });
 });
