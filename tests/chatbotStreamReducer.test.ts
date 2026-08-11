@@ -56,6 +56,77 @@ describe("chatbot stream reducer", () => {
     expect(next.streamedToolResults[0].status).toBe("pending_confirmation");
   });
 
+  it("strips raw <tool_call> XML that GLM-style models leak into text deltas", () => {
+    const initial = createInitialStreamReducerState();
+
+    const withLeak = applyStreamEventToState(initial, {
+      type: "text_delta",
+      text: 'Let me search.<tool_call>grepSearch({"pattern":"complex"})',
+    });
+    expect(withLeak.answerText).toBe("Let me search.");
+
+    const withClosed = applyStreamEventToState(withLeak, {
+      type: "text_delta",
+      text: '<tool_call>grepSearch({"q":"x"})</tool_call> Done.',
+    });
+    expect(withClosed.answerText).toBe("Let me search.Done.");
+
+    const cleanDelta = applyStreamEventToState(withClosed, {
+      type: "text_delta",
+      text: " Final word.",
+    });
+    expect(cleanDelta.answerText).toBe("Let me search.Done. Final word.");
+
+    const consecutiveLeaks = applyStreamEventToState(cleanDelta, {
+      type: "text_delta",
+      text: "<tool_call>first()<tool_call>second()</tool_call> Kept.",
+    });
+    expect(consecutiveLeaks.answerText).toBe("Let me search.Done. Final word.Kept.");
+  });
+
+  it("tracks split tool-call XML across text deltas", () => {
+    let state = createInitialStreamReducerState();
+
+    for (const text of [
+      "Before <tool_ca",
+      "ll>read",
+      "File(...)<\/tool_",
+      "call> Done <tool_call>first()<tool_call>second()<\/tool_call> After",
+    ]) {
+      state = applyStreamEventToState(state, { type: "text_delta", text });
+    }
+
+    expect(state.answerText).toBe("Before Done  After");
+    expect(state.toolCallXmlBuffer).toBe("");
+    expect(state.insideToolCallXml).toBe(false);
+  });
+
+  it("does not propagate split tool-call XML into a pending-confirmation message", () => {
+    let state = createInitialStreamReducerState();
+    state = applyStreamEventToState(state, {
+      type: "text_delta",
+      text: "Checking.<tool_call>read",
+    });
+    state = applyStreamEventToState(state, {
+      type: "text_delta",
+      text: "File(...)<\/tool_call> Ready.",
+    });
+
+    const messages = applyStreamStateToMessageList([
+      {
+        isUserSubmitted: false,
+        isComplete: false,
+        isLoading: true,
+        isStreaming: true,
+        message: "",
+        thoughtSteps: [],
+        toolResults: [],
+      },
+    ], state);
+
+    expect(messages[0].message).toBe("Checking.Ready.");
+  });
+
   it("preserves pending_confirmation status from wrapped result payload", () => {
     const initial = createInitialStreamReducerState();
 

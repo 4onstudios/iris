@@ -44,7 +44,8 @@ describe("orchestrateAgentSseStream", () => {
     ];
 
     const response = createMockSseResponse([
-      'event: text_delta\ndata: {"text":"Working..."}\n\n',
+      'event: text_delta\ndata: {"text":"Working...<tool_call>read"}\n\n',
+      'event: text_delta\ndata: {"text":"File(...)<\\/tool_call> Ready."}\n\n',
       'event: tool_result\ndata: {"name":"runTerminalCommand","args":{"command":"git status -sb"},"status":"pending_confirmation","result":{"status":"pending_confirmation","confirmationId":"conf-live-1","command":"git status -sb","action":"run","target":"terminal"}}\n\n',
       'event: done\ndata: {"success":true,"response":"late payload should be ignored"}\n\n',
     ]);
@@ -70,8 +71,9 @@ describe("orchestrateAgentSseStream", () => {
     });
 
     expect(payload.executedToolResults).toEqual([]);
+    expect(payload.response).toBe("Working...Ready.");
 
-    expect(String(messages[0].message)).toContain("Working...");
+    expect(messages[0].message).toBe("Working...Ready.");
   });
 
   it("ignores late scheduled callbacks after stream completion", async () => {
