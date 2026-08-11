@@ -81,6 +81,8 @@ import {
   enforceToolCallBudgetForTools,
   type ToolCallBudget,
 } from "./utils/toolCallBudget";
+import { resolveOpenRouterModelSettings } from "./utils/openRouterModelSettings";
+import { ToolResultSafetyProcessor } from "./utils/toolResultSafetyProcessor";
 
 type AgentFactoryOptions = {
   id?: string;
@@ -493,7 +495,10 @@ const getModel = (modelId: string) => {
       );
     }
 
-    return openrouter.chat(resolvedOpenrouterModelId);
+    return openrouter.chat(
+      resolvedOpenrouterModelId,
+      resolveOpenRouterModelSettings(resolvedOpenrouterModelId),
+    );
   };
 
   // OpenRouter unified gateway (OpenAI-compatible). Model IDs are explicitly
@@ -1990,6 +1995,7 @@ User: "Fix the error in server.js"
     // Token-aware budgeting: enforce model-specific input token limits.
     // TokenLimiterProcessor limits input tokens; outputProcessors can compress output if needed.
     inputProcessors: [new TokenLimiterProcessor(modelInputTokenLimit)],
+    outputProcessors: [new ToolResultSafetyProcessor()],
 
     // Default configuration
     defaultOptions: {

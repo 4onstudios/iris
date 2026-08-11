@@ -478,5 +478,11 @@ describe("runConversationLoop", () => {
     expect(continuationMessages).toHaveLength(1);
     expect(continuationMessages[0].content).toContain("Tool execution results:");
     expect(continuationMessages[0].content).toContain("Tool: readFile");
+    expect(continuationMessages[0].content).toContain(
+      "The tool-action budget is exhausted and tools are disabled for this turn.",
+    );
+    expect(continuationMessages[0].content).toContain(
+      "Do not plan more searches, promise to continue, or describe tool calls you would make.",
+    );
   });
 });
