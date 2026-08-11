@@ -27,8 +27,13 @@ const ToolStatus = ({ toolName, args, isExecuting = true, result, status }) => {
 
     switch (toolName) {
       case "readFile":
-      case "read_file":
-        return { action: "Read", file: baseName, detail: "" };
+      case "read_file": {
+        const lineRange =
+          typeof args?.startLine === "number" && typeof args?.endLine === "number"
+            ? ` ${args.startLine} – ${args.endLine}`
+            : "";
+        return { action: "Read", file: `${baseName}${lineRange}`, detail: "" };
+      }
       case "writeFile":
       case "create_file": {
         const createdLines = result?.linesAdded

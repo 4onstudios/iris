@@ -345,8 +345,15 @@ const toolDetailFromArgs = (name: string, args: AnyRecord | undefined): string |
   }
 
   if (filePath) {
-    const base = filePath.split("/").pop();
-    return base || filePath;
+    const base = filePath.split("/").pop() || filePath;
+    if (
+      (name === "readFile" || name === "read_file") &&
+      typeof args?.startLine === "number" &&
+      typeof args?.endLine === "number"
+    ) {
+      return `${base} ${args.startLine} – ${args.endLine}`;
+    }
+    return base;
   }
 
   if (typeof args?.query === "string") {
