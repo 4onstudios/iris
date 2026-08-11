@@ -1782,6 +1782,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       requestContext: createAgentRequestContext(
         enabledSkills,
         {
+          toolCallBudget: { limit: maxToolCalls, admitted: 0 },
           workspaceRoot: workspacePath,
           isWebWorkspace,
           gitDetected,
@@ -2117,15 +2118,13 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           }).steps,
         ).catch(() => undefined);
         const streamStepsUsed = Array.isArray(streamSteps) ? streamSteps.length : 0;
-        const streamToolCallsUsed = Array.isArray(streamSteps)
+        const streamToolCallsFromSteps = Array.isArray(streamSteps)
           ? streamSteps.reduce(
               (total, step) =>
                 total + (Array.isArray(step.toolCalls) ? step.toolCalls.length : 0),
               0,
             )
-          : streamedPendingToolCalls.length;
-        const streamBudgetReached =
-          streamStepsUsed >= maxSteps || streamToolCallsUsed >= maxToolCalls;
+          : undefined;
         const streamUsageFromResult = normalizeTokenUsage(
           await Promise.resolve(
             (streamResult as unknown as { usage?: unknown }).usage,
@@ -2181,6 +2180,12 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             toolCallId: toolResult.toolCallId,
             status: resolveToolExecutionStatus(toolResult.result),
           }));
+        const streamToolCallsUsed =
+          typeof streamToolCallsFromSteps === "number"
+            ? streamToolCallsFromSteps
+            : normalizedStreamToolCalls.length + normalizedStreamExecutedResults.length;
+        const streamBudgetReached =
+          streamToolCallsUsed >= maxToolCalls && normalizedStreamToolCalls.length > 0;
 
         const streamPendingConfirmations = normalizedStreamExecutedResults.filter(
           (toolResult) =>
@@ -2967,9 +2972,15 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       });
     }
 
-    // Check if max steps was reached
+    const toolCallsUsed = result.steps?.reduce(
+      (total, step) => total + (Array.isArray(step.toolCalls) ? step.toolCalls.length : 0),
+      0,
+    ) ?? normalizedToolCalls.length + normalizedExecutedToolResults.length;
+
+    // Tool-call budget should only be considered exhausted when we still
+    // have pending tool calls to execute.
     const maxStepsReached =
-      stepsCount >= effectiveMaxSteps && normalizedToolCalls.length > 0;
+      toolCallsUsed >= maxToolCalls && normalizedToolCalls.length > 0;
 
     let completionState: RunLifecycleState = "succeeded";
     let completionStopReason: RunStopReason = "completed";
@@ -2982,6 +2993,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
     await persistLifecycle(completionState, completionStopReason, "response_ready", {
       stepsUsed: stepsCount,
+      toolCallsUsed,
       maxSteps: effectiveMaxSteps,
       pendingToolCalls: normalizedToolCalls.length,
       reflectionStopReason,
@@ -3014,6 +3026,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         : {}),
       maxStepsReached: maxStepsReached, // Indicate if max steps was reached
       stepsUsed: stepsCount,
+      toolCallsUsed,
       maxSteps: effectiveMaxSteps,
     });
   } catch (error) {

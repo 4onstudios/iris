@@ -322,7 +322,12 @@ const toTimelineEventStatus = (
   return "pending";
 };
 
-const toolDetailFromArgs = (name: string, args: AnyRecord | undefined): string | undefined => {
+const toolDetailFromArgs = (
+  name: string,
+  args: AnyRecord | undefined,
+  rawResult?: unknown,
+  status?: ChatTimelineEvent["status"],
+): string | undefined => {
   const filePath =
     (typeof args?.filePath === "string" && args.filePath) ||
     (typeof args?.path === "string" && args.path) ||
@@ -346,12 +351,26 @@ const toolDetailFromArgs = (name: string, args: AnyRecord | undefined): string |
 
   if (filePath) {
     const base = filePath.split("/").pop() || filePath;
+    const result = getToolResultValue(rawResult);
+    const useRequestedRange = status === "pending" || status === "running";
+    const startLine =
+      typeof result.startLine === "number"
+        ? result.startLine
+        : useRequestedRange
+          ? args?.startLine
+          : undefined;
+    const endLine =
+      typeof result.endLine === "number"
+        ? result.endLine
+        : useRequestedRange
+          ? args?.endLine
+          : undefined;
     if (
       (name === "readFile" || name === "read_file") &&
-      typeof args?.startLine === "number" &&
-      typeof args?.endLine === "number"
+      typeof startLine === "number" &&
+      typeof endLine === "number"
     ) {
-      return `${base} , lines ${args.startLine} to ${args.endLine}`;
+      return `${base} , lines ${startLine} to ${endLine}`;
     }
     return base;
   }
@@ -425,17 +444,23 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
       const toolName = normalizeToolName(toolResult.name || toolResult.tool);
       const timelineMeta = toToolTimelinePresentation(toolName);
       const kind = timelineMeta.kind;
+      const eventStatus = toTimelineEventStatus(
+        toolResult.status,
+        Boolean(toolResult.result),
+        state === "streaming",
+      );
       return {
         id: `${messagePayload.id || "turn"}-tool-${index}-${toolName}`,
         kind,
         label: timelineMeta.label,
-        detail: toolDetailFromArgs(toolName, toolResult.args),
-        ...toolDiffStat(kind, toolResult.result),
-        status: toTimelineEventStatus(
-          toolResult.status,
-          Boolean(toolResult.result),
-          state === "streaming",
+        detail: toolDetailFromArgs(
+          toolName,
+          toolResult.args,
+          toolResult.result,
+          eventStatus,
         ),
+        ...toolDiffStat(kind, toolResult.result),
+        status: eventStatus,
       };
     });
     timelineEventsCache.set(toolResults, built);
