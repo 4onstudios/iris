@@ -478,10 +478,19 @@ describe("runConversationLoop", () => {
     expect(continuationMessages).toHaveLength(1);
     expect(continuationMessages[0].content).toContain("Tool execution results:");
     expect(continuationMessages[0].content).toContain("Tool: readFile");
-    expect(continuationMessages[0].content).toContain(
+    expect(continuationMessages[0].content).not.toContain(
       "The tool-action budget is exhausted and tools are disabled for this turn.",
     );
-    expect(continuationMessages[0].content).toContain(
+    const synthesisMessage = secondBody.conversationHistory.at(-1);
+    expect(synthesisMessage).toMatchObject({
+      role: "user",
+      continuationType: "final_synthesis",
+    });
+    expect(secondBody.message).toBe(synthesisMessage.content);
+    expect(synthesisMessage.content).toContain(
+      "The tool-action budget is exhausted and tools are disabled for this turn.",
+    );
+    expect(synthesisMessage.content).toContain(
       "Do not plan more searches, promise to continue, or describe tool calls you would make.",
     );
   });

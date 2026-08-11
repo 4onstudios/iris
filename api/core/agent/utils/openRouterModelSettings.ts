@@ -27,11 +27,21 @@ export const resolveOpenRouterModelSettings = (
     };
   }
 
-  if (id === "z-ai/glm-5") {
+  if (id === "z-ai/glm-5.2") {
     return {
       provider: {
         order: ["z-ai"],
         allow_fallbacks: false,
+        require_parameters: true,
+      },
+    };
+  }
+
+  if (id === "deepseek/deepseek-v4-flash" || id === "deepseek/deepseek-chat") {
+    return {
+      provider: {
+        order: ["deepseek", "together", "fireworks", "lepton"],
+        allow_fallbacks: true,
         require_parameters: true,
       },
     };

@@ -76,6 +76,12 @@ describe("chatbot stream reducer", () => {
       text: " Final word.",
     });
     expect(cleanDelta.answerText).toBe("Let me search.Done. Final word.");
+
+    const consecutiveLeaks = applyStreamEventToState(cleanDelta, {
+      type: "text_delta",
+      text: "<tool_call>first()<tool_call>second()</tool_call> Kept.",
+    });
+    expect(consecutiveLeaks.answerText).toBe("Let me search.Done. Final word.Kept.");
   });
 
   it("preserves pending_confirmation status from wrapped result payload", () => {

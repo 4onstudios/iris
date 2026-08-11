@@ -195,4 +195,16 @@ describe("finalResultProcessor", () => {
       maxStepsLimit: 25,
     });
   });
+
+  it.each([
+    ["closed", "Before <tool_call>readFile({})</tool_call> after", "Before  after"],
+    ["unclosed", "Answer<tool_call>readFile({})", "Answer"],
+    [
+      "consecutive",
+      "Answer<tool_call>first()<tool_call>second()</tool_call> complete",
+      "Answer complete",
+    ],
+  ])("strips %s raw tool-call XML from final responses", (_case, response, expected) => {
+    expect(normalizeAgentResponsePayload({ response }, 25).aiResponse).toBe(expected);
+  });
 });
