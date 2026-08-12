@@ -29,7 +29,7 @@ type ModelSelectorProps = {
 
 const TOP_PROGRAMMING_OPENROUTER_IDS = new Set<string>([
   "openrouter/openai/gpt-5.3-codex",
-  "openrouter/z-ai/glm-5",
+  "openrouter/z-ai/glm-5.2",
   "openrouter/deepseek/deepseek-v4-flash",
   "openrouter/moonshotai/kimi-k3",
 ]);
@@ -103,12 +103,12 @@ const AVAILABLE_MODELS: ModelOption[] = [
     contextWindow: "400K",
   },
   {
-    id: "openrouter/z-ai/glm-5",
-    name: "GLM-5 (via OpenRouter)",
-    description: "Z.AI GLM-5 routed through OpenRouter",
+    id: "openrouter/z-ai/glm-5.2",
+    name: "GLM-5.2 (via OpenRouter)",
+    description: "Z.AI GLM-5.2 — strong tool use, 1M context, long-horizon agent workflows",
     provider: "OpenRouter",
     tier: 3,
-    contextWindow: "128K",
+    contextWindow: "1M",
   },
   {
     id: "openrouter/google/gemini-2.5-pro",

@@ -236,6 +236,54 @@ describe("agent chat streaming", () => {
     }
   }, 30000);
 
+  it("disables tools for final synthesis continuations", async () => {
+    const stream = jest.fn(async () => ({
+      fullStream: createMockFullStream([
+        {
+          type: "text-delta",
+          payload: { text: "Synthesized answer." },
+        },
+      ]),
+      text: Promise.resolve("Synthesized answer."),
+      toolCalls: Promise.resolve([]),
+    }));
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      stream,
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "Produce the final answer now using only the evidence above.",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-final-synthesis",
+        isTauri: false,
+        stream: true,
+        maxSteps: 12,
+        conversationHistory: [
+          {
+            role: "user",
+            content: "Produce the final answer now using only the evidence above.",
+            continuationType: "final_synthesis",
+          },
+        ],
+      });
+
+      expect(response.status).toBe(200);
+      expect(stream).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          maxSteps: 1,
+          toolChoice: "none",
+        }),
+      );
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
   it("marks the budget reached when stopWhen halts after the last allowed tool", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
       generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),

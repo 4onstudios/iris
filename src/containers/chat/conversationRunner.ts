@@ -1031,20 +1031,16 @@ export async function runConversationLoop<T extends AnyRecord>({
             conversationMessages,
             allExecutedToolResults,
           );
-          const synthesisMessage = conversationMessages[conversationMessages.length - 1];
-          if (
-            synthesisMessage?.role === "user" &&
-            synthesisMessage?.continuationType === "tool_results" &&
-            typeof synthesisMessage.content === "string"
-          ) {
-            synthesisMessage.content += [
-              "",
+          conversationMessages.push({
+            role: "user",
+            content: [
               "The tool-action budget is exhausted and tools are disabled for this turn.",
               "Produce the final answer now using only the evidence above.",
               "Do not plan more searches, promise to continue, or describe tool calls you would make.",
               "Clearly distinguish verified findings from anything that remains uncertain.",
-            ].join("\n");
-          }
+            ].join("\n"),
+            continuationType: "final_synthesis",
+          });
           console.warn("⚠️ Step limit reached. Requesting one final-answer synthesis turn.");
           continue;
         }

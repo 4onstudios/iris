@@ -10,12 +10,15 @@ import {
   type ChatToolResult,
 } from "./core";
 import type { ContentPart, ThoughtContentPart, ToolCallContentPart } from "./chatMessagePayload";
+import { filterRawToolCallXmlDelta } from "./toolCallText";
 
 export type StreamReducerState = {
   answerText: string;
   thoughtText: string;
   thoughtSteps?: string[];
   streamedToolResults: ChatToolResult[];
+  toolCallXmlBuffer?: string;
+  insideToolCallXml?: boolean;
 };
 
 export const splitStreamingThoughtText = (rawThoughtText: string): string[] => {
@@ -36,6 +39,8 @@ export const createInitialStreamReducerState = (): StreamReducerState => ({
   thoughtText: "",
   thoughtSteps: [],
   streamedToolResults: [],
+  toolCallXmlBuffer: "",
+  insideToolCallXml: false,
 });
 
 // Memoizes the thought split per reducer state object so repeated renders of
@@ -103,11 +108,16 @@ export const applyStreamEventToState = (
   }
 
   if (event.type === "text_delta") {
-    const clean = stripRawToolCallXml(event.text);
-    if (!clean) return state;
+    const filtered = filterRawToolCallXmlDelta(event.text, {
+      buffer: state.toolCallXmlBuffer ?? "",
+      insideToolCall: state.insideToolCallXml ?? false,
+    });
+    const clean = filtered.strippedToolCall ? filtered.text.trimStart() : filtered.text;
     return {
       ...state,
       answerText: `${state.answerText}${clean}`,
+      toolCallXmlBuffer: filtered.buffer,
+      insideToolCallXml: filtered.insideToolCall,
     };
   }
 

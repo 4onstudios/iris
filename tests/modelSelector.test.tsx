@@ -151,14 +151,14 @@ describe("ModelSelector", () => {
     const activeOption = container.querySelector(
       ".model-selector-option.active .model-option-name",
     );
-    expect(activeOption?.textContent).toBe("GLM-5 (via OpenRouter)");
+    expect(activeOption?.textContent).toBe("GLM-5.2 (via OpenRouter)");
 
     await act(async () => {
       Simulate.keyDown(searchInput, { key: "Enter" });
     });
 
     expect(onModelChange).toHaveBeenCalledWith(
-      "openrouter/z-ai/glm-5",
+      "openrouter/z-ai/glm-5.2",
     );
   });
 

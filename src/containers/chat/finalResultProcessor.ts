@@ -1,4 +1,5 @@
 import type { AnyRecord, ChatToolResult } from "./core";
+import { stripRawToolCallXml } from "./toolCallText";
 
 export type NormalizedAgentResponsePayload = {
   aiResponse: string;
@@ -238,7 +239,8 @@ export const normalizeAgentResponsePayload = (
   responseData: AnyRecord,
   maxStepsFallback: number,
 ): NormalizedAgentResponsePayload => {
-  const aiResponse = typeof responseData?.response === "string" ? responseData.response : "";
+  const rawResponse = typeof responseData?.response === "string" ? responseData.response : "";
+  const aiResponse = stripRawToolCallXml(rawResponse).trim();
   const thoughtSteps = Array.isArray(responseData?.thoughtSteps)
     ? responseData.thoughtSteps
     : [];
