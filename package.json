@@ -71,6 +71,7 @@
     "start": "tsx server.ts",
     "heroku-postbuild": "cross-env NODE_OPTIONS=\"--require=./scripts/polyfill-modern-js.cjs --import=tsx\" webpack --config ./webpack.config.ts",
     "build": "cross-env NODE_OPTIONS=\"--require=./scripts/polyfill-modern-js.cjs --import=tsx\" webpack --config ./webpack.config.ts --mode production",
+    "pretest": "node scripts/check-node-version.mjs",
     "test": "cross-env NODE_OPTIONS=\"--require=./scripts/jest-resolve-patch.cjs\" jest --env=jsdom --config ./jest.config.cjs",
     "test:undo": "jest --runTestsByPath tests/fileOperations.serverFallback.test.ts tests/undoPersistence.test.ts",
     "typecheck": "tsc --noEmit",

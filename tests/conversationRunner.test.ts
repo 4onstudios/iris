@@ -71,7 +71,7 @@ describe("runConversationLoop", () => {
         initialMessage: "Help me inspect this repo",
         modelId: "gpt-test",
         filesInContext: [],
-        workspaceRoot: "/Users/uka.osim/iris",
+        workspaceRoot: "/workspace/iris",
         workspaceStructure: null,
         abortSignal,
         setMessages,
@@ -157,7 +157,7 @@ describe("runConversationLoop", () => {
     params.executeCommandConfirmation = jest.fn().mockResolvedValue({
       result: {
         success: true,
-        output: "/Users/uka.osim/iris",
+        output: "/workspace/iris",
       },
     });
 
@@ -300,7 +300,7 @@ describe("runConversationLoop", () => {
       }),
     });
 
-    const filePath = "/Users/uka.osim/iris/src/huge.ts";
+    const filePath = "/workspace/iris/src/huge.ts";
     mockKnowledgeGraphNodes.set(filePath, {
       id: filePath,
       type: "file",
