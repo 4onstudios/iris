@@ -425,7 +425,7 @@ const getCodeFontSizeBasePx = (): number => {
 };
 
 const getCodeEditorFontSizePx = (editorZoom = 0): number =>
-  Math.round(getCodeFontSizeBasePx() * editorZoomLevelToScale(editorZoom));
+  getCodeFontSizeBasePx() * editorZoomLevelToScale(editorZoom);
 
 const readCssColorVar = (name: string, fallback: string): string => {
   const value = getComputedStyle(document.documentElement)

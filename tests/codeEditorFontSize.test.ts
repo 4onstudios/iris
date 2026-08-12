@@ -56,7 +56,7 @@ describe("getCodeEditorFontSizePx", () => {
     cssVars["--app-code-font-size-base"] = "13";
 
     expect(getCodeEditorFontSizePx(0)).toBe(13);
-    expect(getCodeEditorFontSizePx(2)).toBe(19);
+    expect(getCodeEditorFontSizePx(2)).toBe(18.72);
   });
 
   it("falls back to default base size when CSS value is invalid", () => {
