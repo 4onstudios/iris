@@ -29,7 +29,6 @@ type ModelSelectorProps = {
 
 const TOP_PROGRAMMING_OPENROUTER_IDS = new Set<string>([
   "openrouter/openai/gpt-5.3-codex",
-  "openrouter/z-ai/glm-5.2",
   "openrouter/deepseek/deepseek-v4-flash",
   "openrouter/moonshotai/kimi-k3",
 ]);
