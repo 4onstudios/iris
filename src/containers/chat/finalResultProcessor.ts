@@ -1,4 +1,5 @@
 import type { AnyRecord, ChatToolResult } from "./core";
+import { normalizeAgentThoughtText } from "./streamReducer";
 import { stripRawToolCallXml } from "./toolCallText";
 
 export type NormalizedAgentResponsePayload = {
@@ -99,8 +100,9 @@ export const getSuccessfulWorkspaceMutations = (
 export const normalizeThoughtSteps = (thoughtSteps: unknown[] = []): string[] =>
   Array.isArray(thoughtSteps)
     ? thoughtSteps
-        .map((step: unknown) => (typeof step === "string" ? step.trim() : ""))
-        .filter((step: string) => step.length > 0)
+        .flatMap((step: unknown) =>
+          typeof step === "string" ? normalizeAgentThoughtText(step) : [],
+        )
     : [];
 
 export const normalizeAndDedupeToolResults = (toolResults: unknown): ChatToolResult[] => {

@@ -10,7 +10,10 @@ import {
   type ChatToolResult,
 } from "./core";
 import type { ContentPart, ThoughtContentPart, ToolCallContentPart } from "./chatMessagePayload";
-import { filterRawToolCallXmlDelta } from "./toolCallText";
+import {
+  filterRawToolCallTranscriptDelta,
+  filterRawToolCallXmlDelta,
+} from "./toolCallText";
 
 export type StreamReducerState = {
   answerText: string;
@@ -19,19 +22,26 @@ export type StreamReducerState = {
   streamedToolResults: ChatToolResult[];
   toolCallXmlBuffer?: string;
   insideToolCallXml?: boolean;
+  toolCallTranscriptBuffer?: string;
+  insideAgentStatusText?: boolean;
+  agentStatusStarCount?: number;
 };
+
+export const normalizeAgentThoughtText = (rawThoughtText: string): string[] =>
+  rawThoughtText
+    .replace(/\r\n/g, "\n")
+    .replace(/\*{4,}/g, "\n")
+    .split(/\n+/)
+    .flatMap((line) => line.match(/[^.!?]+(?:[.!?]+|$)/g) || [line])
+    .map((part) => part.trim().replace(/^\*\*|\*\*$/g, "").trim())
+    .filter((part) => part.length > 0);
 
 export const splitStreamingThoughtText = (rawThoughtText: string): string[] => {
   if (typeof rawThoughtText !== "string" || rawThoughtText.trim().length === 0) {
     return [];
   }
 
-  return rawThoughtText
-    .replace(/\r\n/g, "\n")
-    .split(/\n+/)
-    .flatMap((line) => line.match(/[^.!?]+(?:[.!?]+|$)/g) || [line])
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0);
+  return normalizeAgentThoughtText(rawThoughtText);
 };
 
 export const createInitialStreamReducerState = (): StreamReducerState => ({
@@ -41,7 +51,53 @@ export const createInitialStreamReducerState = (): StreamReducerState => ({
   streamedToolResults: [],
   toolCallXmlBuffer: "",
   insideToolCallXml: false,
+  toolCallTranscriptBuffer: "",
+  insideAgentStatusText: false,
+  agentStatusStarCount: 0,
 });
+
+const filterAgentStatusText = (
+  answerText: string,
+  incomingText: string,
+  insideStatus: boolean,
+  pendingStars: number,
+): { answerText: string; insideStatus: boolean; pendingStars: number } => {
+  if (!insideStatus) {
+    const candidate = `${answerText}${incomingText}`;
+    const markerIndex = candidate.indexOf("****");
+    if (markerIndex < 0) {
+      return { answerText: candidate, insideStatus: false, pendingStars: 0 };
+    }
+
+    const lineStart = candidate.lastIndexOf("\n", markerIndex - 1) + 1;
+    answerText = candidate.slice(0, lineStart);
+    incomingText = candidate.slice(markerIndex + 4);
+    insideStatus = true;
+  }
+
+  let starCount = pendingStars;
+  for (let index = 0; index < incomingText.length; index += 1) {
+    const character = incomingText[index];
+    if (character === "*") {
+      starCount += 1;
+      continue;
+    }
+
+    if (starCount === 2) {
+      return {
+        answerText: `${answerText}${character}${incomingText.slice(index + 1)}`,
+        insideStatus: false,
+        pendingStars: 0,
+      };
+    }
+    starCount = 0;
+  }
+
+  if (starCount === 2) {
+    return { answerText, insideStatus: false, pendingStars: 0 };
+  }
+  return { answerText, insideStatus: true, pendingStars: starCount };
+};
 
 // Memoizes the thought split per reducer state object so repeated renders of
 // the same state (e.g. schedule + flush) never re-split the full text.
@@ -108,16 +164,30 @@ export const applyStreamEventToState = (
   }
 
   if (event.type === "text_delta") {
-    const filtered = filterRawToolCallXmlDelta(event.text, {
+    const xmlFiltered = filterRawToolCallXmlDelta(event.text, {
       buffer: state.toolCallXmlBuffer ?? "",
       insideToolCall: state.insideToolCallXml ?? false,
     });
-    const clean = filtered.strippedToolCall ? filtered.text.trimStart() : filtered.text;
+    const filtered = filterRawToolCallTranscriptDelta(xmlFiltered.text, {
+      buffer: state.toolCallTranscriptBuffer ?? "",
+    });
+    const clean = xmlFiltered.strippedToolCall || filtered.strippedToolCall
+      ? filtered.text.trimStart()
+      : filtered.text;
+    const statusFiltered = filterAgentStatusText(
+      state.answerText,
+      clean,
+      state.insideAgentStatusText ?? false,
+      state.agentStatusStarCount ?? 0,
+    );
     return {
       ...state,
-      answerText: `${state.answerText}${clean}`,
-      toolCallXmlBuffer: filtered.buffer,
-      insideToolCallXml: filtered.insideToolCall,
+      answerText: statusFiltered.answerText,
+      toolCallXmlBuffer: xmlFiltered.buffer,
+      insideToolCallXml: xmlFiltered.insideToolCall,
+      toolCallTranscriptBuffer: filtered.buffer,
+      insideAgentStatusText: statusFiltered.insideStatus,
+      agentStatusStarCount: statusFiltered.pendingStars,
     };
   }
 

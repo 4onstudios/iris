@@ -196,6 +196,18 @@ describe("finalResultProcessor", () => {
     });
   });
 
+  it("normalizes bold status chains in final thought steps", () => {
+    expect(
+      normalizeAgentResponsePayload(
+        {
+          response: "done",
+          thoughtSteps: ["**Inspecting tests****Analyzing mocks****Planning the fix**"],
+        },
+        25,
+      ).normalizedThoughtSteps,
+    ).toEqual(["Inspecting tests", "Analyzing mocks", "Planning the fix"]);
+  });
+
   it.each([
     ["closed", "Before <tool_call>readFile({})</tool_call> after", "Before  after"],
     ["unclosed", "Answer<tool_call>readFile({})", "Answer"],
@@ -206,5 +218,28 @@ describe("finalResultProcessor", () => {
     ],
   ])("strips %s raw tool-call XML from final responses", (_case, response, expected) => {
     expect(normalizeAgentResponsePayload({ response }, 25).aiResponse).toBe(expected);
+  });
+
+  it("strips provider tool transcripts from custom-agent final responses", () => {
+    const response = [
+      "Checking the project.",
+      "to=todoManager  payload json",
+      "",
+      '{"action":"create","name":"Investigate"}',
+      "to=searchFiles  payload json",
+      '{"path":".","pattern":"**/*.ts"}',
+      "Investigation complete.",
+    ].join("\n");
+
+    expect(normalizeAgentResponsePayload({ response }, 25).aiResponse).toBe(
+      "Checking the project.\nInvestigation complete.",
+    );
+  });
+
+  it("strips agent status chains from final answer text", () => {
+    const response =
+      "contextual range reading****Inspecting tests****Analyzing mocks****Planning the fix**\nDone.";
+
+    expect(normalizeAgentResponsePayload({ response }, 25).aiResponse).toBe("Done.");
   });
 });
