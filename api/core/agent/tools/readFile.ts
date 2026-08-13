@@ -11,6 +11,7 @@ import {
 import { buildRecoveryQueries } from "../utils/pathRecovery";
 
 const execFileAsync = promisify(execFile);
+const MAX_READ_LINES = 500;
 
 const normalizeRelativeInputPath = (value: string): string =>
   value.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\//, "");
@@ -120,6 +121,9 @@ type ReadFileSuccessResult = {
   startLine?: number;
   endLine?: number;
   totalLines?: number;
+  hasMore?: boolean;
+  nextStartLine?: number;
+  nextEndLine?: number;
   size: number;
   lastModified: Date;
   knowledgeGraph: KnowledgeGraphParseResult | null;
@@ -291,22 +295,29 @@ export async function readFile({
     let selectedEndLine: number | undefined;
     let totalLines: number | undefined;
 
-    if (startLine !== undefined && endLine !== undefined) {
+    const shouldChunkText = encoding === "utf8" || encoding === "ascii";
+    if (shouldChunkText) {
       const lines = fullContent.split("\n");
       totalLines = lines.length;
+      const requestedStartLine = startLine ?? 1;
+      const requestedEndLine = endLine ?? totalLines;
 
-      if (startLine > totalLines) {
+      if (requestedStartLine > totalLines) {
         return {
           success: false,
-          error: `Start line ${startLine} exceeds file length (${totalLines} lines)`,
+          error: `Start line ${requestedStartLine} exceeds file length (${totalLines} lines)`,
         };
       }
 
-      selectedStartLine = startLine;
-      selectedEndLine = Math.min(endLine, totalLines);
+      selectedStartLine = requestedStartLine;
+      selectedEndLine = Math.min(
+        requestedEndLine,
+        selectedStartLine + MAX_READ_LINES - 1,
+        totalLines,
+      );
 
       const selectedLines = lines.slice(selectedStartLine - 1, selectedEndLine);
-      const shouldAddLineNumbers = withLineNumbers ?? true;
+      const shouldAddLineNumbers = withLineNumbers ?? startLine !== undefined;
       content = shouldAddLineNumbers
         ? selectedLines
             .map((line, index) => `${selectedStartLine! + index}:${line}`)
@@ -382,6 +393,13 @@ export async function readFile({
             startLine: selectedStartLine,
             endLine: selectedEndLine,
             totalLines,
+            hasMore: selectedEndLine! < totalLines!,
+            ...(selectedEndLine! < totalLines!
+              ? {
+                  nextStartLine: selectedEndLine! + 1,
+                  nextEndLine: Math.min(selectedEndLine! + MAX_READ_LINES, totalLines!),
+                }
+              : {}),
           }
         : {}),
       size: stats.size,
@@ -403,7 +421,7 @@ export async function readFile({
 export const readFileTool = {
   name: "read_file",
   description:
-    "Read the contents of a file from the file system and optionally parse it with the knowledge graph for code analysis",
+    "Read up to 500 lines of a file. Use startLine and endLine with the returned next range to continue reading large files",
   parameters: z.object({
     filePath: z
       .string()

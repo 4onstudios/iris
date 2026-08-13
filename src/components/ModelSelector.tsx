@@ -27,33 +27,8 @@ type ModelSelectorProps = {
   className?: string;
 };
 
-const LEGACY_MODEL_ID_ALIASES: Record<string, string> = {
-  "openrouter/openai/gpt-latest": "openrouter/openrouter/free",
-  "claude-haiku-4.5": "claude-haiku-4-5",
-  "claude-haiku-4-5-20251001": "claude-haiku-4-5",
-  "claude-sonnet-4": "claude-sonnet-4-6",
-  "claude-sonnet-4.5": "claude-sonnet-4-6",
-  "claude-sonnet-4.6": "claude-sonnet-4-6",
-  "claude-opus-4": "claude-opus-4-8",
-  "claude-opus-4.1": "claude-opus-4-8",
-  "claude-opus-4.5": "claude-opus-4-8",
-  "claude-opus-4.6": "claude-opus-4-8",
-  "claude-opus-4.7": "claude-opus-4-8",
-  "claude-opus-4.8": "claude-opus-4-8",
-  "claude-3-5-haiku-latest": "claude-haiku-4-5",
-  "claude-3-5-sonnet-latest": "claude-sonnet-4-6",
-  "claude-3-opus-latest": "claude-opus-4-8",
-  "claude-3-5-haiku-20241022": "claude-haiku-4-5",
-  "claude-3-5-sonnet-20241022": "claude-sonnet-4-6",
-  "claude-3-opus-20240229": "claude-opus-4-8",
-};
-
-const resolveModelId = (modelId: string): string =>
-  LEGACY_MODEL_ID_ALIASES[modelId] || modelId;
-
 const TOP_PROGRAMMING_OPENROUTER_IDS = new Set<string>([
-  "openrouter/xiaomi/mimo-v2.5",
-  "openrouter/minimax/minimax-m3",
+  "openrouter/openai/gpt-5.3-codex",
   "openrouter/deepseek/deepseek-v4-flash",
   "openrouter/moonshotai/kimi-k3",
 ]);
@@ -79,44 +54,28 @@ const AVAILABLE_MODELS: ModelOption[] = [
     contextWindow: "1M",
   },
   {
-    id: "openrouter/google/gemini-2.5-pro",
-    name: "Gemini 2.5 Pro (via OpenRouter)",
-    description: "Google Gemini 2.5 Pro routed through OpenRouter",
+    id: "openrouter/anthropic/claude-opus-4.1",
+    name: "Claude Opus 4.1 (via OpenRouter)",
+    description: "Anthropic Claude Opus 4.1 routed through OpenRouter",
     provider: "OpenRouter",
     tier: 3,
     contextWindow: "1M",
   },
   {
-    id: "openrouter/deepseek/deepseek-chat",
-    name: "DeepSeek Chat (via OpenRouter)",
-    description: "Cost-effective DeepSeek model routed through OpenRouter",
+    id: "openrouter/anthropic/claude-fable-5",
+    name: "Claude Fable 5 (via OpenRouter)",
+    description: "Anthropic Claude Fable 5 routed through OpenRouter",
+    provider: "OpenRouter",
+    tier: 3,
+    contextWindow: "1M",
+  },
+  {
+    id: "openrouter/anthropic/claude-haiku-4.5",
+    name: "Claude Haiku 4.5 (via OpenRouter)",
+    description: "Anthropic Claude Haiku 4.5 routed through OpenRouter",
     provider: "OpenRouter",
     tier: 2,
-    contextWindow: "164K",
-  },
-  {
-    id: "openrouter/xiaomi/mimo-v2.5",
-    name: "MiMo-V2.5 (via OpenRouter)",
-    description: "Top-ranked programming model on OpenRouter",
-    provider: "OpenRouter",
-    tier: 3,
-    contextWindow: "128K",
-  },
-  {
-    id: "openrouter/minimax/minimax-m3",
-    name: "MiniMax M3 (via OpenRouter)",
-    description: "High-performing programming model on OpenRouter",
-    provider: "OpenRouter",
-    tier: 3,
-    contextWindow: "128K",
-  },
-  {
-    id: "openrouter/deepseek/deepseek-v4-flash",
-    name: "DeepSeek V4 Flash (via OpenRouter)",
-    description: "Fast top-tier coding model from OpenRouter programming rankings",
-    provider: "OpenRouter",
-    tier: 3,
-    contextWindow: "128K",
+    contextWindow: "200K",
   },
   {
     id: "openrouter/openai/gpt-5.5",
@@ -143,44 +102,20 @@ const AVAILABLE_MODELS: ModelOption[] = [
     contextWindow: "400K",
   },
   {
-    id: "openrouter/anthropic/claude-haiku-4.5",
-    name: "Claude Haiku 4.5 (via OpenRouter)",
-    description: "Anthropic Claude Haiku 4.5 routed through OpenRouter",
-    provider: "OpenRouter",
-    tier: 2,
-    contextWindow: "200K",
-  },
-  {
-    id: "openrouter/anthropic/claude-opus-4.1",
-    name: "Claude Opus 4.1 (via OpenRouter)",
-    description: "Anthropic Claude Opus 4.1 routed through OpenRouter",
+    id: "openrouter/z-ai/glm-5.2",
+    name: "GLM-5.2 (via OpenRouter)",
+    description: "Z.AI GLM-5.2 — strong tool use, 1M context, long-horizon agent workflows",
     provider: "OpenRouter",
     tier: 3,
     contextWindow: "1M",
   },
   {
-    id: "openrouter/anthropic/claude-fable-5",
-    name: "Claude Fable 5 (via OpenRouter)",
-    description: "Anthropic Claude Fable 5 routed through OpenRouter",
+    id: "openrouter/google/gemini-2.5-pro",
+    name: "Gemini 2.5 Pro (via OpenRouter)",
+    description: "Google Gemini 2.5 Pro routed through OpenRouter",
     provider: "OpenRouter",
     tier: 3,
     contextWindow: "1M",
-  },
-  {
-    id: "openrouter/moonshotai/kimi-k2.5",
-    name: "Kimi K2.5 (via OpenRouter)",
-    description: "Moonshot AI Kimi K2.5 routed through OpenRouter",
-    provider: "OpenRouter",
-    tier: 3,
-    contextWindow: "256K",
-  },
-  {
-    id: "openrouter/moonshotai/kimi-k3",
-    name: "Kimi K3 (via OpenRouter)",
-    description: "Moonshot AI Kimi K3 routed through OpenRouter",
-    provider: "OpenRouter",
-    tier: 3,
-    contextWindow: "256K",
   },
   {
     id: "openrouter/google/gemini-2.5-flash",
@@ -191,54 +126,31 @@ const AVAILABLE_MODELS: ModelOption[] = [
     contextWindow: "1M",
   },
   {
-    id: "openrouter/z-ai/glm-5.2",
-    name: "GLM 5.2 (via OpenRouter)",
-    description: "Z.AI GLM 5.2 routed through OpenRouter",
+    id: "openrouter/deepseek/deepseek-chat",
+    name: "DeepSeek Chat (via OpenRouter)",
+    description: "Cost-effective DeepSeek model routed through OpenRouter",
+    provider: "OpenRouter",
+    tier: 2,
+    contextWindow: "164K",
+  },
+  {
+    id: "openrouter/deepseek/deepseek-v4-flash",
+    name: "DeepSeek V4 Flash (via OpenRouter)",
+    description: "Fast top-tier coding model from OpenRouter programming rankings",
     provider: "OpenRouter",
     tier: 3,
     contextWindow: "128K",
   },
   {
-    id: "openrouter/openrouter/free",
-    name: "OpenRouter Free Router",
-    description: "Automatic free-tier model routing via OpenRouter",
+    id: "openrouter/moonshotai/kimi-k3",
+    name: "Kimi K3 (via OpenRouter)",
+    description: "Moonshot AI Kimi K3 routed through OpenRouter",
     provider: "OpenRouter",
-    tier: 1,
-    contextWindow: "Varies",
+    tier: 3,
+    contextWindow: "256K",
   },
-  {
-    id: "openrouter/openai/gpt-oss-20b:free",
-    name: "GPT-OSS 20B (Free via OpenRouter)",
-    description: "OpenAI GPT-OSS 20B free-tier route",
-    provider: "OpenRouter",
-    tier: 1,
-    contextWindow: "128K",
-  },
-  {
-    id: "openrouter/openai/gpt-oss-120b:free",
-    name: "GPT-OSS 120B (Free via OpenRouter)",
-    description: "OpenAI GPT-OSS 120B free-tier route",
-    provider: "OpenRouter",
-    tier: 1,
-    contextWindow: "128K",
-  },
-  {
-    id: "openrouter/z-ai/glm-4.5-air:free",
-    name: "GLM-4.5 Air (Free via OpenRouter)",
-    description: "Z.AI GLM-4.5 Air free-tier route",
-    provider: "OpenRouter",
-    tier: 1,
-    contextWindow: "128K",
-  },
-  {
-    id: "openrouter/poolside/laguna-xs.2:free",
-    name: "Laguna XS 2 (Free via OpenRouter)",
-    description: "Poolside Laguna XS 2 free-tier route",
-    provider: "OpenRouter",
-    tier: 1,
-    contextWindow: "64K",
-  },
-  // Other Models (non-Anthropic)
+
+  // Google (direct)
   {
     id: "gemini-2.5-pro",
     name: "Gemini 2.5 Pro",
@@ -248,22 +160,6 @@ const AVAILABLE_MODELS: ModelOption[] = [
     contextWindow: "173K",
   },
   {
-    id: "gemini-3-flash-preview",
-    name: "Gemini 3 Flash (Preview)",
-    description: "Fast preview Gemini model for quick responses",
-    provider: "Google",
-    tier: 2,
-    contextWindow: "173K",
-  },
-  {
-    id: "gemini-3.1-pro-preview",
-    name: "Gemini 3.1 Pro (Preview)",
-    description: "Preview pro-tier Gemini model with larger context",
-    provider: "Google",
-    tier: 3,
-    contextWindow: "1M",
-  },
-  {
     id: "gemini-3.5-flash",
     name: "Gemini 3.5 Flash",
     description: "High-speed Gemini model for everyday coding tasks",
@@ -271,14 +167,8 @@ const AVAILABLE_MODELS: ModelOption[] = [
     tier: 2,
     contextWindow: "1M",
   },
-  {
-    id: "gpt-5-mini",
-    name: "GPT-5 mini",
-    description: "Compact GPT-5 model optimized for speed",
-    provider: "OpenAI",
-    tier: 2,
-    contextWindow: "192K",
-  },
+
+  // OpenAI (direct)
   {
     id: "gpt-5.2",
     name: "GPT-5.2",
@@ -311,90 +201,8 @@ const AVAILABLE_MODELS: ModelOption[] = [
     tier: 3,
     contextWindow: "1M",
   },
-  {
-    id: "gpt-5.4-mini",
-    name: "GPT-5.4 mini",
-    description: "Smaller GPT-5.4 variant for low-latency usage",
-    provider: "OpenAI",
-    tier: 2,
-    contextWindow: "400K",
-  },
-  {
-    id: "raptor-mini-preview",
-    name: "Raptor mini (Preview)",
-    description: "Preview compact model for lightweight workflows",
-    provider: "Raptor",
-    tier: 2,
-    contextWindow: "264K",
-  },
-  {
-    id: "claude-haiku-4.5-other",
-    name: "Claude Haiku 4.5",
-    description: "Third-party hosted Claude Haiku model",
-    provider: "Other",
-    tier: 2,
-    contextWindow: "160K",
-  },
-  {
-    id: "claude-sonnet-4.5-other",
-    name: "Claude Sonnet 4.5",
-    description: "Third-party hosted Claude Sonnet 4.5 model",
-    provider: "Other",
-    tier: 3,
-    contextWindow: "160K",
-  },
-  {
-    id: "claude-sonnet-4.6-other",
-    name: "Claude Sonnet 4.6",
-    description: "Third-party hosted Claude Sonnet 4.6 model",
-    provider: "Other",
-    tier: 3,
-    contextWindow: "1M",
-  },
 
-  // HuggingFace Router
-  {
-    id: "huggingface/moonshotai/Kimi-K2.7-Code:fastest",
-    name: "Kimi K2.7 Code (via HuggingFace)",
-    description: "Moonshot AI Kimi K2.7 code model via HuggingFace router",
-    provider: "HuggingFace",
-    tier: 3,
-    contextWindow: "128K",
-  },
-  {
-    id: "huggingface/meta-llama/Llama-4-Maverick-17B-128E-Instruct:fastest",
-    name: "Llama 4 Maverick (via HuggingFace)",
-    description: "Meta Llama 4 Maverick instruct model via HuggingFace router",
-    provider: "HuggingFace",
-    tier: 3,
-    contextWindow: "1M",
-  },
-  {
-    id: "huggingface/Qwen/Qwen3-235B-A22B:fastest",
-    name: "Qwen3 235B (via HuggingFace)",
-    description: "Qwen3 235B MoE model via HuggingFace router",
-    provider: "HuggingFace",
-    tier: 3,
-    contextWindow: "128K",
-  },
-  {
-    id: "huggingface/deepseek-ai/DeepSeek-V3-0324:fastest",
-    name: "DeepSeek V3 (via HuggingFace)",
-    description: "DeepSeek V3 model via HuggingFace router",
-    provider: "HuggingFace",
-    tier: 2,
-    contextWindow: "128K",
-  },
-  {
-    id: "huggingface/mistralai/Mistral-Small-3.2-24B-Instruct-2506:fastest",
-    name: "Mistral Small 3.2 (via HuggingFace)",
-    description: "Mistral Small 3.2 24B instruct model via HuggingFace router",
-    provider: "HuggingFace",
-    tier: 2,
-    contextWindow: "128K",
-  },
-
-  // Anthropic Models
+  // Anthropic (direct)
   {
     id: "claude-haiku-4-5",
     name: "Claude Haiku 4.5",
@@ -443,8 +251,7 @@ export const getAvailableModels = (): AvailableModelOption[] =>
   }));
 
 export const getModelContextWindow = (modelId: string): string => {
-  const resolvedModelId = resolveModelId(modelId);
-  return MODELS_WITH_ORIGIN.find((m) => m.id === resolvedModelId)?.contextWindow || "Unknown";
+  return MODELS_WITH_ORIGIN.find((m) => m.id === modelId)?.contextWindow || "Unknown";
 };
 
 const ModelSelector = ({
@@ -479,9 +286,8 @@ const ModelSelector = ({
   const searchStatusId = `${selectorIdRef.current}-search-status`;
   const shouldRenderDropdownInPortal = process.env.NODE_ENV !== "test";
 
-  const resolvedSelectedModel = resolveModelId(selectedModel);
   const currentModel =
-    MODELS_WITH_ORIGIN.find((m) => m.id === resolvedSelectedModel) || MODELS_WITH_ORIGIN[0];
+    MODELS_WITH_ORIGIN.find((m) => m.id === selectedModel) || MODELS_WITH_ORIGIN[0];
 
   const filteredModels = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -636,7 +442,7 @@ const ModelSelector = ({
   };
 
   const renderModelOption = (model: ModelOption) => {
-    const isSelected = model.id === resolvedSelectedModel;
+    const isSelected = model.id === selectedModel;
     const isActive = model.id === activeModelId;
     const optionId = `model-selector-option-${model.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
     const descriptionId = `${optionId}-description`;

@@ -263,6 +263,8 @@ export const clampStalePendingMessages = (messages: ChatMessagePayload[]): ChatM
       : msg,
   );
 
+const TURN_START_PAUSE_MS = process.env.NODE_ENV === "test" ? 0 : 140;
+
 export const buildPendingMessages = ({
   baseMessages,
   isRegeneration,
@@ -459,6 +461,7 @@ export const useChatConversationController = ({
           ? options.continuationMessageId
           : null;
 
+      const shouldStageTurnStart = !isRegeneration && !hasIncomingToolResults;
       let stagedMessages: ChatMessagePayload[] = [];
       setMessages((prev: ChatMessagePayload[]) => {
         const next = buildPendingMessages({
@@ -471,7 +474,7 @@ export const useChatConversationController = ({
           selectedModel,
         });
         stagedMessages = next;
-        return next;
+        return shouldStageTurnStart ? next.slice(0, -1) : next;
       });
       const newMessages =
         stagedMessages.length > 0
@@ -494,6 +497,17 @@ export const useChatConversationController = ({
       abortControllerRef.current = abortController;
 
       try {
+        if (shouldStageTurnStart) {
+          await new Promise<void>((resolve) => {
+            window.setTimeout(resolve, TURN_START_PAUSE_MS);
+          });
+          setMessages((prev: ChatMessagePayload[]) => [
+            ...prev,
+            newMessages[newMessages.length - 1],
+          ]);
+          abortController.signal.throwIfAborted();
+        }
+
         const preflight = await runModelProviderPreflight(selectedModel);
         if (!preflight.success) {
           throw new Error("error" in preflight ? preflight.error : "Model preflight failed");
@@ -938,6 +952,18 @@ export const useChatConversationController = ({
             resultData.streamRecovery === "partial-recovered"
               ? resultData.streamRecovery
               : undefined;
+          const runId =
+            typeof resultData.runId === "string" && resultData.runId.trim().length > 0
+              ? resultData.runId.trim()
+              : undefined;
+          const lifecycleState =
+            typeof resultData.lifecycleState === "string" && resultData.lifecycleState.trim().length > 0
+              ? resultData.lifecycleState.trim()
+              : undefined;
+          const stopReason =
+            typeof resultData.stopReason === "string" && resultData.stopReason.trim().length > 0
+              ? resultData.stopReason.trim()
+              : undefined;
 
           console.log("✅ AI conversation complete...............");
           console.log("🎯 isWaitingForInput:", isWaitingForInput);
@@ -955,6 +981,9 @@ export const useChatConversationController = ({
                 waitingForUserInput: isWaitingForInput,
                 isMaxStepsPrompt: resultData.isMaxStepsPrompt === true,
                 toolResults: existingToolResults,
+                ...(runId ? { runId } : {}),
+                ...(lifecycleState ? { lifecycleState } : {}),
+                ...(stopReason ? { stopReason } : {}),
                 ...(streamRecovery ? { streamRecovery } : {}),
               },
               continuationMessageId,

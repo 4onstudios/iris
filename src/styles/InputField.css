@@ -151,7 +151,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: calc(9px * var(--app-ui-zoom));
+    font-size: var(--app-ui-micro-font-size);
     line-height: 1;
     font-weight: 700;
     font-variant-numeric: tabular-nums;

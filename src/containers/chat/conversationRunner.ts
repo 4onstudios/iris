@@ -1,5 +1,4 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
-import { flushSync } from "react-dom";
 import type { ContextStore, CompletionTracker } from "../../agent/utils/contextStore";
 import { eventBus, Events } from "../../library/eventBus";
 import {
@@ -11,9 +10,9 @@ import {
 import { getEnabledMcpServersFromStorage } from "../../library/mcpSettings";
 import { knowledgeGraph } from "../../library/knowledgeGraph";
 import { isTauri } from "../../library/tauri";
-import { tauriTools, TAURI_LOCAL_TOOLS } from "../../library/tauriTools";
 import { getModelContextWindow } from "../../components/ModelSelector";
 import { buildTerminalContextAttachment, type TerminalContext } from "../../agent/chat/terminalContext";
+import { isAbsoluteWorkspacePath } from "../../components/fileExplorer";
 import {
   getStoredTerminalAutoApproveRules,
   saveTerminalAutoApproveRule,
@@ -34,6 +33,7 @@ import {
 } from "./conversationDecisions";
 import {
   extractPendingConfirmationsFromExecutedTools,
+  getSuccessfulWorkspaceMutations,
   normalizeAgentResponsePayload,
   normalizeAndDedupeToolResults,
 } from "./finalResultProcessor";
@@ -51,15 +51,6 @@ import { startSequentialCommandConfirmations } from "./commandConfirmationFlow";
 import type { PendingKeepUndoResumeState } from "./editLifecycleActions";
 
 const isDevelopment = process.env.NODE_ENV !== "production";
-
-const WORKSPACE_MUTATION_TOOLS = new Set([
-  "writeFile",
-  "editFile",
-  "deleteFile",
-  "renameFile",
-  "createDirectory",
-  "applyDiff",
-]);
 
 const KG_CONTEXT_COMPRESSION_TRIGGER_RATIO = 0.72;
 const KG_CONTEXT_COMPRESSION_TARGET_RATIO = 0.58;
@@ -80,6 +71,40 @@ const shouldRetryDesktopChatError = (error: unknown): boolean => {
   return /failed to fetch|networkerror|network request failed|econnrefused|ecconnreset|socket|timeout/i.test(
     message,
   );
+};
+
+const normalizeMutationPathForWorkspace = (
+  path: string | null,
+  workspaceRoot: string | null,
+): string | null => {
+  if (typeof path !== "string") {
+    return null;
+  }
+
+  const trimmedPath = path.trim();
+  if (!trimmedPath) {
+    return null;
+  }
+
+  if (isAbsoluteWorkspacePath(trimmedPath) || !workspaceRoot) {
+    return trimmedPath;
+  }
+
+  const normalizedRoot = workspaceRoot.replace(/[\\/]+$/, "");
+  const relativePath = trimmedPath.replace(/^\.\//, "").replace(/^\//, "");
+  return `${normalizedRoot}/${relativePath}`;
+};
+
+const emitWorkspaceMutations = (
+  mutations: Array<{ tool: string; path: string | null }>,
+  workspaceRoot: string | null,
+) => {
+  for (const mutation of mutations) {
+    eventBus.emit(Events.WORKSPACE_FILES_CHANGED, {
+      ...mutation,
+      path: normalizeMutationPathForWorkspace(mutation.path, workspaceRoot),
+    });
+  }
 };
 
 const parseContextWindowTokens = (label: string): number => {
@@ -228,35 +253,6 @@ const compressFilesWithKnowledgeGraph = ({
   };
 };
 
-const isSuccessfulToolResult = (result: unknown): boolean => {
-  if (!result || typeof result !== "object") {
-    return false;
-  }
-
-  const typed = result as { success?: unknown; error?: unknown };
-  if (typed.success === false) {
-    return false;
-  }
-
-  if (typeof typed.error === "string" && typed.error.trim().length > 0) {
-    return false;
-  }
-
-  return true;
-};
-
-const getMutationPathFromArgs = (args: AnyRecord): string | null => {
-  const candidates = [args?.filePath, args?.newPath, args?.oldPath, args?.dirPath];
-
-  for (const candidate of candidates) {
-    if (typeof candidate === "string" && candidate.trim().length > 0) {
-      return candidate;
-    }
-  }
-
-  return null;
-};
-
 type RunConversationLoopParams<T extends AnyRecord> = {
   initialMessage: string;
   modelId: string;
@@ -338,9 +334,12 @@ export async function runConversationLoop<T extends AnyRecord>({
   let toolResultIterations = 0;
   let emptyPostToolResponseRetries = 0;
   let streamRecoveryContinuationAttempts = 0;
+  let maxStepsSynthesisAttempts = 0;
   let lastAIResponse = "";
   let latestUsage: AnyRecord | undefined;
   const allExecutedToolResults: ChatToolResult[] = [];
+  let activeRunId: string | null = null;
+  let replayAfterSequenceCursor = 0;
 
   while (continueLoop && iterationCount < maxIterations) {
     iterationCount++;
@@ -556,6 +555,7 @@ export async function runConversationLoop<T extends AnyRecord>({
 
       const requestPayload = {
         message: conversationMessages[conversationMessages.length - 1].content,
+        runId: activeRunId || undefined,
         conversationHistory: conversationMessages,
         modelId,
         filesInContext: compressedFilesInContext,
@@ -648,9 +648,25 @@ export async function runConversationLoop<T extends AnyRecord>({
         responseData = await orchestrateAgentSseStream<T>({
           agentResponse: _agentRes,
           setMessages,
+          runIdHint: activeRunId || undefined,
+          replayAfterSequenceHint: replayAfterSequenceCursor,
         });
       } else {
         responseData = await _agentRes.json().catch(() => ({}));
+      }
+
+      if (typeof responseData?.runId === "string" && responseData.runId.trim().length > 0) {
+        activeRunId = responseData.runId.trim();
+      }
+
+      if (
+        typeof responseData?.replayAfterSequence === "number" &&
+        Number.isFinite(responseData.replayAfterSequence)
+      ) {
+        replayAfterSequenceCursor = Math.max(
+          replayAfterSequenceCursor,
+          Math.floor(responseData.replayAfterSequence),
+        );
       }
 
       const response = { status: _agentRes.status, data: responseData as AnyRecord };
@@ -831,6 +847,11 @@ export async function runConversationLoop<T extends AnyRecord>({
         stepsUsed,
         maxStepsLimit,
       } = normalizeAgentResponsePayload(response.data, maxSteps);
+      const normalizedExecutedToolResults = normalizeAndDedupeToolResults(executedToolResults);
+      emitWorkspaceMutations(
+        getSuccessfulWorkspaceMutations(normalizedExecutedToolResults),
+        workspaceRoot,
+      );
       const streamRecovery =
         response.data?.streamRecovery === "timeout-recovered" ||
         response.data?.streamRecovery === "partial-recovered"
@@ -963,7 +984,6 @@ export async function runConversationLoop<T extends AnyRecord>({
           JSON.stringify(executedToolResults, null, 2),
         );
 
-        const normalizedExecutedToolResults = normalizeAndDedupeToolResults(executedToolResults);
         if (isDevelopment && normalizedExecutedToolResults.length !== executedToolResults.length) {
           console.log("🧪 toolResults normalized during stream", {
             rawCount: executedToolResults.length,
@@ -993,11 +1013,36 @@ export async function runConversationLoop<T extends AnyRecord>({
         );
       }
 
-      if (maxStepsReached && toolCalls.length > 0) {
-        console.log("⚠️ Max steps reached with pending tool calls");
+      if (maxStepsReached && normalizedExecutedToolResults.length > 0) {
+        console.log("⚠️ Agent exploration budget reached");
 
         if (aiResponse && aiResponse.trim().length > 0) {
           lastAIResponse = aiResponse;
+        }
+
+        if (maxStepsSynthesisAttempts < 1 && allExecutedToolResults.length > 0) {
+          maxStepsSynthesisAttempts += 1;
+          conversationMessages.push({
+            role: "assistant",
+            content: aiResponse,
+            toolCalls: [],
+          });
+          appendToolResultsToConversation(
+            conversationMessages,
+            allExecutedToolResults,
+          );
+          conversationMessages.push({
+            role: "user",
+            content: [
+              "The tool-action budget is exhausted and tools are disabled for this turn.",
+              "Produce the final answer now using only the evidence above.",
+              "Do not plan more searches, promise to continue, or describe tool calls you would make.",
+              "Clearly distinguish verified findings from anything that remains uncertain.",
+            ].join("\n"),
+            continuationType: "final_synthesis",
+          });
+          console.warn("⚠️ Step limit reached. Requesting one final-answer synthesis turn.");
+          continue;
         }
 
         return buildMaxStepsBranchResult({
@@ -1263,191 +1308,37 @@ export async function runConversationLoop<T extends AnyRecord>({
         content: aiResponse,
         toolCalls: toolCalls,
       });
+      const pendingToolNames = toolCalls
+        .map((call: AnyRecord) => (typeof call?.name === "string" ? call.name : "unknown_tool"))
+        .filter((name: string) => name.length > 0);
+      const backendContractError =
+        "Backend-only tool execution is enabled, but the backend returned pending tool calls. " +
+        "All agent tools must execute server-side before returning a response.";
 
-      const toolResults: ChatToolResult[] = [];
+      console.error("❌ Backend-only contract violation: pending tool calls returned", {
+        pendingToolNames,
+        count: toolCalls.length,
+      });
 
-      for (const toolCall of toolCalls) {
-        if (!toolCall || !toolCall.name || typeof toolCall.name !== "string") {
-          if (isDevelopment) {
-            console.error("❌ Invalid tool call structure:", toolCall);
-          }
-          continue;
-        }
-
-        const { name, args } = toolCall;
-        console.group(`🔧 Executing Tool: ${name}`);
-
-        if (isDevelopment) {
-          console.log("📥 Args:", args);
-        } else {
-          console.log("📥 Args keys:", Object.keys(args || {}));
-        }
-
-        const currentToolStatus = {
-          tool: name,
-          name: name,
-          args,
-          status: "in_progress",
-          result: null,
-        };
-
-        flushSync(() => {
-          setMessages((prev) => {
-            const updated = [...prev];
-            const lastIdx = updated.length - 1;
-            if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
-              return prev;
-            }
-
-            updated[lastIdx] = {
-              ...updated[lastIdx],
-              message: aiResponse,
-              thoughtSteps: normalizedThoughtSteps,
-              usage: latestUsage,
-              isComplete: false,
-              isLoading: true,
-              isStreaming: false,
-              toolResults: [...toolResults, currentToolStatus],
-            };
-            return updated;
-          });
-        });
-
-        let result;
-        const isMcpTool = name.startsWith("mcp_");
-
-        if (isDevelopment) {
-          console.log("🔍 Tool classification:", {
-            name,
-            isMcpTool,
-            isTauriMode: isTauri(),
-          });
-        }
-
-        const shouldExecuteLocally = TAURI_LOCAL_TOOLS.includes(name);
-        const localTools = tauriTools as AnyRecord;
-        if (shouldExecuteLocally && localTools[name]) {
-          console.log("🖥️ Executing tool locally on frontend...");
-
-          const isWebMode =
-            (workspaceRoot && workspaceRoot.startsWith("/workspace/")) ||
-            (typeof window !== "undefined" && (window as any).directoryHandle);
-
-          const enhancedArgs = {
-            ...(args || {}),
-            isWebMode,
-          } as AnyRecord;
-
-          if (name === "getWorkspaceInfo") {
-            if (isDevelopment) {
-              console.log("🔧 getWorkspaceInfo - checking workspacePath");
-              console.log("  args:", args);
-              console.log("  workspaceRoot:", workspaceRoot);
-            }
-
-            if (args.workspacePath) {
-              const isAbsolutePath =
-                args.workspacePath.startsWith("/") ||
-                args.workspacePath.match(/^[A-Za-z]:[/\\]/);
-              if (isDevelopment) {
-                console.log("  isAbsolutePath:", isAbsolutePath);
-              }
-
-              if (!isAbsolutePath && workspaceRoot) {
-                if (isDevelopment) {
-                  console.log(
-                    `🔧 Converting relative path "${args.workspacePath}" to absolute using workspaceRoot: ${workspaceRoot}`,
-                  );
-                }
-                enhancedArgs.workspacePath = workspaceRoot;
-              } else if (!isAbsolutePath && !workspaceRoot) {
-                console.warn("⚠️ Relative path provided but no workspaceRoot available");
-              }
-            } else if (workspaceRoot) {
-              if (isDevelopment) {
-                console.log("🔧 No workspacePath provided, using workspaceRoot:", workspaceRoot);
-              }
-              enhancedArgs.workspacePath = workspaceRoot;
-            }
-          }
-
-          console.log("🌐 isWebMode:", isWebMode);
-          console.log("🚀 Executing:", name);
-
-          result = await localTools[name](enhancedArgs);
-          console.log("✅ Tool executed");
-          console.log("📤 Result:", result);
-        } else {
-          console.log("⚠️ Tool not available for local execution:", name);
-          result = {
-            success: false,
-            error: `Tool ${name} is not available for execution in this environment`,
-          };
-        }
-
-        if (WORKSPACE_MUTATION_TOOLS.has(name) && isSuccessfulToolResult(result)) {
-          eventBus.emit(Events.WORKSPACE_FILES_CHANGED, {
-            tool: name,
-            path: getMutationPathFromArgs((args || {}) as AnyRecord),
-          });
-        }
-
-        toolResults.push({
-          tool: name,
-          name: name,
-          args,
-          status: result?.success === false ? "failed" : "completed",
-          result,
-        });
-
-        flushSync(() => {
-          setMessages((prev) => {
-            const updated = [...prev];
-            const lastIdx = updated.length - 1;
-            if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
-              return prev;
-            }
-
-            updated[lastIdx] = {
-              ...updated[lastIdx],
-              message: aiResponse,
-              thoughtSteps: normalizedThoughtSteps,
-              usage: latestUsage,
-              isComplete: false,
-              isLoading: true,
-              isStreaming: false,
-              toolResults: [...toolResults],
-            };
-            return updated;
-          });
-        });
-
-        console.groupEnd();
-      }
-
-      accumulateContextFromToolResults(contextStore, toolResults);
-      appendToolResultsToConversation(conversationMessages, toolResults);
-
-      const lastAssistantIndex = conversationMessages.length - 2;
-      if (conversationMessages[lastAssistantIndex]?.role === "assistant") {
-        conversationMessages[lastAssistantIndex].toolCalls = toolCalls.map(
-          (tc: AnyRecord, index: number) => ({
-            ...tc,
-            result: toolResults[index]?.result || null,
-          }),
-        );
-      }
-
-      const allToolsFailed = toolResults.every((tr) => !tr.result?.success);
-      if (allToolsFailed) {
-        console.warn("⚠️ All tools failed - letting agent respond to failures");
-      }
-
-      console.log("🔄 Continuing conversation with tool results...");
-      console.log("📊 Current conversation length:", conversationMessages.length);
-      console.log(
-        "🎯 Next iteration will send tool results to agent for final response",
+      setMessages((prev) =>
+        patchAssistantMessage(prev, {
+          message: aiResponse,
+          thoughtSteps: normalizedThoughtSteps,
+          usage: latestUsage,
+          isComplete: true,
+          isLoading: false,
+          isStreaming: false,
+        }),
       );
+
+      console.groupEnd();
+      return {
+        success: false,
+        error: backendContractError,
+        conversationHistory: conversationMessages,
+        usage: latestUsage,
+        pendingToolCalls: toolCalls,
+      };
     } catch (error: unknown) {
       const err = error as AnyRecord;
       console.error("❌ Error in conversation loop:", error);

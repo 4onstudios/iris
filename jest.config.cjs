@@ -1,6 +1,7 @@
 module.exports = {
   testEnvironment: "jsdom",
   setupFiles: ["./tests/mocks/setupEnv.cjs"],
+  setupFilesAfterEnv: ["./jest.setup.cjs"],
   transform: {
     "^.+\\.(mjs|cjs|js|jsx|ts|tsx)$": "babel-jest",
   },

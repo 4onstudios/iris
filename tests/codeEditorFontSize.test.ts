@@ -56,19 +56,19 @@ describe("getCodeEditorFontSizePx", () => {
     cssVars["--app-code-font-size-base"] = "13";
 
     expect(getCodeEditorFontSizePx(0)).toBe(13);
-    expect(getCodeEditorFontSizePx(2)).toBe(16);
+    expect(getCodeEditorFontSizePx(2)).toBe(18.72);
   });
 
   it("falls back to default base size when CSS value is invalid", () => {
     cssVars["--app-code-font-size-base"] = "not-a-number";
 
-    expect(getCodeEditorFontSizePx(0)).toBe(10);
+    expect(getCodeEditorFontSizePx(0)).toBe(12);
   });
 
   it("falls back to default base size when CSS value is non-positive", () => {
     cssVars["--app-code-font-size-base"] = "0";
 
-    expect(getCodeEditorFontSizePx(0)).toBe(10);
+    expect(getCodeEditorFontSizePx(0)).toBe(12);
   });
 });
 
@@ -107,14 +107,14 @@ describe("getMonacoOverflowWidgetOptions", () => {
 });
 
 describe("getActiveLineIndicatorColor", () => {
-  it("uses a semi-transparent version of the resolved theme primary accent", () => {
-    expect(getActiveLineIndicatorColor("dark")).toBe("rgba(25, 216, 255, 0.5)");
-    expect(getActiveLineIndicatorColor("light")).toBe("rgba(0, 127, 162, 0.5)");
+  it("uses a semi-transparent version of the resolved theme secondary text", () => {
+    expect(getActiveLineIndicatorColor("dark")).toBe("rgba(197, 208, 221, 0.45)");
+    expect(getActiveLineIndicatorColor("light")).toBe("rgba(66, 66, 66, 0.45)");
   });
 
   it("falls back to the default theme for unknown modes", () => {
     expect(getActiveLineIndicatorColor("unknown-mode")).toBe(
-      "rgba(25, 216, 255, 0.5)",
+      "rgba(197, 208, 221, 0.45)",
     );
   });
 });

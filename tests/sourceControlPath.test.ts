@@ -2,8 +2,8 @@ import { getSourceDisplayPath } from "../src/library/sourceControlPath";
 
 describe("getSourceDisplayPath", () => {
   it("preserves first folder character when repo root has trailing slash", () => {
-    const filePath = "/Users/uka.osim/renkap-repo/RenKap/umami/LoginForm.tsx";
-    const rootWithTrailingSlash = "/Users/uka.osim/renkap-repo/RenKap/";
+    const filePath = "/workspace/renkap-repo/RenKap/umami/LoginForm.tsx";
+    const rootWithTrailingSlash = "/workspace/renkap-repo/RenKap/";
 
     expect(getSourceDisplayPath(filePath, rootWithTrailingSlash)).toBe(
       "umami/LoginForm.tsx",
@@ -12,7 +12,7 @@ describe("getSourceDisplayPath", () => {
 
   it("returns unchanged path when file is outside repo root", () => {
     const filePath = "/tmp/other/LoginForm.tsx";
-    const root = "/Users/uka.osim/renkap-repo/RenKap";
+    const root = "/workspace/renkap-repo/RenKap";
 
     expect(getSourceDisplayPath(filePath, root)).toBe(filePath);
   });

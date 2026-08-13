@@ -12,6 +12,9 @@ import { useAui, useAuiState } from "@assistant-ui/store";
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
+import "katex/dist/katex.min.css";
 import {
   AgentTimeline,
   type TimelineEvent,
@@ -30,6 +33,7 @@ import {
   pickWorkingLabelWithDwell,
   type WorkingMessageCategory,
 } from "../library/chatWorkingPhrases";
+import { isFileMutationDiffPayload } from "../library/chatEditingModifiedDocumentEntry";
 
 import {
   Refresh,
@@ -244,92 +248,6 @@ const hashString = (str: string): string => {
     hash |= 0; // Convert to 32-bit integer
   }
   return Math.abs(hash).toString(36);
-};
-
-const isDiffPayloadResult = (
-  result: ToolResultValue,
-): result is ToolResultValue & { diff: string } => {
-  if (!result || typeof result !== "object") {
-    return false;
-  }
-
-  if (result.success === false || result.is_error === true) {
-    return false;
-  }
-
-  if (typeof result.error === "string" && result.error.trim().length > 0) {
-    return false;
-  }
-
-  return (
-    typeof result.diff === "string" &&
-    result.diff.length > 0
-  );
-};
-
-const normalizeText = (value: unknown): string => {
-  if (typeof value !== "string") {
-    return "";
-  }
-  return value.replace(/\r\n/g, "\n");
-};
-
-const prefixedDiffLines = (value: string, prefix: string): string => {
-  const lines = value.split("\n");
-  return lines.map((line) => `${prefix}${line}`).join("\n");
-};
-
-const buildSyntheticDiff = (
-  filePath: string,
-  oldContent: string,
-  newContent: string,
-): string => {
-  return [
-    `--- a/${filePath}`,
-    `+++ b/${filePath}`,
-    "@@",
-    prefixedDiffLines(oldContent, "-"),
-    prefixedDiffLines(newContent, "+"),
-  ].join("\n");
-};
-
-const getFallbackEditFromArgs = (
-  toolResult: ToolResultItem,
-): {
-  filePath: string;
-  oldContent: string;
-  newContent: string;
-  diff: string;
-  fileExisted: boolean;
-} | null => {
-  const args = (toolResult.args || {}) as Record<string, unknown>;
-  const filePath =
-    (typeof args.filePath === "string" && args.filePath) ||
-    (typeof args.path === "string" && args.path) ||
-    "";
-
-  if (!filePath) {
-    return null;
-  }
-
-  const oldContent = normalizeText(args.old_string ?? args.oldContent);
-  const newContent = normalizeText(args.new_string ?? args.newContent);
-
-  if (!oldContent && !newContent) {
-    return null;
-  }
-
-  if (oldContent === newContent) {
-    return null;
-  }
-
-  return {
-    filePath,
-    oldContent,
-    newContent,
-    diff: buildSyntheticDiff(filePath, oldContent, newContent),
-    fileExisted: true,
-  };
 };
 
 type LanguageInferencePreference = "typescript" | "javascript";
@@ -1021,17 +939,30 @@ const ChatMessageContent = ({
 
     // Create a signature for the current toolResults to detect actual changes
     const currentSignature = JSON.stringify(
-      stableToolResults.map((t: ToolResultItem) => ({
-        name: t.name || t.tool,
-        filePath: t.args?.filePath,
-        hasDiff: !!getToolResultValue(t.result).diff,
-        diffHash: (() => {
-          const diff = getToolResultValue(t.result).diff;
-          return typeof diff === "string" && diff.length > 0
-            ? hashString(diff)
-            : null;
-        })(),
-      })),
+      stableToolResults.map((toolResult: ToolResultItem) => {
+        const result = getToolResultValue(toolResult.result);
+        const diff = typeof result.diff === "string" ? result.diff : "";
+        const isCompleteMutation = isFileMutationDiffPayload(result);
+
+        return {
+          name: toolResult.name || toolResult.tool,
+          argsFilePath: toolResult.args?.filePath,
+          isCompleteMutation,
+          filePath: result.filePath,
+          fileExisted: result.fileExisted,
+          oldContentHash:
+            typeof result.oldContent === "string"
+              ? hashString(result.oldContent)
+              : null,
+          newContentHash:
+            typeof result.newContent === "string"
+              ? hashString(result.newContent)
+              : null,
+          linesAdded: result.linesAdded,
+          linesRemoved: result.linesRemoved,
+          diffHash: diff ? hashString(diff) : null,
+        };
+      }),
     );
 
     // Skip if we've already processed these exact results
@@ -1050,10 +981,9 @@ const ChatMessageContent = ({
       // Handle wrapped result format: {type: "json", value: {...}}
       const result = getToolResultValue(rawResult);
 
-      if (isDiffPayloadResult(result)) {
+      if (isFileMutationDiffPayload(result)) {
         const diffContent = result.diff;
-        const filePath =
-          result.filePath || toolResult.args?.filePath || "unknown";
+        const filePath = result.filePath;
 
         const existing = perFileChanges.get(filePath);
         perFileChanges.set(filePath, {
@@ -1063,36 +993,16 @@ const ChatMessageContent = ({
           oldContent:
             existing?.oldContent !== undefined
               ? existing.oldContent
-              : result.oldContent ?? "",
-          newContent: result.newContent ?? result.content ?? "",
+              : result.oldContent,
+          newContent: result.newContent,
           diff: diffContent,
-          linesAdded: (diffContent.match(/^\+(?!\+)/gm) || []).length,
-          linesRemoved: (diffContent.match(/^-(?!-)/gm) || []).length,
+          linesAdded: result.linesAdded,
+          linesRemoved: result.linesRemoved,
           // If any step indicates a newly created file, keep that flag.
           fileExisted:
             existing?.fileExisted === false
               ? false
               : result.fileExisted !== false,
-        });
-      } else {
-        const fallback = getFallbackEditFromArgs(toolResult);
-        if (!fallback) {
-          return;
-        }
-
-        const existing = perFileChanges.get(fallback.filePath);
-        perFileChanges.set(fallback.filePath, {
-          filePath: fallback.filePath,
-          oldContent:
-            existing?.oldContent !== undefined
-              ? existing.oldContent
-              : fallback.oldContent,
-          newContent: fallback.newContent,
-          diff: fallback.diff,
-          linesAdded: (fallback.diff.match(/^\+(?!\+)/gm) || []).length,
-          linesRemoved: (fallback.diff.match(/^-(?!-)/gm) || []).length,
-          fileExisted:
-            existing?.fileExisted === false ? false : fallback.fileExisted,
         });
       }
     });
@@ -1349,7 +1259,14 @@ const ChatMessageContent = ({
         ) : null}
         <div className="markdown-body">
           {isUserSubmitted ? (
-            <p className="chat-user-message-text">{renderedMessageContent}</p>
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm, remarkBreaks]}
+              components={{
+                p: ({ children }) => <p className="chat-user-message-text">{children}</p>,
+              }}
+            >
+              {renderedMessageContent}
+            </ReactMarkdown>
           ) : shouldUsePlainStreamingRender ? (
             <pre className="chat-streaming-plain-text">
               <span className="chat-streaming-sentence-list" aria-hidden="true">
@@ -1368,7 +1285,8 @@ const ChatMessageContent = ({
             </pre>
           ) : (
             <ReactMarkdown
-              remarkPlugins={[remarkGfm, remarkBreaks]}
+              remarkPlugins={[remarkGfm, remarkBreaks, remarkMath]}
+              rehypePlugins={[rehypeKatex as any]}
               components={{
                 // Enhanced code block with file path detection
                 code({ inline, className, children, ...props }: any) {
@@ -1555,8 +1473,8 @@ const ChatMessageContent = ({
     );
   };
 
-  const handleCopyResponse = useCallback(async () => {
-    if (!children || typeof children !== "string") {
+  const handleCopyResponse = useCallback(async (text: string) => {
+    if (!text || typeof text !== "string") {
       return;
     }
 
@@ -1565,7 +1483,7 @@ const ChatMessageContent = ({
     }
 
     try {
-      const didCopy = await clipboard.writeText(children);
+      const didCopy = await clipboard.writeText(text);
 
       if (!didCopy) {
         throw new Error("Clipboard copy did not complete");
@@ -1581,9 +1499,11 @@ const ChatMessageContent = ({
       setResponseCopyStatus("idle");
       copyResponseTimeoutRef.current = null;
     }, 1200);
-  }, [children]);
+  }, []);
 
   const renderMessageActions = () => {
+    const responseText = typeof children === "string" ? children : "";
+    const hasResponseText = responseText.trim().length > 0;
     const copyButtonLabel =
       responseCopyStatus === "success"
         ? "Copied"
@@ -1591,14 +1511,14 @@ const ChatMessageContent = ({
           ? COPY_BUTTON_ERROR_LABEL
           : "Copy";
     const canRetry = typeof onRegenerateResponse === "function";
-    const canCopyResponse = typeof children === "string" && children.length > 0;
-    const hasResponseText = typeof children === "string" && children.trim().length > 0;
+    const canCopyResponse = responseText.length > 0;
     const modelDisplay = formatModelIdLabel(modelId);
     const usageDisplay = formatUsageLabel(usage);
-
     const isFinalizedAssistantTurn =
       !isUserSubmitted &&
       (isComplete || (!isActivelyStreaming && !isLoading && hasResponseText));
+
+
 
     if (
       isFinalizedAssistantTurn &&
@@ -1611,8 +1531,8 @@ const ChatMessageContent = ({
               className="chat-message-action-button"
               type="button"
               onClick={onRegenerateResponse}
-              title="Retry"
-              aria-label="Retry"
+              title="Regenerate response (Cmd/Ctrl+Shift+R)"
+              aria-label="Regenerate response (Cmd/Ctrl+Shift+R)"
             >
               <Refresh width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
@@ -1626,11 +1546,13 @@ const ChatMessageContent = ({
                   : ""
                 }`.trim()}
               type="button"
-              onClick={handleCopyResponse}
-              title={copyButtonLabel}
-              aria-label={copyButtonLabel}
+              onClick={() => {
+                void handleCopyResponse(responseText);
+              }}
+              title={copyButtonLabel === "Copy" ? "Copy response" : copyButtonLabel}
+              aria-label={copyButtonLabel === "Copy" ? "Copy response" : copyButtonLabel}
             >
-              <Files width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+              <CopyIcon width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
           ) : null}
           {modelDisplay ? (

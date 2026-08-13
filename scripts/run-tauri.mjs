@@ -147,12 +147,26 @@ if (loadError) {
   }
 }
 
+// Force the Tauri CLI's beforeDevCommand/beforeBuildCommand shell to resolve the
+// same Node binary running this script, so a stale/older `node` earlier on PATH
+// (e.g. /usr/local/bin/node) can't be picked up and break ESM import attributes.
+const pathKey = process.platform === "win32"
+  ? Object.keys(process.env).find((key) => key.toLowerCase() === "path") || "Path"
+  : "PATH";
+const pathSeparator = process.platform === "win32" ? ";" : ":";
+const nodeDir = path.dirname(process.execPath);
+const tauriEnv = {
+  ...process.env,
+  [pathKey]: [nodeDir, process.env[pathKey]].filter(Boolean).join(pathSeparator),
+};
+
 const tauriEntry = require.resolve("@tauri-apps/cli/tauri.js");
 const result = spawnSync(
   process.execPath,
   [tauriEntry, ...process.argv.slice(2)],
   {
     stdio: "inherit",
+    env: tauriEnv,
   },
 );
 

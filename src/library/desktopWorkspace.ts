@@ -22,33 +22,22 @@ export const getDesktopWorkspacePath = (): string | null => {
     }
   }
 
-  if (!canUseLocalStorage()) {
-    return null;
-  }
-
-  const legacyPath = window.localStorage.getItem(DESKTOP_WORKSPACE_STORAGE_KEY);
-  if (legacyPath && canUseSessionStorage()) {
-    window.sessionStorage.setItem(DESKTOP_WORKSPACE_STORAGE_KEY, legacyPath);
-  }
-
-  return legacyPath;
+  return null;
 };
 
 export const setDesktopWorkspacePath = (workspacePath: string) => {
-  if (!workspacePath || !canUseSessionStorage()) {
+  if (!workspacePath) {
     return;
   }
 
-  window.sessionStorage.setItem(DESKTOP_WORKSPACE_STORAGE_KEY, workspacePath);
+  if (canUseSessionStorage()) {
+    window.sessionStorage.setItem(DESKTOP_WORKSPACE_STORAGE_KEY, workspacePath);
+  }
 };
 
 export const clearDesktopWorkspacePath = () => {
   if (canUseSessionStorage()) {
     window.sessionStorage.removeItem(DESKTOP_WORKSPACE_STORAGE_KEY);
-  }
-
-  if (canUseLocalStorage()) {
-    window.localStorage.removeItem(DESKTOP_WORKSPACE_STORAGE_KEY);
   }
 };
 

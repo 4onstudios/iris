@@ -2,9 +2,22 @@ import {
   applyStreamEventToState,
   applyStreamStateToMessageList,
   createInitialStreamReducerState,
+  splitStreamingThoughtText,
 } from "../src/containers/chat/streamReducer";
 
 describe("chatbot stream reducer", () => {
+  it("splits adjacent bold agent statuses into clean reasoning steps", () => {
+    expect(
+      splitStreamingThoughtText(
+        "contextual range reading****Inspecting test cases****Examining conditional logic**",
+      ),
+    ).toEqual([
+      "contextual range reading",
+      "Inspecting test cases",
+      "Examining conditional logic",
+    ]);
+  });
+
   it("defers thought splitting to render time and reuses the split per state", () => {
     const initial = createInitialStreamReducerState();
 
@@ -54,6 +67,117 @@ describe("chatbot stream reducer", () => {
 
     expect(next.streamedToolResults).toHaveLength(1);
     expect(next.streamedToolResults[0].status).toBe("pending_confirmation");
+  });
+
+  it("strips raw <tool_call> XML that GLM-style models leak into text deltas", () => {
+    const initial = createInitialStreamReducerState();
+
+    const withLeak = applyStreamEventToState(initial, {
+      type: "text_delta",
+      text: 'Let me search.<tool_call>grepSearch({"pattern":"complex"})',
+    });
+    expect(withLeak.answerText).toBe("Let me search.");
+
+    const withClosed = applyStreamEventToState(withLeak, {
+      type: "text_delta",
+      text: '<tool_call>grepSearch({"q":"x"})</tool_call> Done.',
+    });
+    expect(withClosed.answerText).toBe("Let me search.Done.");
+
+    const cleanDelta = applyStreamEventToState(withClosed, {
+      type: "text_delta",
+      text: " Final word.",
+    });
+    expect(cleanDelta.answerText).toBe("Let me search.Done. Final word.");
+
+    const consecutiveLeaks = applyStreamEventToState(cleanDelta, {
+      type: "text_delta",
+      text: "<tool_call>first()<tool_call>second()</tool_call> Kept.",
+    });
+    expect(consecutiveLeaks.answerText).toBe("Let me search.Done. Final word.Kept.");
+  });
+
+  it("tracks split tool-call XML across text deltas", () => {
+    let state = createInitialStreamReducerState();
+
+    for (const text of [
+      "Before <tool_ca",
+      "ll>read",
+      "File(...)<\/tool_",
+      "call> Done <tool_call>first()<tool_call>second()<\/tool_call> After",
+    ]) {
+      state = applyStreamEventToState(state, { type: "text_delta", text });
+    }
+
+    expect(state.answerText).toBe("Before Done  After");
+    expect(state.toolCallXmlBuffer).toBe("");
+    expect(state.insideToolCallXml).toBe(false);
+  });
+
+  it("strips provider tool transcripts leaked by custom agents across text deltas", () => {
+    let state = createInitialStreamReducerState();
+
+    for (const text of [
+      "I will inspect this.\nto=todoMan",
+      "ager  outcome json\n\n",
+      "{\"action\":\"add\",\"item\":{\"title\":\"Find } safely\"}}",
+      "\nto=searchFiles  payload json\n{\"path\":\".\",\"pattern\":\"**/*.py\"}",
+      "\nInspection complete.",
+    ]) {
+      state = applyStreamEventToState(state, { type: "text_delta", text });
+    }
+
+    expect(state.answerText).toBe("I will inspect this.\nInspection complete.");
+    expect(state.toolCallTranscriptBuffer).toBe("");
+  });
+
+  it("does not strip ordinary text containing a to assignment", () => {
+    let state = createInitialStreamReducerState();
+    state = applyStreamEventToState(state, { type: "text_delta", text: "Set to=primary" });
+    state = applyStreamEventToState(state, { type: "text_delta", text: " before continuing.\n" });
+
+    expect(state.answerText).toBe("Set to=primary before continuing.\n");
+  });
+
+  it("suppresses agent status chains mistakenly streamed as answer text", () => {
+    let state = createInitialStreamReducerState();
+
+    for (const text of [
+      "contextual range reading**",
+      "**Inspecting test cases****Analyzing conditional logic****Planning the fix*",
+      "*\nThe tests now pass.",
+    ]) {
+      state = applyStreamEventToState(state, { type: "text_delta", text });
+    }
+
+    expect(state.answerText).toBe("\nThe tests now pass.");
+    expect(state.insideAgentStatusText).toBe(false);
+  });
+
+  it("does not propagate split tool-call XML into a pending-confirmation message", () => {
+    let state = createInitialStreamReducerState();
+    state = applyStreamEventToState(state, {
+      type: "text_delta",
+      text: "Checking.<tool_call>read",
+    });
+    state = applyStreamEventToState(state, {
+      type: "text_delta",
+      text: "File(...)<\/tool_call> Ready.",
+    });
+
+    const messages = applyStreamStateToMessageList([
+      {
+        isUserSubmitted: false,
+        isComplete: false,
+        isLoading: true,
+        isStreaming: true,
+        message: "",
+        thoughtSteps: [],
+        toolResults: [],
+      },
+    ], state);
+
+    expect(messages[0].message).toBe("Checking.Ready.");
   });
 
   it("preserves pending_confirmation status from wrapped result payload", () => {

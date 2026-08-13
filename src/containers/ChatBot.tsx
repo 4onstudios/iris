@@ -31,6 +31,7 @@ import {
   TrashBin,
   Refresh,
   ChevronRight,
+  DiffCollapse,
 } from "../components/icons";
 import TodoPanel, {
   type TodoPanelItem,
@@ -60,7 +61,7 @@ import {
   type ChatEditingComposerState,
 } from "../library/chatEditingSession";
 import {
-  buildSyntheticDiff,
+  isFileMutationDiffPayload,
   type ChatEditingModifiedDocumentEntry,
 } from "../library/chatEditingModifiedDocumentEntry";
 import {
@@ -119,6 +120,10 @@ import {
 import { useApprovalModeMenu } from "./chat/useApprovalModeMenu";
 import { usePendingConfirmationRegistry } from "./chat/usePendingConfirmationRegistry";
 import { useChatConversationController } from "./chat/useChatConversationController";
+import {
+  groupSessionsByRecency,
+  type GroupedSessionSummary,
+} from "./chat/sessionRecency";
 import type { ChatMessagePayload } from "./chat/chatMessagePayload";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
@@ -174,6 +179,26 @@ function formatRelativeTime(timestamp: number): string {
   return `${value} yr${value === 1 ? "" : "s"} ago`;
 }
 
+const getLocalDayBoundaryKey = (timestamp: number = Date.now()): string => {
+  const value = new Date(timestamp);
+  return `${value.getFullYear()}-${value.getMonth()}-${value.getDate()}`;
+};
+
+const getMsUntilNextLocalMidnight = (timestamp: number = Date.now()): number => {
+  const now = new Date(timestamp);
+  const nextMidnight = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + 1,
+    0,
+    0,
+    0,
+    80,
+  );
+
+  return Math.max(80, nextMidnight.getTime() - now.getTime());
+};
+
 type FileChange = ChatEditingModifiedDocumentEntry;
 
 type RenderedChatMessageCacheEntry = {
@@ -198,6 +223,7 @@ type AssistantThreadVirtualizedMessagesProps = {
   assistantUiMessageIds: readonly string[];
   renderChatMessageByAssistantUiId: (assistantMessageId: string) => React.ReactNode;
   onAtBottomStateChange: (atBottom: boolean) => void;
+  reserveTurnStartSpace: boolean;
 };
 
 const AssistantThreadVirtualizedMessages = ({
@@ -206,13 +232,25 @@ const AssistantThreadVirtualizedMessages = ({
   assistantUiMessageIds,
   renderChatMessageByAssistantUiId,
   onAtBottomStateChange,
+  reserveTurnStartSpace,
 }: AssistantThreadVirtualizedMessagesProps) => {
+  const components = useMemo(
+    () => ({
+      ...virtuosoComponents,
+      Footer: () =>
+        reserveTurnStartSpace ? (
+          <div className="chatbot-turn-start-scroll-space" aria-hidden="true" />
+        ) : null,
+    }),
+    [reserveTurnStartSpace, virtuosoComponents],
+  );
+
   return (
     <Virtuoso
       ref={messagesVirtuosoRef}
       style={{ height: "100%", width: "100%" }}
       totalCount={assistantUiMessageIds.length}
-      components={virtuosoComponents}
+      components={components}
       defaultItemHeight={220}
       increaseViewportBy={{ top: 560, bottom: 860 }}
       computeItemKey={(index) => assistantUiMessageIds[index] || `msg-${index}`}
@@ -284,7 +322,10 @@ const toTimelineEventStatus = (
   return "pending";
 };
 
-const toolDetailFromArgs = (name: string, args: AnyRecord | undefined): string | undefined => {
+export const toolDetailFromArgs = (
+  name: string,
+  args: AnyRecord | undefined,
+): string | undefined => {
   const filePath =
     (typeof args?.filePath === "string" && args.filePath) ||
     (typeof args?.path === "string" && args.path) ||
@@ -307,8 +348,15 @@ const toolDetailFromArgs = (name: string, args: AnyRecord | undefined): string |
   }
 
   if (filePath) {
-    const base = filePath.split("/").pop();
-    return base || filePath;
+    const base = filePath.split("/").pop() || filePath;
+    if (
+      (name === "readFile" || name === "read_file") &&
+      typeof args?.startLine === "number" &&
+      typeof args?.endLine === "number"
+    ) {
+      return `${base}, lines ${args.startLine} to ${args.endLine}`;
+    }
+    return base;
   }
 
   if (typeof args?.query === "string") {
@@ -774,13 +822,6 @@ const hashString = (str: string): string => {
   return Math.abs(hash).toString(36);
 };
 
-const normalizeText = (value: unknown): string => {
-  if (typeof value !== "string") {
-    return "";
-  }
-  return value.replace(/\r\n/g, "\n");
-};
-
 // Parse a context-window label like "400K" or "1M" into an absolute token count.
 const parseContextWindowTokens = (label: string): number => {
   const match = /([\d.]+)\s*([KMkm]?)/.exec((label ?? "").trim());
@@ -1015,10 +1056,42 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const scrollLockRef = useRef(true);
   const isGeneratingRef = useRef(false);
   const pendingScrollToLatestRef = useRef(false);
+  const pendingScrollToLatestBehaviorRef = useRef<ScrollBehavior>("auto");
+  const pendingScrollToLatestAlignRef = useRef<"start" | "end">("end");
+  const pendingScrollToLatestLockRef = useRef(true);
+  const pendingScrollToLatestWaitForAssistantRef = useRef(false);
+  const pendingScrollToLatestTargetRef = useRef<"last" | "last-user">("last");
   const userScrollIntentRef = useRef<"none" | "up" | "down">("none");
   const userScrollIntentTimeoutRef = useRef<number | null>(null);
-  const requestScrollToLatest = useCallback(() => {
+  const pendingTurnStartBottomFollowRef = useRef(false);
+  const [reserveTurnStartSpace, setReserveTurnStartSpace] = useState(false);
+  const [showScrollToLatestButton, setShowScrollToLatestButton] = useState(false);
+  const requestScrollToLatest = useCallback((options?: {
+    behavior?: ScrollBehavior;
+    align?: "start" | "end";
+    lock?: boolean;
+    waitForAssistant?: boolean;
+    target?: "last" | "last-user";
+  }) => {
+    const behavior = options?.behavior ?? "auto";
+    const align = options?.align ?? "end";
+    const lock = options?.lock ?? true;
+    const waitForAssistant = options?.waitForAssistant ?? false;
+    const target = options?.target ?? "last";
+
+    pendingScrollToLatestBehaviorRef.current = behavior;
+    pendingScrollToLatestAlignRef.current = align;
+    pendingScrollToLatestLockRef.current = lock;
+    pendingScrollToLatestWaitForAssistantRef.current = waitForAssistant;
+    pendingScrollToLatestTargetRef.current = target;
     pendingScrollToLatestRef.current = true;
+  }, []);
+  const setScrollFollowLocked = useCallback((locked: boolean) => {
+    scrollLockRef.current = locked;
+    setShowScrollToLatestButton((prev) => {
+      const next = !locked;
+      return prev === next ? prev : next;
+    });
   }, []);
 
   const revokeTrackedBlobUrl = useCallback((value: unknown) => {
@@ -1360,7 +1433,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, []);
 
   useEffect(() => {
-    if (!composerValue.startsWith("/") || slashCommands !== null) {
+    if (slashCommands !== null) {
       return;
     }
 
@@ -1405,7 +1478,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return () => {
       cancelled = true;
     };
-  }, [composerValue, getClientSlashCommandsEnabled, slashCommands]);
+  }, [getClientSlashCommandsEnabled, slashCommands]);
   // Collect file changes from the latest assistant message for footer panel
   useEffect(() => {
     const lastMessage = messages[messages.length - 1];
@@ -1428,49 +1501,23 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       lastMessage?.toolResults
     ) {
       const fileChangesMap = new Map<string, FileChange>();
-      lastMessage.toolResults.forEach(({ args, result }: AnyRecord) => {
+      lastMessage.toolResults.forEach(({ result }: AnyRecord) => {
         const resolvedResult = getToolResultValue(result);
-        const filePath =
-          resolvedResult?.filePath ||
-          resolvedResult?.path ||
-          args?.filePath ||
-          args?.path;
-
-        if (!filePath) {
+        if (!isFileMutationDiffPayload(resolvedResult)) {
           return;
         }
 
-        const hasDirectDiff =
-          typeof resolvedResult?.diff === "string" &&
-          resolvedResult.diff.length > 0;
-
-        const fallbackOld = normalizeText(args?.old_string ?? args?.oldContent);
-        const fallbackNew = normalizeText(args?.new_string ?? args?.newContent);
-        const hasFallbackDiff = fallbackOld.length > 0 || fallbackNew.length > 0;
-
-        if (!hasDirectDiff && !hasFallbackDiff) {
-          return;
-        }
-
-        const diff = hasDirectDiff
-          ? resolvedResult.diff
-          : buildSyntheticDiff(filePath, fallbackOld, fallbackNew);
-
-        const oldContent = hasDirectDiff
-          ? resolvedResult.oldContent
-          : fallbackOld;
-        const newContent = hasDirectDiff
-          ? resolvedResult.newContent ?? resolvedResult.content ?? ""
-          : fallbackNew;
+        const filePath = resolvedResult.filePath;
+        const diff = resolvedResult.diff;
+        const oldContent = resolvedResult.oldContent;
+        const newContent = resolvedResult.newContent;
 
         const existing = fileChangesMap.get(filePath);
         fileChangesMap.set(filePath, {
           filePath,
           diff,
-          linesAdded:
-            resolvedResult.linesAdded ?? (diff.match(/^\+(?!\+)/gm) || []).length,
-          linesRemoved:
-            resolvedResult.linesRemoved ?? (diff.match(/^-(?!-)/gm) || []).length,
+          linesAdded: resolvedResult.linesAdded,
+          linesRemoved: resolvedResult.linesRemoved,
           oldContent:
             existing?.oldContent !== undefined
               ? existing.oldContent
@@ -1746,7 +1793,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return () => window.removeEventListener("settingsChanged", handleSettingsChanged);
   }, []);
 
-  const isAtBottom = (container: HTMLDivElement, threshold = 6): boolean => {
+  const isAtBottom = (container: HTMLDivElement, threshold = 12): boolean => {
     return isAtBottomPosition(
       container.scrollTop,
       container.clientHeight,
@@ -1804,8 +1851,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, [beginProgrammaticScroll]);
 
-  const scrollToBottom = useCallback((behavior: ScrollBehavior = "auto") => {
-    if (!scrollLockRef.current) {
+  const scrollToBottom = useCallback((
+    behavior: ScrollBehavior = "auto",
+    align: "start" | "end" = "end",
+    force = false,
+    target: "last" | "last-user" = "last",
+  ) => {
+    if (!force && !scrollLockRef.current) {
       return;
     }
     if (suppressAutoScrollRef.current) {
@@ -1831,26 +1883,45 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       const virtuosoBehavior: "auto" | "smooth" =
         effectiveBehavior === "smooth" ? "smooth" : "auto";
 
-      const messageCount = messagesRef.current.length;
-      if (messagesVirtuosoRef.current && scrollLockRef.current && messageCount > 0) {
+      const messages = messagesRef.current;
+      const messageCount = messages.length;
+      let targetIndex = messageCount - 1;
+      if (target === "last-user") {
+        for (let index = messageCount - 1; index >= 0; index -= 1) {
+          if (messages[index]?.isUserSubmitted === true) {
+            targetIndex = index;
+            break;
+          }
+        }
+      }
+      if (messagesVirtuosoRef.current && (force || scrollLockRef.current) && messageCount > 0) {
         beginProgrammaticScroll();
         messagesVirtuosoRef.current.scrollToIndex({
-          index: messageCount - 1,
-          align: "end",
+          index: Math.max(0, targetIndex),
+          align,
           behavior: virtuosoBehavior,
         });
       } else {
         const container = messagesScrollContainerRef.current;
-        if (container && scrollLockRef.current) {
+        if (container && (force || scrollLockRef.current)) {
           beginProgrammaticScroll();
+          const messageElements = container.querySelectorAll<HTMLElement>(
+            ".assistant-ui-message-root",
+          );
+          const targetElement = messageElements[Math.max(0, targetIndex)];
+          if (targetElement && align === "start") {
+            targetElement.scrollIntoView({ block: "start", behavior: effectiveBehavior });
+            scrollRafRef.current = null;
+            return;
+          }
           const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
           if (typeof container.scrollTo === "function") {
             container.scrollTo({
-              top: maxTop,
+              top: align === "start" ? 0 : maxTop,
               behavior: effectiveBehavior,
             });
           } else {
-            container.scrollTop = maxTop;
+            container.scrollTop = align === "start" ? 0 : maxTop;
           }
         }
       }
@@ -1864,7 +1935,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       behavior === "smooth"
         ? requestAnimationFrame(() => requestAnimationFrame(scheduleScroll))
         : requestAnimationFrame(scheduleScroll);
-  }, [beginProgrammaticScroll]);
+  }, [beginProgrammaticScroll, messagesRef]);
+
+  const handleScrollToLatest = useCallback(() => {
+    userScrollIntentRef.current = "down";
+    setReserveTurnStartSpace(false);
+    setScrollFollowLocked(true);
+    scrollToBottom("smooth");
+  }, [scrollToBottom, setScrollFollowLocked]);
 
   const withPersistedAutoScroll = useCallback((
     fn: () => void,
@@ -1884,14 +1962,31 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       !!activeElement && !!footerRef.current?.contains(activeElement);
 
     if ((wasAtBottom || wasScrollLocked) && !isFooterInteraction) {
-      scrollLockRef.current = true;
+      setScrollFollowLocked(true);
       scrollToBottom(behavior);
     }
-  }, [scrollToBottom]);
+  }, [scrollToBottom, setScrollFollowLocked]);
 
   const handleComposerValueChange = useCallback((nextValue: string) => {
     setComposerValue(nextValue);
   }, []);
+
+  const handleComposerSubmit = useCallback((value: string) => {
+    if (userScrollIntentTimeoutRef.current !== null) {
+      window.clearTimeout(userScrollIntentTimeoutRef.current);
+      userScrollIntentTimeoutRef.current = null;
+    }
+    userScrollIntentRef.current = "none";
+    pendingTurnStartBottomFollowRef.current = true;
+    setReserveTurnStartSpace(true);
+    requestScrollToLatest({
+      behavior: "smooth",
+      align: "start",
+      lock: false,
+      target: "last-user",
+    });
+    void onSendMessage(value);
+  }, [onSendMessage, requestScrollToLatest]);
 
   const handleMessagesScroll = useCallback((event?: React.UIEvent<HTMLDivElement>) => {
     if (programmaticScrollRef.current) {
@@ -1930,7 +2025,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         userScrollIntentRef.current = "none";
         userScrollIntentTimeoutRef.current = null;
       }, 3000);
-      scrollLockRef.current = false;
+      setScrollFollowLocked(false);
       return;
     }
 
@@ -1949,9 +2044,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     })) {
       return;
     }
-    scrollLockRef.current = atBottom;
-    // no-op: we intentionally keep scroll lock internal without a jump button.
-  }, []);
+
+    setScrollFollowLocked(atBottom);
+  }, [setScrollFollowLocked]);
 
   // When generation starts, just relock — the [messages] effect handles
   // the actual scroll-to-bottom via withPersistedAutoScroll.
@@ -1960,10 +2055,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       // Respect explicit user scroll-up intent; don't immediately re-engage
       // follow mode so reading the streaming result stays stable.
       if (userScrollIntentRef.current !== "up") {
-        scrollLockRef.current = true;
+        setScrollFollowLocked(true);
       }
     }
-  }, [isGenerating]);
+  }, [isGenerating, setScrollFollowLocked]);
 
   const resetChatEditingUi = useCallback(() => {
     setCurrentFileChanges([]);
@@ -2106,22 +2201,75 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return;
     }
 
+    const lastRawMessage = messagesRef.current[messagesRef.current.length - 1] as
+      | ChatMessagePayload
+      | undefined;
+    if (
+      pendingScrollToLatestWaitForAssistantRef.current &&
+      lastRawMessage &&
+      lastRawMessage.isUserSubmitted === true
+    ) {
+      return;
+    }
+
     if (!messagesVirtuosoRef.current && !messagesScrollContainerRef.current) {
       return;
     }
 
-    scrollLockRef.current = true;
-    scrollToBottom("auto");
+    setScrollFollowLocked(pendingScrollToLatestLockRef.current);
+    scrollToBottom(
+      pendingScrollToLatestBehaviorRef.current,
+      pendingScrollToLatestAlignRef.current,
+      !pendingScrollToLatestLockRef.current,
+      pendingScrollToLatestTargetRef.current,
+    );
     pendingScrollToLatestRef.current = false;
-  }, [assistantThreadMessages.length, scrollToBottom]);
+    pendingScrollToLatestBehaviorRef.current = "auto";
+    pendingScrollToLatestAlignRef.current = "end";
+    pendingScrollToLatestLockRef.current = true;
+    pendingScrollToLatestWaitForAssistantRef.current = false;
+    pendingScrollToLatestTargetRef.current = "last";
+  }, [assistantThreadMessages.length, scrollToBottom, setScrollFollowLocked]);
+
+  useEffect(() => {
+    pendingTurnStartBottomFollowRef.current = false;
+    setReserveTurnStartSpace(false);
+  }, [activeChatSessionId]);
+
+  const latestUserQueryForRegeneration = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const messagePayload = messages[index];
+      if (messagePayload?.isUserSubmitted !== true) {
+        for (let userIndex = index - 1; userIndex >= 0; userIndex -= 1) {
+          const candidate = messages[userIndex];
+          if (candidate?.isUserSubmitted !== true) {
+            continue;
+          }
+
+          if (typeof candidate.message === "string" && candidate.message.trim().length > 0) {
+            return candidate.message;
+          }
+        }
+
+        break;
+      }
+    }
+
+    return null;
+  }, [messages]);
+
+  const canRegenerateLatestResponse =
+    !composerSessionActive &&
+    typeof latestUserQueryForRegeneration === "string" &&
+    latestUserQueryForRegeneration.trim().length > 0;
 
   const onRegenerateResponse = useCallback(() => {
-    const lastQuery = messages[messages.length - 2].message;
-    if (typeof lastQuery !== "string") {
+    if (!canRegenerateLatestResponse || !latestUserQueryForRegeneration) {
       return;
     }
-    onSendMessage(lastQuery, true);
-  }, [messages, onSendMessage]); // onSendMessage is now stable with useCallback
+
+    onSendMessage(latestUserQueryForRegeneration, true);
+  }, [canRegenerateLatestResponse, latestUserQueryForRegeneration, onSendMessage]); // onSendMessage is stable via useCallback
 
   const onClearChat = useCallback(async () => {
     try {
@@ -2385,7 +2533,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         cancelAnimationFrame(scrollUnlockRafRef.current);
         scrollUnlockRafRef.current = null;
       }
-      scrollLockRef.current = true;
+      setScrollFollowLocked(true);
       return;
     }
 
@@ -2398,13 +2546,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       scrollUnlockRafRef.current = null;
       const container = messagesScrollContainerRef.current;
       if (!container) {
-        scrollLockRef.current = false;
+        setScrollFollowLocked(false);
         return;
       }
 
       const stillAtBottom = isAtBottom(container);
       if (stillAtBottom) {
-        scrollLockRef.current = true;
+        setScrollFollowLocked(true);
         return;
       }
 
@@ -2420,9 +2568,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         return;
       }
 
-      scrollLockRef.current = false;
+      setScrollFollowLocked(false);
     });
-  }, []);
+  }, [setScrollFollowLocked]);
 
   const virtuosoComponents = useMemo(() => {
     return {
@@ -2444,9 +2592,17 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     if (!pendingScrollToLatestRef.current) {
                       return;
                     }
-                    scrollLockRef.current = true;
+                    const latestMessage = messagesRef.current[messagesRef.current.length - 1];
+                    if (
+                      pendingScrollToLatestWaitForAssistantRef.current &&
+                      latestMessage?.isUserSubmitted === true
+                    ) {
+                      return;
+                    }
+                    setScrollFollowLocked(true);
                     scrollToBottom("auto");
                     pendingScrollToLatestRef.current = false;
+                    pendingScrollToLatestWaitForAssistantRef.current = false;
                   });
                 }
                 if (typeof ref === "function") {
@@ -2506,7 +2662,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         },
       ),
     };
-  }, [handleMessagesScroll, scrollToBottom]);
+  }, [handleMessagesScroll, scrollToBottom, setScrollFollowLocked]);
 
   const handleRemoveFile = useCallback((index: number) => {
     setFilesInContext((prev) => {
@@ -3003,10 +3159,57 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return;
     }
 
-    // Follow only when a new message arrives or the current assistant turn is
-    // still active. This prevents post-completion UI updates from pulling
-    // the viewport back to the bottom.
-    if (!hasNewMessage && !isActiveAssistantTurn) {
+    const lastRawMessage = messagesRef.current[messagesRef.current.length - 1] as
+      | ChatMessagePayload
+      | undefined;
+    if (
+      pendingScrollToLatestRef.current &&
+      pendingScrollToLatestAlignRef.current === "start" &&
+      lastRawMessage?.isUserSubmitted === true
+    ) {
+      return;
+    }
+
+    const hasAssistantOutput =
+      isActiveAssistantTurn &&
+      lastRawMessage?.isUserSubmitted !== true &&
+      ((typeof lastRawMessage?.message === "string" &&
+        lastRawMessage.message.length > 0) ||
+        (Array.isArray(lastRawMessage?.thoughtSteps) &&
+          lastRawMessage.thoughtSteps.length > 0) ||
+        (Array.isArray(lastRawMessage?.toolResults) &&
+          lastRawMessage.toolResults.length > 0));
+
+    if (pendingTurnStartBottomFollowRef.current) {
+      if (!hasAssistantOutput) {
+        return;
+      }
+
+      const container = messagesScrollContainerRef.current;
+      const messageElements = container?.querySelectorAll<HTMLElement>(
+        ".assistant-ui-message-root",
+      );
+      const latestMessageElement = messageElements?.[messageElements.length - 1];
+      if (container && latestMessageElement) {
+        const containerBottom = container.getBoundingClientRect().bottom;
+        const messageBottom = latestMessageElement.getBoundingClientRect().bottom;
+        if (messageBottom <= containerBottom + 1) {
+          return;
+        }
+      }
+
+      pendingTurnStartBottomFollowRef.current = false;
+      setReserveTurnStartSpace(false);
+      setScrollFollowLocked(true);
+      requestAnimationFrame(() => scrollToBottom("auto", "end", true));
+      return;
+    }
+
+    // Follow when a new message arrives, while an assistant turn is active,
+    // OR when follow-lock is still enabled. This covers post-completion UI
+    // expansions (warning banners, action rows, model badges) that can grow
+    // the last message after streaming has ended.
+    if (!hasNewMessage && !isActiveAssistantTurn && !scrollLockRef.current) {
       return;
     }
 
@@ -3018,7 +3221,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     withPersistedAutoScroll(() => {
       // messages changed; preserve follow behavior only if we were already pinned.
     }, followBehavior);
-  }, [messages, withPersistedAutoScroll]);
+  }, [messages, scrollToBottom, setScrollFollowLocked, withPersistedAutoScroll]);
 
   useEffect(() => {
     const footer = footerRef.current;
@@ -3107,6 +3310,40 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const slashPrefixMatch = composerValue.match(/^\/([a-zA-Z0-9-]*)$/);
   const slashPrefix = slashPrefixMatch ? slashPrefixMatch[1].toLowerCase() : null;
   const availableSlashCommands = slashCommands || [];
+  const compactSlashCommand = useMemo(
+    () =>
+      availableSlashCommands.find(
+        (command) =>
+          command.executeImmediately === true &&
+          (command.name.toLowerCase() === "compact" ||
+            command.aliases.some((alias) => alias.toLowerCase() === "compact")),
+      ) || null,
+    [availableSlashCommands],
+  );
+  const compactCommandName = compactSlashCommand?.name || null;
+  const canCompactConversation = messages.length > 1 && typeof compactCommandName === "string";
+  const handleCompactConversation = useCallback(() => {
+    if (!canCompactConversation || !compactCommandName) {
+      return;
+    }
+
+    if (userScrollIntentTimeoutRef.current !== null) {
+      window.clearTimeout(userScrollIntentTimeoutRef.current);
+      userScrollIntentTimeoutRef.current = null;
+    }
+
+    userScrollIntentRef.current = "none";
+    pendingTurnStartBottomFollowRef.current = true;
+    setReserveTurnStartSpace(true);
+    requestScrollToLatest({
+      behavior: "smooth",
+      align: "start",
+      lock: false,
+      target: "last-user",
+    });
+
+    void onSendMessage(`/${compactCommandName}`);
+  }, [canCompactConversation, compactCommandName, onSendMessage, requestScrollToLatest]);
   const slashSuggestions =
     slashPrefix === null
       ? []
@@ -3347,6 +3584,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         }
       }
 
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey) {
+        if (event.key.toLowerCase() === "r" && canRegenerateLatestResponse) {
+          event.preventDefault();
+          onRegenerateResponse();
+          return true;
+        }
+
+        if (event.key.toLowerCase() === "k" && canCompactConversation) {
+          event.preventDefault();
+          handleCompactConversation();
+          return true;
+        }
+      }
+
       if (!showSlashSuggestions) {
         return false;
       }
@@ -3383,6 +3634,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       activeQueuedPromptIndex,
       handleSlashSuggestionSelect,
       handleQueuedPromptSelect,
+      canRegenerateLatestResponse,
+      onRegenerateResponse,
+      canCompactConversation,
+      handleCompactConversation,
       queuedPrompts,
       showSlashSuggestions,
       slashSuggestions,
@@ -3431,6 +3686,39 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   const selectedSessionSummary = chatSessionSummaries.find(
     (session) => session.id === (selectedChatSessionId || activeChatSessionId),
+  );
+  const [sessionRecencyDayKey, setSessionRecencyDayKey] = useState<string>(() =>
+    getLocalDayBoundaryKey(),
+  );
+  useEffect(() => {
+    let timeoutId: number | null = null;
+
+    const scheduleDayBoundaryTick = () => {
+      timeoutId = window.setTimeout(() => {
+        setSessionRecencyDayKey(getLocalDayBoundaryKey());
+        scheduleDayBoundaryTick();
+      }, getMsUntilNextLocalMidnight());
+    };
+
+    scheduleDayBoundaryTick();
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        setSessionRecencyDayKey(getLocalDayBoundaryKey());
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, []);
+  const groupedSessionSummaries = useMemo(
+    () => groupSessionsByRecency(chatSessionSummaries),
+    [chatSessionSummaries, sessionRecencyDayKey],
   );
   const selectedSessionTitle = selectedSessionSummary?.title || "New Chat";
   const [dismissedTodoPanelKey, setDismissedTodoPanelKey] = useState<string | null>(null);
@@ -3554,53 +3842,77 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   </button>
                 </li>
               ) : null}
-              {chatSessionSummaries.map((session) => {
-                const isActiveSession =
-                  session.id === (selectedChatSessionId || activeChatSessionId);
-                return (
-                  <li
-                    key={session.id}
-                    className={`chatbot-session-list-item ${
-                      isActiveSession ? "active" : ""
-                    }`}
-                    role="option"
-                    aria-selected={isActiveSession}
-                    tabIndex={0}
-                    onClick={() => {
-                      void handleOpenChatSessionFromList(session.id);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        void handleOpenChatSessionFromList(session.id);
-                      }
-                    }}
-                    title={session.title}
-                  >
-                    <span className="chatbot-session-list-row">
-                      <span className="chatbot-session-list-title">
-                        {session.title}
-                      </span>
-                      <button
-                        type="button"
-                        className="chatbot-session-list-delete-button"
-                        onClick={(event) => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          void handleDeleteChatSessionById(session.id);
-                        }}
-                        title={`Delete ${session.title}`}
-                        aria-label={`Delete ${session.title}`}
-                      >
-                        <TrashBin width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-                      </button>
-                    </span>
-                    <span className="chatbot-session-list-time">
-                      {formatRelativeTime(session.updatedAt)}
-                    </span>
+              {groupedSessionSummaries.map((group) => (
+                <React.Fragment key={group.key}>
+                  <li className="chatbot-session-group-label" role="presentation" aria-hidden="true">
+                    {group.label}
                   </li>
-                );
-              })}
+                  {group.sessions.map((session) => {
+                    const isActiveSession =
+                      session.id === (selectedChatSessionId || activeChatSessionId);
+                    const isNewSession = session.messageCount <= 0;
+                    return (
+                      <li
+                        key={session.id}
+                        className={`chatbot-session-list-item ${
+                          isActiveSession ? "active" : ""
+                        }`}
+                        role="option"
+                        aria-selected={isActiveSession}
+                        tabIndex={0}
+                        onClick={() => {
+                          void handleOpenChatSessionFromList(session.id);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            void handleOpenChatSessionFromList(session.id);
+                          }
+                        }}
+                        title={session.title}
+                      >
+                        <span className="chatbot-session-list-row">
+                          <span className="chatbot-session-list-title">
+                            {session.title}
+                          </span>
+                          <span className="chatbot-session-list-meta" aria-hidden="true">
+                            {isActiveSession ? (
+                              <span className="chatbot-session-list-badge chatbot-session-list-badge--active">
+                                Active
+                              </span>
+                            ) : null}
+                            {isNewSession ? (
+                              <span className="chatbot-session-list-badge chatbot-session-list-badge--new">
+                                New
+                              </span>
+                            ) : (
+                              <span className="chatbot-session-list-count">
+                                {session.messageCount} msg{session.messageCount === 1 ? "" : "s"}
+                              </span>
+                            )}
+                          </span>
+                          <button
+                            type="button"
+                            className="chatbot-session-list-delete-button"
+                            onClick={(event) => {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              void handleDeleteChatSessionById(session.id);
+                            }}
+                            title={`Delete ${session.title}`}
+                            aria-label={`Delete ${session.title}`}
+                          >
+                            <TrashBin width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                          </button>
+                        </span>
+                        <span className="chatbot-session-list-time">
+                          {formatRelativeTime(session.updatedAt)}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </React.Fragment>
+              ))}
             </ul>
           </div>
 
@@ -3669,6 +3981,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     assistantUiMessageIds={assistantUiMessageIds}
                     renderChatMessageByAssistantUiId={renderChatMessageByAssistantUiId}
                     onAtBottomStateChange={handleVirtuosoAtBottomStateChange}
+                    reserveTurnStartSpace={reserveTurnStartSpace}
                   />
                 ) : (
                   <div
@@ -3681,6 +3994,21 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     </ThreadPrimitive.Messages>
                   </div>
                 )}
+                {showScrollToLatestButton ? (
+                  <button
+                    type="button"
+                    className="chatbot-scroll-to-latest-button"
+                    onClick={handleScrollToLatest}
+                    title="Scroll to latest message"
+                    aria-label="Scroll to latest message"
+                  >
+                    <ChevronRight
+                      width={ICON_SIZE.compact}
+                      height={ICON_SIZE.compact}
+                      className="chatbot-scroll-to-latest-icon"
+                    />
+                  </button>
+                ) : null}
               </div>
             )}
 
@@ -3705,8 +4033,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             onPrefill={handleTodoPrefill}
           />
         ) : null}
+        {composerSessionActive ? (
+          <div className="chatbot-streaming-bar" role="status" aria-live="polite">
+            <span className="chat-message-streaming-dot" aria-hidden="true" />
+            <span className="chatbot-streaming-bar-label">Generating response</span>
+          </div>
+        ) : null}
         <TextField
-          onSubmit={onSendMessage}
+          onSubmit={handleComposerSubmit}
           value={composerValue}
           onValueChange={handleComposerValueChange}
           onKeyDown={handleComposerKeyDown}
@@ -3754,6 +4088,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                       <span className="chatbot-slash-suggestion-name">
                         /{command.name}
                       </span>
+                      <span className="chatbot-slash-suggestion-tags" aria-hidden="true">
+                        {command.executeImmediately ? (
+                          <span className="chatbot-slash-suggestion-tag chatbot-slash-suggestion-tag--run">
+                            Enter inserts
+                          </span>
+                        ) : null}
+                        <span className="chatbot-slash-suggestion-tag">
+                          {command.kind === "shell" ? "Shell" : "Built-in"}
+                        </span>
+                      </span>
                       {command.aliases.length > 0 ? (
                         <span className="chatbot-slash-suggestion-aliases">
                           {command.aliases.map((alias) => `/${alias}`).join(" ")}
@@ -3764,6 +4108,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                       </span>
                     </button>
                   ))}
+                  <div className="chatbot-slash-suggestions-help" role="note">
+                    ↑↓ select, Enter or Tab insert
+                  </div>
                 </div>
               ) : null}
 
@@ -4066,6 +4413,24 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     </button>
                   </div>
                 ) : null}
+                <button
+                  className="chatbot-toolbar-icon-button chatbot-toolbar-quick-action-button chatbot-toolbar-compact-button"
+                  onClick={handleCompactConversation}
+                  type="button"
+                  disabled={!canCompactConversation}
+                  title={
+                    !canCompactConversation
+                      ? !compactCommandName
+                        ? "Compact is unavailable because the command capability is not available"
+                        : "Compact is available once the conversation has at least two messages"
+                      : composerSessionActive
+                        ? `Queue /${compactCommandName} to run after the current response (Cmd/Ctrl+Shift+K)`
+                        : `Run /${compactCommandName} to compress conversation history (Cmd/Ctrl+Shift+K)`
+                  }
+                  aria-label="Compact conversation history"
+                >
+                  <DiffCollapse width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                </button>
                 <button
                   className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${getSendButtonModifier(composerSessionActive, hasValue && !disabled, hasQueuedAction)}`}
                   onClick={sendAction}

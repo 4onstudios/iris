@@ -1,2 +1,2 @@
-// Re-export from telemetryHooks for backwards compatibility
+// Re-export from telemetryHooks
 export { useFileTracking } from "./telemetryHooks";

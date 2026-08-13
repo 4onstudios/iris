@@ -213,7 +213,7 @@ pub fn get_git_status(workspace_path: String) -> Result<GitStatusResponse, Strin
     for entry in statuses.iter() {
         let status = entry.status();
         let relative_path = match entry.path() {
-            Some(path) if !path.is_empty() => PathBuf::from(path),
+            Ok(path) if !path.is_empty() => PathBuf::from(path),
             _ => continue,
         };
 

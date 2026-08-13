@@ -78,6 +78,10 @@ const hasCreateWritable = (
   );
 };
 
+const isFileObject = (fileHandle: FileHandleLike): fileHandle is File => {
+  return typeof File !== "undefined" && fileHandle instanceof File;
+};
+
 const getErrorMessage = (err: unknown): string => {
   if (err instanceof Error) {
     return err.message;
@@ -115,8 +119,8 @@ export const readFileContent = async (fileHandle: FileHandleLike): Promise<strin
     return await file.text();
   }
 
-  // Legacy File object (fallback)
-  if (fileHandle instanceof File) {
+  // File-backed tabs (e.g. dropped/uploaded files)
+  if (isFileObject(fileHandle)) {
     return await fileHandle.text();
   }
 
@@ -185,7 +189,7 @@ export const writeFileContent = async (
     return;
   }
 
-  // Legacy/unsupported mode
+  // Unsupported mode
   throw new Error(
     "File handle does not support writing. Please re-open the folder using \"Open Folder\"."
   );
@@ -235,6 +239,15 @@ export const getFileMetadata = async (fileHandle: FileHandleLike): Promise<FileM
       size: file.size,
       lastModified: file.lastModified,
       isReadOnly: false,
+    };
+  }
+
+  if (isFileObject(fileHandle)) {
+    return {
+      name: fileHandle.name,
+      size: fileHandle.size,
+      lastModified: fileHandle.lastModified,
+      isReadOnly: true,
     };
   }
 
@@ -461,6 +474,6 @@ export const isFileWritable = async (fileHandle: FileHandleLike): Promise<boolea
     }
   }
 
-  // Legacy File objects can't be written to
+  // Unsupported handles can't be written to
   return false;
 };

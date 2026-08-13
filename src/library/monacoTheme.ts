@@ -198,11 +198,17 @@ export const defineMonacoThemes = (monaco: Monaco): void => {
     const diffAddedBase = normalizeHex6(theme.diff.added, "#3FB950");
     const diffRemovedBase = normalizeHex6(theme.diff.removed, "#F85149");
     const editorBackground = normalizeHex6(theme.bg.primary, "#0C1118");
+    const selectedBackground = normalizeHex6(theme.bg.selected, theme.bg.primary);
 
     const diffAddedLine = blendHex(diffAddedBase, editorBackground, isLightTheme ? 0.12 : 0.28);
     const diffRemovedLine = blendHex(diffRemovedBase, editorBackground, isLightTheme ? 0.12 : 0.28);
     const diffAddedText = blendHex(diffAddedBase, editorBackground, isLightTheme ? 0.2 : 0.4);
     const diffRemovedText = blendHex(diffRemovedBase, editorBackground, isLightTheme ? 0.2 : 0.4);
+    const activeLineBackground = blendHex(
+      selectedBackground,
+      editorBackground,
+      isLightTheme ? 0.52 : 0.42,
+    );
     const overviewAdded = diffAddedBase;
     const overviewRemoved = diffRemovedBase;
 
@@ -248,6 +254,10 @@ export const defineMonacoThemes = (monaco: Monaco): void => {
         // ── Editor chrome ──────────────────────────────────────────
         "editor.background": theme.bg.primary,
         "editor.foreground": theme.text.primary,
+        "editor.lineHighlightBackground": activeLineBackground,
+        "editor.lineHighlightBorder": "#00000000",
+        "editorLineNumber.foreground": theme.text.tertiary,
+        "editorLineNumber.activeForeground": theme.text.primary,
         "editorGutter.background": theme.bg.secondary,
         "editorGutter.addedBackground": theme.git.added,
         "editorGutter.deletedBackground": theme.git.deleted,

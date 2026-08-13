@@ -139,7 +139,7 @@ describe("TerminalPanel workspace changes", () => {
 
     localStorage.clear();
     sessionStorage.clear();
-    localStorage.setItem("tauriDirectoryPath", "/workspace/one");
+    sessionStorage.setItem("tauriDirectoryPath", "/workspace/one");
     localStorage.setItem("terminalSecurityWarningDismissed", "true");
 
     mockFns.isAbsolute.mockResolvedValue(true);
@@ -196,7 +196,7 @@ describe("TerminalPanel workspace changes", () => {
       workingDir: "/workspace/one",
     });
 
-    localStorage.setItem("tauriDirectoryPath", "/workspace/two");
+    sessionStorage.setItem("tauriDirectoryPath", "/workspace/two");
 
     await act(async () => {
       window.dispatchEvent(
@@ -219,7 +219,7 @@ describe("TerminalPanel workspace changes", () => {
     expect(terminalInstances.length).toBeGreaterThanOrEqual(2);
   });
 
-  it("re-creates the terminal when toggled closed then reopened", async () => {
+  it("reuses the terminal session when toggled closed then reopened", async () => {
     // First open
     await act(async () => {
       root.render(
@@ -237,6 +237,8 @@ describe("TerminalPanel workspace changes", () => {
       (c: unknown[]) => c[0] === "create_terminal",
     ).length;
     expect(createCallsAfterFirstOpen).toBe(1);
+    expect(terminalInstances).toHaveLength(1);
+    const firstTerminalInstance = terminalInstances[0];
 
     // Close (isOpen = false)
     await act(async () => {
@@ -264,12 +266,18 @@ describe("TerminalPanel workspace changes", () => {
     });
     await flushPromises();
 
-    // Should have created a new xterm instance for the reopened terminal
-    expect(terminalInstances.length).toBeGreaterThanOrEqual(2);
+    // Keep-mounted behavior should reuse the same xterm/session.
+    expect(terminalInstances).toHaveLength(1);
+    expect(terminalInstances[0]).toBe(firstTerminalInstance);
+
+    const createCallsAfterReopen = mockFns.invoke.mock.calls.filter(
+      (c: unknown[]) => c[0] === "create_terminal",
+    ).length;
+    expect(createCallsAfterReopen).toBe(1);
   });
 
   it("keeps the latest workspace path when switch events race", async () => {
-    let resolveDelayedAbsolute: ((value: boolean) => void) | null = null;
+    let resolveDelayedAbsolute: (value: boolean) => void = () => {};
     const delayedAbsoluteCheck = new Promise<boolean>((resolve) => {
       resolveDelayedAbsolute = resolve;
     });
@@ -312,9 +320,7 @@ describe("TerminalPanel workspace changes", () => {
     await flushPromises();
 
     // Resolve the stale async validation after the latest path already won.
-    if (resolveDelayedAbsolute) {
-      resolveDelayedAbsolute(true);
-    }
+    resolveDelayedAbsolute(true);
     await flushPromises();
 
     const createTerminalCalls = mockFns.invoke.mock.calls.filter(
@@ -343,7 +349,7 @@ describe("TerminalPanel workspace changes", () => {
     });
     await flushPromises();
 
-    localStorage.removeItem("tauriDirectoryPath");
+    sessionStorage.removeItem("tauriDirectoryPath");
     sessionStorage.clear();
 
     await act(async () => {
@@ -416,7 +422,7 @@ describe("TerminalPanel workspace changes", () => {
   });
 
   it("reopens correctly when hidden before backend init finishes", async () => {
-    let resolveCreateTerminal: ((value: string) => void) | null = null;
+    let resolveCreateTerminal: (value: string) => void = () => {};
     const delayedCreateTerminal = new Promise<string>((resolve) => {
       resolveCreateTerminal = resolve;
     });
@@ -465,9 +471,7 @@ describe("TerminalPanel workspace changes", () => {
       );
     });
 
-    if (resolveCreateTerminal) {
-      resolveCreateTerminal("terminal:/workspace/one");
-    }
+    resolveCreateTerminal("terminal:/workspace/one");
     await flushPromises();
 
     await act(async () => {
@@ -482,15 +486,22 @@ describe("TerminalPanel workspace changes", () => {
     });
     await flushPromises();
 
-    expect(mockFns.invoke).toHaveBeenCalledWith("pause_terminal_output", {
-      terminalId: "terminal:/workspace/one",
+    const createTerminalCalls = mockFns.invoke.mock.calls.filter(
+      (call: unknown[]) => call[0] === "create_terminal",
+    );
+    expect(createTerminalCalls).toHaveLength(1);
+    expect(createTerminalCalls[0][1]).toMatchObject({
+      workingDir: "/workspace/one",
     });
-    expect(mockFns.invoke).toHaveBeenCalledWith("resume_terminal_output", {
-      terminalId: "terminal:/workspace/one",
-    });
-    expect(mockFns.invoke).toHaveBeenCalledWith("write_to_terminal", {
-      terminalId: "terminal:/workspace/one",
-      data: "\f",
-    });
+
+    // Keep-mounted behavior should avoid pause/resume churn while hidden.
+    const pauseCalls = mockFns.invoke.mock.calls.filter(
+      (call: unknown[]) => call[0] === "pause_terminal_output",
+    );
+    const resumeCalls = mockFns.invoke.mock.calls.filter(
+      (call: unknown[]) => call[0] === "resume_terminal_output",
+    );
+    expect(pauseCalls).toHaveLength(0);
+    expect(resumeCalls).toHaveLength(0);
   });
 });

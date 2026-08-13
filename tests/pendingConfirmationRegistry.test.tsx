@@ -1,6 +1,5 @@
-import React from "react";
-import ReactDOM from "react-dom";
-import { act } from "react-dom/test-utils";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
 import { usePendingConfirmationRegistry } from "../src/containers/chat/usePendingConfirmationRegistry";
 
 type Registry = ReturnType<typeof usePendingConfirmationRegistry>;
@@ -16,8 +15,9 @@ const renderRegistry = (): { registry: () => Registry; cleanup: () => void } => 
     return null;
   };
 
+  const root = createRoot(container);
   act(() => {
-    ReactDOM.render(<Harness />, container);
+    root.render(<Harness />);
   });
 
   return {
@@ -28,7 +28,9 @@ const renderRegistry = (): { registry: () => Registry; cleanup: () => void } => 
       return latest;
     },
     cleanup: () => {
-      ReactDOM.unmountComponentAtNode(container);
+      act(() => {
+        root.unmount();
+      });
       container.remove();
     },
   };

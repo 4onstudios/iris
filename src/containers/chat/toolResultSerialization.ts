@@ -5,6 +5,15 @@ export type SerializableToolResult = {
   result?: unknown;
 };
 
+const MAX_RESULT_CHARS = 12_000;
+const MAX_CONTINUATION_CHARS = 240_000;
+const TRUNCATION_MARKER = "\n[truncated for final-answer synthesis]";
+
+const truncateForContinuation = (value: string, maxChars: number): string => {
+  if (value.length <= maxChars) return value;
+  return `${value.slice(0, Math.max(0, maxChars - TRUNCATION_MARKER.length))}${TRUNCATION_MARKER}`;
+};
+
 const toRecord = (value: unknown): Record<string, unknown> | null => {
   if (!value || typeof value !== "object") {
     return null;
@@ -49,6 +58,12 @@ export const serializeToolResultForContinuation = (
   );
 
   const error = firstNonEmptyString(rawResult.error, nestedValue?.error);
+  const resultPath = firstNonEmptyString(
+    rawResult.filePath,
+    rawResult.path,
+    nestedValue?.filePath,
+    nestedValue?.path,
+  );
 
   const exitCode =
     typeof rawResult.exitCode !== "undefined"
@@ -67,22 +82,38 @@ export const serializeToolResultForContinuation = (
   const parts = [
     `Tool: ${toolName}`,
     `Status: ${displayStatus}`,
+    resultPath ? `Path: ${resultPath}` : "",
     typeof exitCode !== "undefined" ? `ExitCode: ${String(exitCode)}` : "",
     error ? `Error: ${error}` : "",
     output ? `Output:\n${output}` : "",
     `ResultJSON:\n${JSON.stringify(toolResult.result ?? {}, null, 2)}`,
   ].filter((part) => part.length > 0);
 
-  return parts.join("\n");
+  return truncateForContinuation(parts.join("\n"), MAX_RESULT_CHARS);
 };
 
 export const serializeToolResultsForContinuation = (
   toolResults: SerializableToolResult[],
   unknownToolLabel = "unknown_tool",
 ): string => {
-  return toolResults
-    .map((toolResult) =>
-      serializeToolResultForContinuation(toolResult, unknownToolLabel),
-    )
-    .join("\n\n");
+  const serializedResults = toolResults.map((toolResult) =>
+    serializeToolResultForContinuation(toolResult, unknownToolLabel),
+  );
+  const selected: string[] = [];
+  let remainingChars = MAX_CONTINUATION_CHARS;
+
+  for (let index = serializedResults.length - 1; index >= 0; index -= 1) {
+    const separatorChars = selected.length > 0 ? 2 : 0;
+    const result = serializedResults[index];
+    if (result.length + separatorChars > remainingChars) break;
+    selected.unshift(result);
+    remainingChars -= result.length + separatorChars;
+  }
+
+  const omittedCount = serializedResults.length - selected.length;
+  const omissionNotice = omittedCount > 0
+    ? `[${omittedCount} older tool result${omittedCount === 1 ? "" : "s"} omitted for payload safety]\n\n`
+    : "";
+
+  return `${omissionNotice}${selected.join("\n\n")}`;
 };

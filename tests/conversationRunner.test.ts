@@ -35,6 +35,7 @@ jest.mock("../src/containers/chat/streamOrchestrator", () => ({
 
 import { runConversationLoop } from "../src/containers/chat/conversationRunner";
 import { knowledgeGraph } from "../src/library/knowledgeGraph";
+import { eventBus, Events } from "../src/library/eventBus";
 
 describe("runConversationLoop", () => {
   const abortSignal = new AbortController().signal;
@@ -70,7 +71,7 @@ describe("runConversationLoop", () => {
         initialMessage: "Help me inspect this repo",
         modelId: "gpt-test",
         filesInContext: [],
-        workspaceRoot: "/Users/uka.osim/iris",
+        workspaceRoot: "/workspace/iris",
         workspaceStructure: null,
         abortSignal,
         setMessages,
@@ -156,7 +157,7 @@ describe("runConversationLoop", () => {
     params.executeCommandConfirmation = jest.fn().mockResolvedValue({
       result: {
         success: true,
-        output: "/Users/uka.osim/iris",
+        output: "/workspace/iris",
       },
     });
 
@@ -214,6 +215,76 @@ describe("runConversationLoop", () => {
     });
   });
 
+  it("fails fast when backend returns pending tool calls", async () => {
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: {
+        get: jest.fn(() => "application/json"),
+      },
+      json: jest.fn().mockResolvedValue({
+        success: true,
+        response: "Attempting to continue",
+        toolCalls: [
+          {
+            name: "readFile",
+            args: { filePath: "README.md" },
+          },
+        ],
+        executedToolResults: [],
+      }),
+    });
+
+    const { params } = createParams();
+
+    const result = await runConversationLoop(params as any);
+
+    expect(result).toMatchObject({
+      success: false,
+      error: expect.stringContaining("Backend-only tool execution is enabled"),
+    });
+    expect(result.pendingToolCalls).toEqual([
+      {
+        name: "readFile",
+        args: { filePath: "README.md" },
+      },
+    ]);
+  });
+
+  it("preserves UNC paths in workspace mutation events", async () => {
+    const uncPath = "\\\\server\\share\\project\\src\\updated.ts";
+    const emitSpy = jest.spyOn(eventBus, "emit");
+
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: {
+        get: jest.fn(() => "application/json"),
+      },
+      json: jest.fn().mockResolvedValue({
+        success: true,
+        response: "Updated the file.",
+        toolCalls: [],
+        executedToolResults: [
+          {
+            name: "writeFile",
+            args: { filePath: uncPath },
+            status: "completed",
+            result: { value: { success: true } },
+          },
+        ],
+      }),
+    });
+
+    const { params } = createParams({ workspaceRoot: "C:\\project" });
+    await runConversationLoop(params as any);
+
+    expect(emitSpy).toHaveBeenCalledWith(Events.WORKSPACE_FILES_CHANGED, {
+      tool: "writeFile",
+      path: uncPath,
+    });
+  });
+
   it("compresses oversized file context into knowledge graph summaries before sending", async () => {
     (global.fetch as jest.Mock).mockResolvedValue({
       ok: true,
@@ -229,7 +300,7 @@ describe("runConversationLoop", () => {
       }),
     });
 
-    const filePath = "/Users/uka.osim/iris/src/huge.ts";
+    const filePath = "/workspace/iris/src/huge.ts";
     mockKnowledgeGraphNodes.set(filePath, {
       id: filePath,
       type: "file",
@@ -345,6 +416,82 @@ describe("runConversationLoop", () => {
           content: expect.stringContaining("previous response stream was interrupted"),
         }),
       ]),
+    );
+  });
+
+  it("requests exactly one max-budget synthesis continuation and returns the final answer", async () => {
+    (global.fetch as jest.Mock)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: {
+          get: jest.fn(() => "application/json"),
+        },
+        json: jest.fn().mockResolvedValue({
+          success: true,
+          response: "Exploration budget reached after tool execution.",
+          toolCalls: [],
+          executedToolResults: [
+            {
+              name: "readFile",
+              args: { filePath: "README.md" },
+              result: { success: true, output: "README content" },
+              status: "completed",
+            },
+          ],
+          maxStepsReached: true,
+          stepsUsed: 1,
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: {
+          get: jest.fn(() => "application/json"),
+        },
+        json: jest.fn().mockResolvedValue({
+          success: true,
+          response: "Final synthesized answer from collected tool results.",
+          toolCalls: [],
+          executedToolResults: [],
+          maxStepsReached: false,
+          stepsUsed: 1,
+        }),
+      });
+
+    const { params } = createParams();
+    const result = await runConversationLoop(params as any);
+
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({
+      success: true,
+      response: "Final synthesized answer from collected tool results.",
+      waitingForUserInput: false,
+    });
+
+    const secondCall = (global.fetch as jest.Mock).mock.calls[1];
+    const secondBody = JSON.parse(String(secondCall?.[1]?.body || "{}"));
+    const continuationMessages = (secondBody.conversationHistory || []).filter(
+      (msg: any) => msg?.role === "user" && msg?.continuationType === "tool_results",
+    );
+
+    expect(continuationMessages).toHaveLength(1);
+    expect(continuationMessages[0].content).toContain("Tool execution results:");
+    expect(continuationMessages[0].content).toContain("Tool: readFile");
+    expect(continuationMessages[0].content).not.toContain(
+      "The tool-action budget is exhausted and tools are disabled for this turn.",
+    );
+    const synthesisMessage = secondBody.conversationHistory.at(-1);
+    expect(synthesisMessage).toMatchObject({
+      role: "user",
+      continuationType: "final_synthesis",
+    });
+    expect(secondBody.message).toBe(synthesisMessage.content);
+    expect(synthesisMessage.content).toContain(
+      "The tool-action budget is exhausted and tools are disabled for this turn.",
+    );
+    expect(synthesisMessage.content).toContain(
+      "Do not plan more searches, promise to continue, or describe tool calls you would make.",
     );
   });
 });

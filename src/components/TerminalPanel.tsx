@@ -153,10 +153,11 @@ const getTerminalFontFamily = () => {
   );
 };
 
-const DEFAULT_TERMINAL_FONT_SIZE_BASE_PX = 10;
+const DEFAULT_TERMINAL_FONT_SIZE_BASE_PX = 12;
 const TERMINAL_INIT_TIMEOUT_MS = 90000;
 const MAX_TERMINAL_OUTPUT_CHUNKS = 1200;
 const MAX_TERMINAL_CAPTURE_CHARS = 12000;
+const TERMINAL_CURSOR_BLINK_ENABLED = true;
 const MAX_TRACKED_COMMAND_TASKS = 200;
 const COMPLETION_SIGNAL_BUFFER_MAX_CHARS = 4096;
 const COMPLETION_SIGNAL_REGEX = /\u001b\]633;D;(-?\d+)(?:\u0007|\u001b\\)/;
@@ -1412,7 +1413,7 @@ const TerminalPanel = forwardRef(
     }
 
     const term = new Terminal({
-      cursorBlink: true,
+      cursorBlink: TERMINAL_CURSOR_BLINK_ENABLED,
       fontSize: getTerminalFontSize(uiZoom),
       fontFamily: getTerminalFontFamily(),
       theme: xtermTheme,
@@ -1671,39 +1672,148 @@ const TerminalPanel = forwardRef(
         return result;
       });
 
-    // Handle resize — use safeFit to avoid ResizeObserver loops
-    // when the terminal container is detached during workspace switches.
-    const handleResize = () => {
-      safeFit();
-      const session = globalTerminalSessions.get(sessionKey);
-      if (session && session.terminalId && terminalRef.current?.isConnected) {
-        invoke("resize_terminal", {
-          terminalId: session.terminalId,
-          rows: term.rows,
-          cols: term.cols,
-        }).catch(console.error);
+    // Fit once after resize activity settles so xterm avoids repainting while
+    // the user drags window edges.
+    let resizeFrameId: number | null = null;
+    let resizeIdleHandle: ReturnType<typeof setTimeout> | null = null;
+    let resizeInProgress = false;
+    let cursorBlinkPausedForResize = false;
+    let lastMeasuredWidth = -1;
+    let lastMeasuredHeight = -1;
+    let lastSyncedRows = -1;
+    let lastSyncedCols = -1;
+
+    const RESIZE_IDLE_MS = 140;
+
+    const setTerminalCursorBlink = (enabled: boolean) => {
+      try {
+        if (xtermRef.current) {
+          xtermRef.current.options.cursorBlink =
+            TERMINAL_CURSOR_BLINK_ENABLED ? enabled : false;
+        }
+      } catch (_) {
+        /* terminal may already be disposed */
       }
     };
 
-    window.addEventListener("resize", handleResize);
+    const flushResize = () => {
+      resizeFrameId = null;
+
+      const container = terminalRef.current;
+      if (!container || !container.isConnected) {
+        return;
+      }
+
+      const nextWidth = container.clientWidth;
+      const nextHeight = container.clientHeight;
+      if (nextWidth <= 0 || nextHeight <= 0) {
+        return;
+      }
+
+      if (nextWidth === lastMeasuredWidth && nextHeight === lastMeasuredHeight) {
+        return;
+      }
+
+      lastMeasuredWidth = nextWidth;
+      lastMeasuredHeight = nextHeight;
+
+      safeFit();
+
+      const session = globalTerminalSessions.get(sessionKey);
+      if (!session || !session.terminalId || !container.isConnected) {
+        return;
+      }
+
+      if (term.cols <= 0 || term.rows <= 0) {
+        return;
+      }
+
+      if (term.cols === lastSyncedCols && term.rows === lastSyncedRows) {
+        return;
+      }
+
+      lastSyncedCols = term.cols;
+      lastSyncedRows = term.rows;
+
+      invoke("resize_terminal", {
+        terminalId: session.terminalId,
+        rows: term.rows,
+        cols: term.cols,
+      }).catch(console.error);
+    };
+
+    const scheduleResize = () => {
+      if (resizeFrameId !== null) {
+        return;
+      }
+      resizeFrameId = window.requestAnimationFrame(flushResize);
+    };
+
+    const beginResizeCycle = () => {
+      if (!resizeInProgress) {
+        resizeInProgress = true;
+        if (TERMINAL_CURSOR_BLINK_ENABLED) {
+          setTerminalCursorBlink(false);
+          cursorBlinkPausedForResize = true;
+        }
+      }
+
+      if (resizeIdleHandle !== null) {
+        clearTimeout(resizeIdleHandle);
+      }
+
+      resizeIdleHandle = setTimeout(() => {
+        resizeIdleHandle = null;
+        resizeInProgress = false;
+        scheduleResize();
+        if (cursorBlinkPausedForResize) {
+          setTerminalCursorBlink(true);
+          cursorBlinkPausedForResize = false;
+        }
+      }, RESIZE_IDLE_MS);
+    };
 
     // Use a ResizeObserver on the container so that when the terminal
     // transitions from 0-height to visible (workspace switch, panel expand),
     // we fit xterm and notify the PTY of the real dimensions.
     let resizeObserver: ResizeObserver | null = null;
+    let usingWindowResizeFallback = false;
     if (typeof ResizeObserver !== "undefined" && terminalRef.current) {
       resizeObserver = new ResizeObserver(() => {
-        handleResize();
+        // Treat container geometry changes the same as viewport drags:
+        // wait for idle before fitting to keep render stable.
+        beginResizeCycle();
       });
       resizeObserver.observe(terminalRef.current);
+    } else {
+      usingWindowResizeFallback = true;
+      window.addEventListener("resize", beginResizeCycle);
     }
+
+    // Ensure we sync once after listeners are attached.
+    scheduleResize();
 
     // Cleanup — runs when isOpen, workingDir, etc. change or component unmounts.
     return () => {
       // Mark component as unmounted to prevent async operations from updating state
       isMounted = false;
 
-      window.removeEventListener("resize", handleResize);
+      if (usingWindowResizeFallback) {
+        window.removeEventListener("resize", beginResizeCycle);
+      }
+      if (resizeFrameId !== null) {
+        window.cancelAnimationFrame(resizeFrameId);
+        resizeFrameId = null;
+      }
+      if (resizeIdleHandle !== null) {
+        clearTimeout(resizeIdleHandle);
+        resizeIdleHandle = null;
+      }
+      if (cursorBlinkPausedForResize) {
+        setTerminalCursorBlink(true);
+        cursorBlinkPausedForResize = false;
+      }
+      resizeInProgress = false;
       if (resizeObserver) {
         resizeObserver.disconnect();
         resizeObserver = null;
@@ -1721,10 +1831,6 @@ const TerminalPanel = forwardRef(
         cleanupTerminalSession(workspaceSessionKey).catch((err) =>
           console.error("Cleanup error during workspace change:", err),
         );
-      } else {
-        // Panel is closing — keep the backend session alive for fast reopen,
-        // but mark the container as detached.
-        session.currentContainer = null;
       }
     };
     // Note: addOutput and initializeTerminal are memoized with useCallback and stable
@@ -1923,7 +2029,7 @@ const TerminalPanel = forwardRef(
 
       case "make":
         if (args[0] === "build") {
-          addOutput("npm i --legacy-peer-deps", "output");
+          addOutput("npm install", "output");
           addOutput("Installing dependencies...", "output");
         } else if (args[0] === "run") {
           addOutput("npm run local", "output");
@@ -2031,10 +2137,11 @@ const TerminalPanel = forwardRef(
     setHistory([]);
   };
 
-  if (!isOpen) return null;
-
   return (
-    <div className="terminal-panel">
+    <div
+      className={`terminal-panel ${isOpen ? "is-open" : "is-closed"}`}
+      aria-hidden={!isOpen}
+    >
       <div className="terminal-header">
         <div className="terminal-tabs">
           <div className="terminal-tab active">

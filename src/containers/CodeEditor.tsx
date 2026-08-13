@@ -412,7 +412,7 @@ const SEARCH_HIGHLIGHT_DURATION =
       .trim(),
   ) || 2000;
 
-const DEFAULT_CODE_FONT_SIZE_BASE_PX = 10;
+const DEFAULT_CODE_FONT_SIZE_BASE_PX = 12;
 
 const getCodeFontSizeBasePx = (): number => {
   const raw = getComputedStyle(document.documentElement)
@@ -425,7 +425,7 @@ const getCodeFontSizeBasePx = (): number => {
 };
 
 const getCodeEditorFontSizePx = (editorZoom = 0): number =>
-  Math.round(getCodeFontSizeBasePx() * editorZoomLevelToScale(editorZoom));
+  getCodeFontSizeBasePx() * editorZoomLevelToScale(editorZoom);
 
 const readCssColorVar = (name: string, fallback: string): string => {
   const value = getComputedStyle(document.documentElement)
@@ -467,7 +467,7 @@ const getGitIndicatorColor = (
 };
 
 export const getActiveLineIndicatorColor = (themeMode: string): string =>
-  withAlpha(getTheme(normalizeThemeMode(themeMode)).primary, 0.5);
+  withAlpha(getTheme(normalizeThemeMode(themeMode)).text.secondary, 0.45);
 
 export const getScrollThumbLine = (
   scrollTop: number,
@@ -1489,10 +1489,6 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
             overviewRuler: {
               color: activeLineIndicatorColor,
               position: monacoNs.editor.OverviewRulerLane.Full,
-            },
-            minimap: {
-              color: activeLineIndicatorColor,
-              position: monacoNs.editor.MinimapPosition.Inline,
             },
           },
         },
@@ -2815,8 +2811,8 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     }),
     automaticLayout: false,
     lineNumbers: "on",
-    lineDecorationsWidth: 5,
-    minimap: { enabled: true, renderCharacters: false, showSlider: "mouseover", size: "proportional" },
+    lineDecorationsWidth: 4,
+    minimap: { enabled: true, renderCharacters: false, showSlider: "mouseover", size: "fit", maxColumn: 110 },
     overviewRulerLanes: 3,
     scrollBeyondLastLine: true,
     wordWrap,

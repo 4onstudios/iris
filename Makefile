@@ -32,7 +32,7 @@ build-desktop:
 	npm run desktop:package-dmg
 
 test:
-	npm run test
+	PATH="/opt/homebrew/bin:$$PATH" npm run test
 
 lint:
 	npm run lint ./src

@@ -151,14 +151,14 @@ describe("ModelSelector", () => {
     const activeOption = container.querySelector(
       ".model-selector-option.active .model-option-name",
     );
-    expect(activeOption?.textContent).toBe("MiniMax M3 (via OpenRouter)");
+    expect(activeOption?.textContent).toBe("DeepSeek V4 Flash (via OpenRouter)");
 
     await act(async () => {
       Simulate.keyDown(searchInput, { key: "Enter" });
     });
 
     expect(onModelChange).toHaveBeenCalledWith(
-      "openrouter/minimax/minimax-m3",
+      "openrouter/deepseek/deepseek-v4-flash",
     );
   });
 
@@ -257,7 +257,7 @@ describe("ModelSelector", () => {
     expect(onModelChange).not.toHaveBeenCalled();
   });
 
-  it("shows HuggingFace models when searching 'huggingface'", async () => {
+  it("shows DeepSeek models when searching 'deepseek'", async () => {
     const onModelChange = jest.fn();
 
     await act(async () => {
@@ -284,18 +284,17 @@ describe("ModelSelector", () => {
     expect(searchInput).not.toBeNull();
 
     await act(async () => {
-      searchInput.value = "huggingface";
+      searchInput.value = "deepseek";
       Simulate.change(searchInput);
     });
 
-    expect(container.textContent).toContain("Kimi K2.7 Code (via HuggingFace)");
-    expect(container.textContent).toContain("Llama 4 Maverick (via HuggingFace)");
-    expect(container.textContent).toContain("Qwen3 235B (via HuggingFace)");
-    expect(container.textContent).not.toContain("GPT-5.4");
+    expect(container.textContent).toContain("DeepSeek Chat (via OpenRouter)");
+    expect(container.textContent).toContain("DeepSeek V4 Flash (via OpenRouter)");
+    expect(container.textContent).not.toContain("Claude Haiku");
     expect(onModelChange).not.toHaveBeenCalled();
   });
 
-  it("selects a HuggingFace model and fires the correct model id", async () => {
+  it("selects a non-top OpenRouter model and fires the correct model id", async () => {
     const onModelChange = jest.fn();
 
     await act(async () => {
@@ -321,22 +320,22 @@ describe("ModelSelector", () => {
     ) as HTMLInputElement;
 
     await act(async () => {
-      searchInput.value = "kimi";
+      searchInput.value = "deepseek chat";
       Simulate.change(searchInput);
     });
 
-    const kimiOption = Array.from(
+    const deepseekOption = Array.from(
       container.querySelectorAll<HTMLElement>(".model-selector-option"),
-    ).find((el) => el.textContent?.includes("Kimi K2.7 Code"));
+    ).find((el) => el.textContent?.includes("DeepSeek Chat (via OpenRouter)"));
 
-    expect(kimiOption).not.toBeNull();
+    expect(deepseekOption).not.toBeNull();
 
     await act(async () => {
-      Simulate.click(kimiOption!);
+      Simulate.click(deepseekOption!);
     });
 
     expect(onModelChange).toHaveBeenCalledWith(
-      "huggingface/moonshotai/Kimi-K2.7-Code:fastest",
+      "openrouter/deepseek/deepseek-chat",
     );
   });
 });

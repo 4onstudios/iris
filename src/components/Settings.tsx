@@ -2,10 +2,8 @@ import React, { useState, useEffect } from "react";
 import Database from "@tauri-apps/plugin-sql";
 import { Edit, AiAgent, Close, Lightbulb, Key } from "./icons";
 import {
-  APP_EDITOR_ZOOM_CONFIG,
   APP_UI_ZOOM_CONFIG,
   APP_ZOOM_STORAGE_KEYS,
-  editorZoomLevelToScale,
   uiZoomLevelToScale,
 } from "../library/appZoom";
 import { EDITOR_THEME_STORAGE_KEY } from "../library/editorTheme";
@@ -53,10 +51,7 @@ type SettingsProps = {
   isOpen: boolean;
   onClose: () => void;
   uiZoom?: number;
-  editorZoom?: number;
   onUiZoomChange?: (_value: number) => void;
-  // eslint-disable-next-line no-unused-vars
-  onEditorZoomChange?: (_value: number) => void;
 };
 
 type ThemeOption = {
@@ -916,9 +911,7 @@ const Settings = ({
   isOpen,
   onClose,
   uiZoom = APP_UI_ZOOM_CONFIG.defaultValue,
-  editorZoom = APP_EDITOR_ZOOM_CONFIG.defaultValue,
   onUiZoomChange,
-  onEditorZoomChange,
 }: SettingsProps) => {
   const { mode, setMode } = useTheme();
   const { skills, toggleSkill, enableAll, disableAll } = useSkillsPreferences();
@@ -1269,20 +1262,6 @@ const Settings = ({
       return;
     }
 
-    if (key === "editorZoom") {
-      onEditorZoomChange?.(value as number);
-      window.dispatchEvent(
-        new CustomEvent("settingsChanged", {
-          detail: {
-            key,
-            value,
-            settings: { ...settings, editorZoom: value },
-          },
-        }),
-      );
-      return;
-    }
-
     const newSettings = { ...settings, [key]: value };
     setSettings(newSettings);
     saveSettings(newSettings);
@@ -1300,7 +1279,6 @@ const Settings = ({
     saveSettings(DEFAULT_SETTINGS);
     setMode(THEME_MODES.dark);
     onUiZoomChange?.(APP_UI_ZOOM_CONFIG.defaultValue);
-    onEditorZoomChange?.(APP_EDITOR_ZOOM_CONFIG.defaultValue);
     window.dispatchEvent(
       new CustomEvent("settingsChanged", {
         detail: {
@@ -1310,7 +1288,6 @@ const Settings = ({
             ...DEFAULT_SETTINGS,
             colorTheme: THEME_MODES.dark,
             uiZoom: APP_UI_ZOOM_CONFIG.defaultValue,
-            editorZoom: APP_EDITOR_ZOOM_CONFIG.defaultValue,
           },
         },
       }),
@@ -1322,7 +1299,6 @@ const Settings = ({
             ...DEFAULT_SETTINGS,
             colorTheme: THEME_MODES.dark,
             uiZoom: APP_UI_ZOOM_CONFIG.defaultValue,
-            editorZoom: APP_EDITOR_ZOOM_CONFIG.defaultValue,
           },
         },
       }),
@@ -1374,15 +1350,10 @@ const Settings = ({
         SETTINGS_KEYS.DIFF_SHOW_MOVED_BLOCKS,
         // Editor / UI preferences
         EDITOR_THEME_STORAGE_KEY,
-        APP_ZOOM_STORAGE_KEYS.ui,
-        APP_ZOOM_STORAGE_KEYS.uiLegacy,
-        APP_ZOOM_STORAGE_KEYS.editor,
-        APP_ZOOM_STORAGE_KEYS.editorLegacy,
-        APP_ZOOM_STORAGE_KEYS.legacy,
+        APP_ZOOM_STORAGE_KEYS.global,
         // Skills preferences
         SKILLS_STORAGE_KEY,
         // Chat history and context
-        "iris_conversation_history",
         "iris_context_store",
         // Workspace / Tauri
         "tauriDirectoryPath",
@@ -1490,18 +1461,6 @@ const Settings = ({
         step: APP_UI_ZOOM_CONFIG.step,
       },
       {
-        id: "editorZoom",
-        label: "Editor Zoom Level",
-        description: `Adjust editor text zoom. Each level changes font metrics by 10%. Current scale: ${Math.round(
-          editorZoomLevelToScale(editorZoom) * 100,
-        )}%. Editor zoom supports decimal values for fine-grained control. Range: ${APP_EDITOR_ZOOM_CONFIG.min} to ${APP_EDITOR_ZOOM_CONFIG.max}.`,
-        type: "number",
-        value: editorZoom,
-        min: APP_EDITOR_ZOOM_CONFIG.min,
-        max: APP_EDITOR_ZOOM_CONFIG.max,
-        step: APP_EDITOR_ZOOM_CONFIG.step,
-      },
-      {
         id: "editorMouseWheelZoom",
         label: "Editor Mouse Wheel Zoom",
         description:
@@ -1529,9 +1488,9 @@ const Settings = ({
     agent: [
       {
         id: "agentMaxSteps",
-        label: "Max Steps",
+        label: "Max Tool Calls",
         description:
-          "Maximum number of steps the agent can take (like VS Code Copilot)",
+          "Maximum number of tool calls the agent can make before producing an answer",
         type: "number",
         value: settings.agentMaxSteps,
         min: 1,
@@ -1763,8 +1722,6 @@ const Settings = ({
                 {setting.id === "autoSaveDelay"
                   ? "ms"
                   : setting.id === "uiZoom"
-                  ? "lvl"
-                  : setting.id === "editorZoom"
                   ? "lvl"
                   : ""}
               </span>
@@ -2405,10 +2362,19 @@ const Settings = ({
               </button>
             ))}
             <div className="settings-divider"></div>
-            <button className="settings-reset-btn" onClick={resetToDefaults}>
+            <button
+              id="settings-reset-command-btn"
+              data-testid="settings-reset-command-btn"
+              data-command="settings.reset"
+              className="settings-reset-btn"
+              onClick={resetToDefaults}
+            >
               Reset to Defaults
             </button>
             <button
+              id="settings-clear-command-btn"
+              data-testid="settings-clear-command-btn"
+              data-command="settings.clearLocalStorage"
               className="settings-danger-btn"
               onClick={clearLocalStorageData}
               disabled={isClearingLocalData}

@@ -796,7 +796,7 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
                 ) : sourceFiles.length === 0 ? (
                   <div className="empty-state">
                     <div style={{ marginBottom: "8px" }}>No changes</div>
-                    <div style={{ fontSize: "12px", opacity: "0.7" }}>
+                    <div style={{ fontSize: "var(--app-ui-body-font-size)", opacity: "0.7" }}>
                       Working tree is clean.
                     </div>
                   </div>

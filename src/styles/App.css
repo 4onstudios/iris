@@ -34,7 +34,6 @@
   flex-direction: row;
   flex: 1;
   overflow: hidden;
-  transition: height 0.3s ease;
   position: relative;
   /* For proper z-index stacking */
   min-height: 0;
@@ -67,7 +66,6 @@
   position: relative;
   border-top: none;
   background: var(--terminal-bg);
-  transition: height 0.2s ease;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -378,7 +376,7 @@ body.resizing * {
   border: none;
   border-radius: 8px;
   cursor: pointer;
-  font-size: calc(14px * var(--app-ui-zoom));
+  font-size: var(--app-ui-emphasis-font-size);
   font-weight: 600;
   box-shadow: 0 4px 12px var(--color-shadow);
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
@@ -455,7 +453,6 @@ body.resizing * {
 /* GPU acceleration for smooth animations */
 /* NOTE: Do NOT add transform/will-change to .resizable-panel — that creates
    a GPU compositing layer that paints over Monaco's body-level fixed widgets. */
-.terminal-container,
 .terminal-resize-handle {
   transform: translateZ(0);
   backface-visibility: hidden;

@@ -1,5 +1,6 @@
 import {
   extractPendingConfirmationsFromExecutedTools,
+  getSuccessfulWorkspaceMutations,
   normalizeAgentResponsePayload,
   normalizeAndDedupeToolResults,
 } from "../src/containers/chat/finalResultProcessor";
@@ -61,6 +62,106 @@ describe("finalResultProcessor", () => {
     ]);
   });
 
+  it("returns successful workspace mutations for explorer refresh", () => {
+    expect(
+      getSuccessfulWorkspaceMutations([
+        {
+          name: "writeFile",
+          args: { filePath: "src/new.ts" },
+          result: { success: true },
+        },
+        {
+          name: "editFile",
+          args: { filePath: "src/updated.ts" },
+          result: { success: true },
+        },
+        {
+          name: "deleteFile",
+          args: { filePath: "src/deleted.ts" },
+          result: { success: true },
+        },
+        {
+          name: "renameFile",
+          args: { oldPath: "src/old.ts", newPath: "src/new-name.ts" },
+          result: { success: true },
+        },
+      ]),
+    ).toEqual([
+      { tool: "writeFile", path: "src/new.ts" },
+      { tool: "editFile", path: "src/updated.ts" },
+      { tool: "deleteFile", path: "src/deleted.ts" },
+      { tool: "renameFile", path: null },
+    ]);
+  });
+
+  it("treats streamed result.value payloads as successful mutations", () => {
+    expect(
+      getSuccessfulWorkspaceMutations([
+        {
+          name: "writeFile",
+          args: {},
+          result: {
+            value: {
+              success: true,
+              filePath: "src/streamed.ts",
+            },
+          },
+        },
+        {
+          name: "deleteFile",
+          args: {},
+          result: {
+            value: {
+              success: true,
+              path: "src/streamed-delete.ts",
+            },
+          },
+        },
+      ]),
+    ).toEqual([
+      { tool: "writeFile", path: "src/streamed.ts" },
+      { tool: "deleteFile", path: "src/streamed-delete.ts" },
+    ]);
+  });
+
+  it("ignores streamed result.value failures", () => {
+    expect(
+      getSuccessfulWorkspaceMutations([
+        {
+          name: "editFile",
+          args: { filePath: "src/should-not-emit.ts" },
+          result: {
+            value: {
+              success: false,
+            },
+          },
+        },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("ignores failed and non-mutating tool results", () => {
+    expect(
+      getSuccessfulWorkspaceMutations([
+        {
+          name: "writeFile",
+          args: { filePath: "src/failed.ts" },
+          result: { success: false },
+        },
+        {
+          name: "deleteFile",
+          args: { filePath: "src/error.ts" },
+          result: { error: "permission denied" },
+        },
+        {
+          name: "readFile",
+          args: { filePath: "src/read.ts" },
+          result: { success: true },
+        },
+      ]),
+    ).toEqual([]);
+  });
+
   it("normalizes agent response payload fields", () => {
     expect(
       normalizeAgentResponsePayload(
@@ -93,5 +194,52 @@ describe("finalResultProcessor", () => {
       stepsUsed: 4,
       maxStepsLimit: 25,
     });
+  });
+
+  it("normalizes bold status chains in final thought steps", () => {
+    expect(
+      normalizeAgentResponsePayload(
+        {
+          response: "done",
+          thoughtSteps: ["**Inspecting tests****Analyzing mocks****Planning the fix**"],
+        },
+        25,
+      ).normalizedThoughtSteps,
+    ).toEqual(["Inspecting tests", "Analyzing mocks", "Planning the fix"]);
+  });
+
+  it.each([
+    ["closed", "Before <tool_call>readFile({})</tool_call> after", "Before  after"],
+    ["unclosed", "Answer<tool_call>readFile({})", "Answer"],
+    [
+      "consecutive",
+      "Answer<tool_call>first()<tool_call>second()</tool_call> complete",
+      "Answer complete",
+    ],
+  ])("strips %s raw tool-call XML from final responses", (_case, response, expected) => {
+    expect(normalizeAgentResponsePayload({ response }, 25).aiResponse).toBe(expected);
+  });
+
+  it("strips provider tool transcripts from custom-agent final responses", () => {
+    const response = [
+      "Checking the project.",
+      "to=todoManager  payload json",
+      "",
+      '{"action":"create","name":"Investigate"}',
+      "to=searchFiles  payload json",
+      '{"path":".","pattern":"**/*.ts"}',
+      "Investigation complete.",
+    ].join("\n");
+
+    expect(normalizeAgentResponsePayload({ response }, 25).aiResponse).toBe(
+      "Checking the project.\nInvestigation complete.",
+    );
+  });
+
+  it("strips agent status chains from final answer text", () => {
+    const response =
+      "contextual range reading****Inspecting tests****Analyzing mocks****Planning the fix**\nDone.";
+
+    expect(normalizeAgentResponsePayload({ response }, 25).aiResponse).toBe("Done.");
   });
 });
