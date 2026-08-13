@@ -148,7 +148,7 @@
     "jest-environment-jsdom": "^30.3.0",
     "mini-css-extract-plugin": "^2.9.4",
     "monaco-editor-webpack-plugin": "^7.1.1",
-    "prettier": "^2.5.1",
+    "prettier": "^3.9.6",
     "style-loader": "^4.0.0",
     "tsx": "^4.22.4",
     "typescript": "^5.9.3",
