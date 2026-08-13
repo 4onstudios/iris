@@ -930,8 +930,12 @@
     min-width: 0;
     scrollbar-gutter: stable;
     scrollbar-width: thin;
-    scrollbar-color: var(--color-border) transparent;
+    scrollbar-color: transparent transparent;
     box-sizing: border-box;
+}
+
+.chatbot-messages-shell:hover #messages {
+    scrollbar-color: var(--color-border) transparent;
 }
 
 #messages .chatbot-virtuoso-list {
@@ -971,12 +975,17 @@
 }
 
 #messages::-webkit-scrollbar-thumb {
-    background-color: var(--color-border);
+    background-color: transparent;
     border-radius: 5px;
-    border: 2px solid var(--color-bg-primary);
+    border: 2px solid transparent;
+    background-clip: padding-box;
 }
 
-#messages::-webkit-scrollbar-thumb:hover {
+.chatbot-messages-shell:hover #messages::-webkit-scrollbar-thumb {
+    background-color: var(--color-border);
+}
+
+.chatbot-messages-shell:hover #messages::-webkit-scrollbar-thumb:hover {
     background-color: var(--color-text-tertiary);
 }
 
