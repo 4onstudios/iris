@@ -370,6 +370,7 @@
 #codeMirrorContainer,
 #rateLimitedCodeMirrorContainer {
   flex: 1;
+  min-height: 0;
   overflow: hidden;
   position: relative;
   background-color: var(--color-bg-primary);
@@ -458,7 +459,7 @@
 /* Monaco overflow widgets */
 .monaco-editor .context-view,
 body > .context-view {
-  z-index: 2147483000 !important;
+  z-index: 2147483647 !important;
 }
 
 .monaco-editor .overflowingContentWidgets {
@@ -470,11 +471,98 @@ body > .context-view {
   in-editor path (.overflowingContentWidgets) for fallback / DiffEditor. */
 .monaco-editor.overflowingContentWidgets-root,
 .overflowingContentWidgets {
-  z-index: 2147483200 !important;
+  z-index: 2147483645 !important;
 }
 
 .monaco-editor .monaco-editor-overlaymessage {
   z-index: 2147483400 !important;
+}
+
+body > .monaco-editor.overflowingContentWidgets-root,
+body > .monaco-editor.overflowingContentWidgets-root .monaco-hover,
+body > .monaco-editor.overflowingContentWidgets-root .monaco-resizable-hover {
+  z-index: 2147483647 !important;
+  overflow: visible !important;
+}
+
+body > .workbench-hover-container,
+.workbench-hover-container {
+  z-index: 2147483647 !important;
+  overflow: visible !important;
+}
+
+.context-view.fixed:has(.workbench-hover-container) {
+  z-index: 2147483647 !important;
+  overflow: visible !important;
+  contain: none !important;
+  clip-path: none !important;
+  isolation: isolate;
+  pointer-events: none;
+}
+
+.context-view.fixed:has(.workbench-hover-container) .workbench-hover-container {
+  position: relative;
+  z-index: 2147483647 !important;
+  overflow: visible !important;
+  pointer-events: none;
+}
+
+.context-view.fixed:has(.workbench-hover-container) .monaco-hover {
+  pointer-events: auto;
+}
+
+/* Toolbar hints are single-line labels; Monaco's synthetic scrollbar is noise. */
+.workbench-hover-container .monaco-hover.workbench-hover.compact,
+.workbench-hover-container .monaco-hover.workbench-hover.compact .hover-contents {
+  overflow: visible !important;
+  white-space: nowrap !important;
+}
+
+.workbench-hover-container .monaco-hover.workbench-hover.compact .hover-contents {
+  width: max-content !important;
+  max-width: calc(100vw - 32px) !important;
+}
+
+.workbench-hover-container .monaco-hover.workbench-hover.compact {
+  pointer-events: none !important;
+}
+
+.workbench-hover-container .monaco-hover.workbench-hover.compact
+  .monaco-scrollable-element > .scrollbar {
+  display: none !important;
+}
+
+/* Compact VS Code-style find bar. Offset far enough from the top that the
+   button tooltips (which Monaco renders above the buttons) stay inside the
+   editor pane instead of being clipped by the overflow-guard boundary. */
+#codeMirrorContainer .monaco-editor .overlayWidgets .find-widget.visible {
+  top: 34px !important;
+  right: 0;
+  width: auto !important;
+  max-width: calc(100vw - 16px) !important;
+  box-sizing: border-box;
+  border-radius: 10px !important;
+  z-index: 2147483646 !important;
+  pointer-events: auto;
+}
+
+#codeMirrorContainer .find-widget.visible .matchesCount {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+#codeMirrorContainer .find-widget.visible > .button.codicon-widget-close {
+  top: 5px;
+  right: 4px;
+  width: 16px;
+  height: 16px;
+  padding: 3px;
+  margin: 0;
+  box-sizing: content-box;
+  border-radius: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .monaco-editor .monaco-resizable-hover,
@@ -497,7 +585,7 @@ body > .context-view {
 /* Outer shell */
 .monaco-hover,
 .monaco-resizable-hover {
-  z-index: 2147483500 !important;
+  z-index: 2147483647 !important;
   background: var(--color-bg-secondary) !important;
   background-color: var(--color-bg-secondary) !important;
   color: var(--color-text-primary) !important;
