@@ -901,9 +901,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     };
 
     const scheduleCorrection = () => {
-      if (animationFrameId !== null) {
-        cancelAnimationFrame(animationFrameId);
-      }
+      if (animationFrameId !== null) return;
       animationFrameId = requestAnimationFrame(keepCompactHelpInView);
     };
 
