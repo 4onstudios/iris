@@ -567,12 +567,12 @@ body > .workbench-hover-container,
 
 .monaco-editor .monaco-resizable-hover,
 .monaco-editor .monaco-hover {
-  z-index: 2147483500 !important;
+  z-index: 2147483647 !important;
   border-radius: 8px !important;
 }
 
 .monaco-editor .monaco-hover.hidden {
-  z-index: 2147483500 !important;
+  z-index: 2147483647 !important;
 }
 
 /* ── Monaco hover widget ─────────────────────────────────────────────────────
