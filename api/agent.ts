@@ -1006,6 +1006,32 @@ const isOpenRouterModelId = (candidateModelId: string): boolean => {
   return true;
 };
 
+const extractProviderErrorDetails = (
+  error: unknown,
+): { code?: string; message: string } => {
+  const errorRecord = error as Record<string, unknown>;
+  const providerError = (errorRecord?.data as Record<string, unknown>)
+    ?.error as
+    | {
+        code?: string | number;
+        type?: string;
+        message?: string;
+        metadata?: { raw?: string };
+      }
+    | undefined;
+  const code = providerError?.code ?? providerError?.type;
+  const message =
+    providerError?.metadata?.raw ||
+    providerError?.message ||
+    (errorRecord instanceof Error ? errorRecord.message : "") ||
+    "Failed to generate response";
+
+  return {
+    code: code === undefined ? undefined : String(code),
+    message,
+  };
+};
+
 const normalizeProviderRequestError = (
   modelId: string,
   message: string,
@@ -1014,11 +1040,23 @@ const normalizeProviderRequestError = (
   const normalizedMessage = (message || "").trim();
   const lowerMessage = normalizedMessage.toLowerCase();
   const lowerCode = (code || "").toLowerCase();
+  const isRateLimitError =
+    lowerCode === "429" ||
+    lowerCode.includes("rate_limit") ||
+    lowerCode.includes("rate limit") ||
+    lowerMessage.includes("rate_limit") ||
+    lowerMessage.includes("rate limit") ||
+    lowerMessage.includes("rate-limited") ||
+    lowerMessage.includes("too many requests");
   const looksLikeProviderAuthFailure =
     lowerMessage.includes("user not found") ||
     lowerMessage.includes("invalid api key") ||
     lowerMessage.includes("unauthorized") ||
     lowerCode.includes("401");
+
+  if (isRateLimitError) {
+    return "⚠️ OpenRouter rate limit reached. Please wait a moment and try again, or switch models/providers.";
+  }
 
   if (!looksLikeProviderAuthFailure) {
     return normalizedMessage || "Failed to generate response";
@@ -2265,14 +2303,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         res.end();
         return;
       } catch (streamError) {
-        const err = streamError as Error;
-        const errorRecord = streamError as Record<string, unknown>;
-        const providerError = (errorRecord?.data as Record<string, unknown>)
-          ?.error as
-          | { code?: string; type?: string; message?: string }
-          | undefined;
-        const code = providerError?.code || providerError?.type;
-        const providerMessage = providerError?.message || err.message || "";
+        const { code, message: providerMessage } =
+          extractProviderErrorDetails(streamError);
         await persistLifecycle("failed", "error", "stream_error", {
           message: providerMessage,
           code,
@@ -2287,6 +2319,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           runId: resolvedRunId,
           lifecycleState,
           stopReason,
+          errorCode: code,
           error: normalizeProviderRequestError(requestedModelId, providerMessage, code),
         });
         stopKeepAlive();
@@ -3046,13 +3079,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     console.error("Error stack:", err.stack);
     console.error("Error details:", error);
 
-    const errorRecord = error as Record<string, unknown>;
-    const providerError = (errorRecord?.data as Record<string, unknown>)
-      ?.error as
-      | { code?: string; type?: string; message?: string }
-      | undefined;
-    const code = providerError?.code || providerError?.type;
-    const providerMessage = providerError?.message || err.message || "";
+    const { code, message: providerMessage } = extractProviderErrorDetails(error);
     if (activeRunId) {
       await safePersistRunLifecycleEvent({
         runId: activeRunId,
@@ -3068,6 +3095,13 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     const message = providerMessage.toLowerCase();
     const isInsufficientQuota =
       code === "insufficient_quota" || message.includes("insufficient_quota");
+    const isRateLimitError =
+      code === "429" ||
+      code?.toLowerCase().includes("rate_limit") ||
+      message.includes("rate_limit") ||
+      message.includes("rate limit") ||
+      message.includes("rate-limited") ||
+      message.includes("too many requests");
 
     if (isInsufficientQuota) {
       return res.status(429).json({
@@ -3077,6 +3111,17 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         stopReason: "error",
         error: "API quota exceeded. Please check your plan and billing details.",
         errorCode: "insufficient_quota",
+      });
+    }
+
+    if (isRateLimitError) {
+      return res.status(429).json({
+        success: false,
+        runId: activeRunId,
+        lifecycleState: "failed",
+        stopReason: "error",
+        error: "OpenRouter rate limit reached. Please wait a moment and try again, or switch models/providers.",
+        errorCode: "rate_limit_exceeded",
       });
     }
 

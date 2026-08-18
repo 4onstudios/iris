@@ -680,6 +680,9 @@ export async function runConversationLoop<T extends AnyRecord>({
         const isQuotaError =
           (_agentRes.status === 429 && response.data?.errorCode === "insufficient_quota") ||
           /insufficient_quota|exceeded your current quota|quota/i.test(String(errorText));
+        const isRateLimitError =
+          (_agentRes.status === 429 && response.data?.errorCode === "rate_limit_exceeded") ||
+          /rate_limit|rate limit|too many requests/i.test(String(errorText));
 
         if (_agentRes.status === 413) {
           return {
@@ -692,7 +695,9 @@ export async function runConversationLoop<T extends AnyRecord>({
           success: false,
           error: isQuotaError
             ? "⚠️ API quota exceeded. Please check your plan and billing details, then try again."
-            : response.data?.error || `HTTP error ${_agentRes.status}`,
+            : isRateLimitError
+              ? "⚠️ OpenRouter rate limit reached. Please wait a moment and try again, or switch models/providers."
+              : response.data?.error || `HTTP error ${_agentRes.status}`,
         };
       }
 

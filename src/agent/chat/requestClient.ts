@@ -299,6 +299,10 @@ export const requestChatCompletion = async ({
       /insufficient_quota|exceeded your current quota|quota/i.test(
         String(errorText),
       );
+    const isRateLimitError =
+      (response.status === 429 &&
+        responseData?.errorCode === "rate_limit_exceeded") ||
+      /rate_limit|rate limit|too many requests/i.test(String(errorText));
 
     if (response.status === 413) {
       return {
@@ -312,7 +316,9 @@ export const requestChatCompletion = async ({
       success: false,
       error: isQuotaError
         ? "⚠️ API quota exceeded. Please check your plan and billing details, then try again."
-        : responseData?.error || `HTTP error ${response.status}`,
+        : isRateLimitError
+          ? "⚠️ OpenRouter rate limit reached. Please wait a moment and try again, or switch models/providers."
+          : responseData?.error || `HTTP error ${response.status}`,
     };
   }
 
