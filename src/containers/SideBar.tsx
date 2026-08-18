@@ -12,6 +12,7 @@ import { openDiffTab } from "../library/diff";
 import { isTauri } from "../library/tauri";
 import { tauriImport } from "../library/tauriImport";
 import { resolveApiUrl } from "../library/agentApi";
+import { createBackoffPoller } from "../api/pollWithBackoff";
 import { getWorkspaceRoot } from "../library/workspaceIdentity";
 import { getSourceDisplayPath } from "../library/sourceControlPath";
 
@@ -142,7 +143,7 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
 
   const loadSourceControlStatus = useCallback(async (
     options?: { force?: boolean; background?: boolean },
-  ) => {
+  ): Promise<boolean> => {
     const force = Boolean(options?.force);
     const background = Boolean(options?.background);
     const workspacePath = getWorkspacePath();
@@ -152,7 +153,7 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
         setSourceRepoRoot("");
       }
       setSourceError("Open a workspace folder to use source control.");
-      return;
+      return true;
     }
 
     if (!background) {
@@ -189,9 +190,12 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
       if (force) {
         setSourceToast({ kind: "success", message: "Source control refreshed" });
       }
+
+      return true;
     } catch {
       setSourceError("Unable to read git status for this workspace.");
       setSourceToast({ kind: "error", message: "Refresh failed" });
+      return false;
     } finally {
       if (!background) {
         setSourceLoading(false);
@@ -204,16 +208,18 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
   }, [loadSourceControlStatus]);
 
   useEffect(() => {
-    const refreshId = window.setInterval(() => {
-      void loadSourceControlStatus({ background: true });
-    }, 5000);
+    const poller = createBackoffPoller(
+      () => loadSourceControlStatus({ background: true }),
+      { intervalMs: 5000, maxIntervalMs: 60000, immediate: false },
+    );
+    poller.start();
 
     const unsubscribe = eventBus.subscribe(Events.FILE_SAVE, () => {
-      void loadSourceControlStatus({ background: true });
+      poller.trigger();
     });
 
     return () => {
-      window.clearInterval(refreshId);
+      poller.stop();
       unsubscribe();
     };
   }, [loadSourceControlStatus]);

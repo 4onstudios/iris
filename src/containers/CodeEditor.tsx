@@ -1682,6 +1682,8 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       })
       .catch(() => {
         if (!isCancelled) {
+          // Failed requests (e.g. backend down) back off to the slowest tier.
+          setGitDiffPollBackoffLevel(GIT_DIFF_POLL_MAX_BACKOFF_LEVEL);
           setGitTerminalDiffs((previous) =>
             previous.length === 0 ? previous : [],
           );
