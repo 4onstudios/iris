@@ -23,17 +23,18 @@ export interface BackoffPoller {
  * task resolving to `false` counts as a failure.
  */
 export const createBackoffPoller = (
-  task: () => Promise<unknown>,
+  task: () => Promise<boolean>,
   options: BackoffPollerOptions,
 ): BackoffPoller => {
   const { intervalMs } = options;
-  const maxIntervalMs = options.maxIntervalMs ?? Math.max(intervalMs, 60000);
+  const maxIntervalMs = Math.max(options.maxIntervalMs ?? 60000, intervalMs);
   const factor = options.factor ?? 2;
 
   let timerId: number | null = null;
   let currentDelay = intervalMs;
   let stopped = false;
   let running = false;
+  let triggerPending = false;
 
   const clearTimer = () => {
     if (timerId !== null) {
@@ -67,6 +68,11 @@ export const createBackoffPoller = (
       currentDelay = Math.min(currentDelay * factor, maxIntervalMs);
     } finally {
       running = false;
+      if (triggerPending && !stopped) {
+        triggerPending = false;
+        void run();
+        return;
+      }
       schedule();
     }
   };
@@ -74,6 +80,7 @@ export const createBackoffPoller = (
   return {
     start: () => {
       stopped = false;
+      triggerPending = false;
       currentDelay = intervalMs;
       if (options.immediate === false) {
         schedule();
@@ -83,10 +90,15 @@ export const createBackoffPoller = (
     },
     trigger: () => {
       currentDelay = intervalMs;
+      if (running) {
+        triggerPending = true;
+        return;
+      }
       void run();
     },
     stop: () => {
       stopped = true;
+      triggerPending = false;
       clearTimer();
     },
   };
