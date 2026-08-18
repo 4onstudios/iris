@@ -1032,6 +1032,11 @@ const extractProviderErrorDetails = (
   };
 };
 
+const getRateLimitErrorMessage = (modelId: string): string =>
+  isOpenRouterModelId(modelId)
+    ? "⚠️ OpenRouter rate limit reached. Please wait a moment and try again, or switch models/providers."
+    : "⚠️ Provider rate limit reached. Please wait a moment and try again, or switch providers.";
+
 const normalizeProviderRequestError = (
   modelId: string,
   message: string,
@@ -1055,7 +1060,7 @@ const normalizeProviderRequestError = (
     lowerCode.includes("401");
 
   if (isRateLimitError) {
-    return "⚠️ OpenRouter rate limit reached. Please wait a moment and try again, or switch models/providers.";
+    return getRateLimitErrorMessage(modelId);
   }
 
   if (!looksLikeProviderAuthFailure) {
@@ -3120,7 +3125,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         runId: activeRunId,
         lifecycleState: "failed",
         stopReason: "error",
-        error: "OpenRouter rate limit reached. Please wait a moment and try again, or switch models/providers.",
+        error: getRateLimitErrorMessage(requestedModelId),
         errorCode: "rate_limit_exceeded",
       });
     }

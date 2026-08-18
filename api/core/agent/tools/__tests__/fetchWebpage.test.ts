@@ -2,7 +2,8 @@
  * @jest-environment jsdom
  */
 
-import { afterEach, describe, expect, it, jest } from "@jest/globals";
+import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
+import { lookup } from "node:dns/promises";
 import BrowserManager from "../../../library/BrowserManager";
 import { fetchWebpage } from "../fetchWebpage";
 
@@ -13,13 +14,24 @@ jest.mock("../../../library/BrowserManager", () => ({
   },
 }));
 
+jest.mock("node:dns/promises", () => ({
+  lookup: jest.fn(),
+}));
+
 describe("fetchWebpage", () => {
   const getInstanceMock = jest.mocked(BrowserManager.getInstance);
+  const lookupMock = jest.mocked(lookup);
   const closeMock = jest.fn();
   const gotoMock = jest.fn<(
     url: string,
     options: { waitUntil: string; timeout: number },
   ) => Promise<void>>();
+
+  beforeEach(() => {
+    lookupMock.mockResolvedValue([
+      { address: "93.184.216.34", family: 4 },
+    ] as never);
+  });
 
   afterEach(() => {
     document.body.innerHTML = "";
@@ -96,6 +108,25 @@ describe("fetchWebpage", () => {
     expect(result).toEqual({
       success: false,
       error: "Only HTTP and HTTPS URLs are supported",
+    });
+    expect(getInstanceMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["http://127.0.0.1:8080/health", "127.0.0.1"],
+    ["http://localhost:8080/health", "127.0.0.1"],
+    ["http://10.0.0.5/internal", "10.0.0.5"],
+    ["http://[::1]/health", "::1"],
+  ])("rejects local or private target %s", async (url, address) => {
+    lookupMock.mockResolvedValue([
+      { address, family: address.includes(":") ? 6 : 4 },
+    ] as never);
+
+    const result = await fetchWebpage({ url });
+
+    expect(result).toEqual({
+      success: false,
+      error: "Fetching private or local network addresses is not allowed",
     });
     expect(getInstanceMock).not.toHaveBeenCalled();
   });
