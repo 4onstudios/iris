@@ -71,6 +71,7 @@ import {
 import { resolveModelInputTokenLimit } from "../../helpers/promptBudget";
 // Web Search tool
 import { webSearchTool } from "./tools/webSearch";
+import { fetchWebpageTool } from "./tools/fetchWebpage";
 //for skills to be called by the workspace
 import { Workspace, LocalFilesystem } from "@mastra/core/workspace";
 import { RequestContext } from "@mastra/core/request-context";
@@ -748,10 +749,10 @@ export const createCodingAgent = async (
     try {
       workspace = new Workspace({
         // Provide concise, token-efficient filesystem guidance.
-        // BM25 indexing enables semantic search; file/search tools provide access.
+        // Keep filesystem guidance focused on the available capabilities.
         filesystem: new LocalFilesystem({
           basePath,
-          instructions: "Access workspace files via search (BM25 semantic search, grep, file_search) and read_file tools. Use these to understand the codebase structure and locate relevant code.",
+          instructions: "Access workspace files using search, grep, file search, and file reading tools. Use these to understand the codebase structure and locate relevant code.",
         }),
         bm25: true,
       });
@@ -974,6 +975,9 @@ export const createCodingAgent = async (
   const wrappedWebSearch = wrapTool(webSearchTool, async (p: Parameters<typeof webSearchTool.execute>[0]) =>
     webSearchTool.execute(p)
   );
+  const wrappedFetchWebpage = wrapTool(fetchWebpageTool, async (p: Parameters<typeof fetchWebpageTool.execute>[0]) =>
+    fetchWebpageTool.execute(p)
+  );
 
   // Initialize LSP manager with workspace path
   if (workspacePath) {
@@ -985,14 +989,14 @@ export const createCodingAgent = async (
   console.log("🧩 MCP Tools registered:", Object.keys(mcpTools));
   if (Object.keys(mcpTools).length > 0) {
     console.log("✅ MCP tools available to agent:", Object.keys(mcpTools).join(", "));
-    
+
     // Persist MCP tool documentation to workspace for semantic search
     // Only document connected servers; remove docs if no servers available
     if (workspace && mcpServers.length > 0) {
       const mcpDocsPath = path.join(basePath, ".mcp-tools.md");
       try {
         const mcpDocs = await generateMcpToolsDocs(mcpServers, basePath);
-        
+
         if (mcpDocs) {
           // Write documentation for connected servers
           await fs.writeFile(mcpDocsPath, mcpDocs, "utf8");
@@ -1961,6 +1965,7 @@ User: "Fix the error in server.js"
       taskStop: taskStopTool,
       //for web search
       webSearch: wrappedWebSearch,
+      fetchWebpage: wrappedFetchWebpage,
       ...mcpTools,
     }),
 

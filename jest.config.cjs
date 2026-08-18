@@ -6,7 +6,10 @@ module.exports = {
     "^.+\\.(mjs|cjs|js|jsx|ts|tsx)$": "babel-jest",
   },
   transformIgnorePatterns: [],
-  testPathIgnorePatterns: ["<rootDir>/tests/dist/"],
+  testPathIgnorePatterns: [
+    "<rootDir>/tests/dist/",
+    "<rootDir>/(api|src)/.*?/dist/",
+  ],
   moduleNameMapper: {
     "\\.(css|less|scss|sass)$": "<rootDir>/tests/mocks/styleMock.ts",
     "^react-markdown$": "<rootDir>/tests/mocks/react-markdown.tsx",
