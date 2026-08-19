@@ -30,12 +30,17 @@ const admitToolCall = (context: ToolExecutionContext | undefined): void => {
   budget.admitted += 1;
 };
 
-export const enforceToolCallBudget = <TTool extends ExecutableTool>(tool: TTool): TTool => {
-  if (typeof tool.execute !== "function") {
+export const enforceToolCallBudget = <TTool>(tool: TTool): TTool => {
+  if (typeof tool !== "object" || tool === null) {
     return tool;
   }
 
-  const execute = tool.execute as BudgetedExecute;
+  const executableTool = tool as TTool & ExecutableTool;
+  if (typeof executableTool.execute !== "function") {
+    return tool;
+  }
+
+  const execute = executableTool.execute as BudgetedExecute;
   const budgetedExecute = async (input: unknown, context: ToolExecutionContext) => {
     admitToolCall(context);
     return execute.call(tool, input, context);
@@ -53,7 +58,7 @@ export const enforceToolCallBudget = <TTool extends ExecutableTool>(tool: TTool)
   });
 };
 
-export const enforceToolCallBudgetForTools = <TTools extends Record<string, ExecutableTool>>(
+export const enforceToolCallBudgetForTools = <TTools extends Record<string, unknown>>(
   tools: TTools,
 ): TTools => Object.fromEntries(
   Object.entries(tools).map(([name, tool]) => [name, enforceToolCallBudget(tool)]),

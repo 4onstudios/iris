@@ -1,4 +1,8 @@
 import { createCodingAgent as createMastraCodingAgent } from "@mastra/core/coding-agent";
+import {
+  webFetchTool as mastraWebFetchTool,
+  webSearchTool as mastraWebSearchTool,
+} from "@mastra/core/tools";
 import { openai, createOpenAI } from "@ai-sdk/openai";
 import { anthropic, createAnthropic } from "@ai-sdk/anthropic";
 import { google } from "@ai-sdk/google";
@@ -68,9 +72,8 @@ import {
   type SkillEntry,
 } from "./utils/skillsDiscovery";
 import { resolveModelInputTokenLimit } from "../../helpers/promptBudget";
-// Web Search tool
-import { webSearchTool } from "./tools/webSearch";
-import { fetchWebpageTool } from "./tools/fetchWebpage";
+// Browser-backed fallback for providers without native web search.
+import { webSearchTool as browserWebSearchTool } from "./tools/webSearch";
 //for skills to be called by the workspace
 import { Workspace, LocalFilesystem } from "@mastra/core/workspace";
 import { RequestContext } from "@mastra/core/request-context";
@@ -583,6 +586,32 @@ const getModel = (modelId: string) => {
   return openai(normalizedModelId);
 };
 
+const supportsMastraProviderWebSearch = (modelId: string): boolean => {
+  const normalizedModelId = modelId.endsWith("-other")
+    ? modelId.slice(0, -"-other".length)
+    : modelId;
+
+  if (
+    isLocalModelId(normalizedModelId) ||
+    normalizedModelId.startsWith("openrouter/") ||
+    normalizedModelId.startsWith("hf/") ||
+    normalizedModelId.startsWith("huggingface/")
+  ) {
+    return false;
+  }
+
+  return (
+    normalizedModelId.startsWith("gpt") ||
+    normalizedModelId.startsWith("o1") ||
+    normalizedModelId.startsWith("o3") ||
+    normalizedModelId.startsWith("openai/") ||
+    normalizedModelId.startsWith("claude") ||
+    normalizedModelId.startsWith("anthropic/") ||
+    normalizedModelId.startsWith("gemini") ||
+    normalizedModelId.startsWith("google/")
+  );
+};
+
 /**
  * Module-level cache of all skill entries, populated lazily on the first call
  * to `loadAllSkills` and retained for the lifetime of the process.
@@ -967,13 +996,13 @@ export const createCodingAgent = async (
       );
     },
   };
-  // Wrap webSearch tool for real-time information retrieval
-  const wrappedWebSearch = wrapTool(webSearchTool, async (p: Parameters<typeof webSearchTool.execute>[0]) =>
-    webSearchTool.execute(p)
+  // Keep browser search as a fallback for local, routed, and unsupported providers.
+  const wrappedBrowserWebSearch = wrapTool(browserWebSearchTool, async (p: Parameters<typeof browserWebSearchTool.execute>[0]) =>
+    browserWebSearchTool.execute(p)
   );
-  const wrappedFetchWebpage = wrapTool(fetchWebpageTool, async (p: Parameters<typeof fetchWebpageTool.execute>[0]) =>
-    fetchWebpageTool.execute(p)
-  );
+  const resolvedWebSearchTool = supportsMastraProviderWebSearch(modelId)
+    ? mastraWebSearchTool
+    : wrappedBrowserWebSearch;
 
   // Initialize LSP manager with workspace path
   if (workspacePath) {
@@ -1957,9 +1986,9 @@ User: "Fix the error in server.js"
       taskList: taskListTool,
       taskOutput: taskOutputTool,
       taskStop: taskStopTool,
-      //for web search
-      webSearch: wrappedWebSearch,
-      fetchWebpage: wrappedFetchWebpage,
+      // Web access: provider-native search when available, browser fallback otherwise.
+      webSearch: resolvedWebSearchTool,
+      fetchWebpage: mastraWebFetchTool,
       ...mcpTools,
     }),
 
