@@ -825,10 +825,6 @@ const App = (props: any) => {
       "--app-editor-zoom",
       String(editorZoomLevelToScale(editorZoom)),
     );
-    return () => {
-      document.documentElement.style.removeProperty("--app-ui-zoom");
-      document.documentElement.style.removeProperty("--app-editor-zoom");
-    };
   }, [editorZoom, uiZoom]);
 
   useEffect(() => {

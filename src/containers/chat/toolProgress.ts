@@ -24,6 +24,7 @@ const TOOL_TIMELINE_BY_NAME: Record<string, ToolTimelinePresentation> = {
   grep_search: { kind: "search", label: "Searched" },
   semantic_search: { kind: "search", label: "Searched" },
   grepsearch: { kind: "search", label: "Searched" },
+  mastra_workspace_grep: { kind: "search", label: "Searched" },
   regexsearch: { kind: "search", label: "Searched" },
   runterminalcommand: { kind: "command", label: "Ran" },
   run_in_terminal: { kind: "command", label: "Ran" },

@@ -27,6 +27,11 @@ describe("toolProgress timeline presentation", () => {
       label: "Searched",
     });
 
+    expect(toToolTimelinePresentation("mastra_workspace_grep")).toEqual({
+      kind: "search",
+      label: "Searched",
+    });
+
     expect(toToolTimelinePresentation("run_in_terminal")).toEqual({
       kind: "command",
       label: "Ran",
