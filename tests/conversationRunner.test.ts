@@ -215,6 +215,28 @@ describe("runConversationLoop", () => {
     });
   });
 
+  it("trims older history before sending a context-window-sized request", async () => {
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: jest.fn(() => "application/json") },
+      json: jest.fn().mockResolvedValue({ success: true, response: "Continued." }),
+    });
+    const { params } = createParams({
+      conversationMessages: Array.from({ length: 12 }, (_, index) => ({
+        role: index === 11 ? "user" : "assistant",
+        content: "x".repeat(4_000),
+      })),
+    });
+
+    await runConversationLoop(params as any);
+
+    const requestBody = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
+    expect(requestBody.conversationHistory.length).toBeGreaterThanOrEqual(4);
+    expect(requestBody.conversationHistory.length).toBeLessThan(12);
+    expect(requestBody.conversationHistory.at(-1).content).toHaveLength(4_000);
+  });
+
   it("fails fast when backend returns pending tool calls", async () => {
     (global.fetch as jest.Mock).mockResolvedValue({
       ok: true,

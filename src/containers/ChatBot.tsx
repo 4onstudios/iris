@@ -862,6 +862,54 @@ const estimateConversationTokens = (msgs: ChatMessagePayload[]): number => {
   return Math.ceil(chars / 4);
 };
 
+const ACTIVE_CONTEXT_MESSAGE_LIMIT = 12;
+const ACTIVE_CONTEXT_MESSAGE_TOKEN_LIMIT = 1200;
+const CONTEXT_FILE_COMPRESSION_TRIGGER_RATIO = 0.72;
+const CONTEXT_FILE_COMPRESSION_TARGET_RATIO = 0.58;
+
+const estimateActiveConversationTokens = (
+  msgs: ChatMessagePayload[],
+): number => {
+  return msgs.slice(-ACTIVE_CONTEXT_MESSAGE_LIMIT).reduce((total, message) => {
+    const messageTokens = estimateConversationTokens([message]);
+    return total + Math.min(messageTokens, ACTIVE_CONTEXT_MESSAGE_TOKEN_LIMIT);
+  }, 0);
+};
+
+const estimateEffectiveContextTokens = ({
+  messages,
+  files,
+  contextWindowTokens,
+}: {
+  messages: ChatMessagePayload[];
+  files: AnyRecord[];
+  contextWindowTokens: number;
+}): number => {
+  let totalTokens = estimateActiveConversationTokens(messages);
+  const fileTokens = files.map((file) => estimateContextEntryTokens(file));
+  totalTokens += fileTokens.reduce((sum, tokens) => sum + tokens, 0);
+
+  if (
+    contextWindowTokens > 0 &&
+    totalTokens / contextWindowTokens >= CONTEXT_FILE_COMPRESSION_TRIGGER_RATIO
+  ) {
+    const compressibleTokens = files.reduce((sum, file, index) => {
+      const hasTextContent =
+        typeof file?.content === "string" && file.content.length > 0;
+      return sum + (hasTextContent ? fileTokens[index] : 0);
+    }, 0);
+    const targetTokens = Math.floor(
+      contextWindowTokens * CONTEXT_FILE_COMPRESSION_TARGET_RATIO,
+    );
+    totalTokens = Math.max(
+      targetTokens,
+      totalTokens - Math.floor(compressibleTokens * 0.9),
+    );
+  }
+
+  return totalTokens;
+};
+
 const buildQuestionKnowledgeGraphContext = ({
   question,
   anchorId,
@@ -1015,10 +1063,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     if (!totalTokens) {
       return 0;
     }
-    let usedTokens = estimateConversationTokens(messages);
-    for (const file of filesInContext) {
-      usedTokens += estimateContextEntryTokens(file);
-    }
+    const usedTokens = estimateEffectiveContextTokens({
+      messages,
+      files: filesInContext,
+      contextWindowTokens: totalTokens,
+    });
     return Math.min(usedTokens / totalTokens, 1);
   }, [messages, filesInContext, selectedModelContextWindow]);
   const contextUsagePercent = Math.round(contextUsageRatio * 100);
@@ -4552,6 +4601,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             aria-live="polite"
             aria-atomic="true"
           >
+            <span className={`chatbot-context-usage-label${isContextFull ? " full" : isContextWarning ? " warning" : ""}`}>
+              {isContextFull ? "Context full" : `${contextUsagePercent}% used`}
+            </span>
             <span className="chatbot-context-window-label">{selectedModelContextWindow}</span>
             <span
               className={`chatbot-context-spinner idle${isContextWarning ? " warning" : ""}${isContextFull ? " full" : ""}`}

@@ -56,6 +56,8 @@ const KG_CONTEXT_COMPRESSION_TRIGGER_RATIO = 0.72;
 const KG_CONTEXT_COMPRESSION_TARGET_RATIO = 0.58;
 const KG_CONTEXT_COMPRESSION_MIN_FILE_TOKENS = 600;
 const KG_CONTEXT_COMPRESSION_SUMMARY_LIMIT = 4;
+const CONVERSATION_COMPRESSION_TRIGGER_RATIO = 0.9;
+const MIN_RECENT_CONVERSATION_MESSAGES = 4;
 const DESKTOP_CHAT_RETRY_DELAY_MS = 300;
 const MAX_STREAM_RECOVERY_CONTINUATIONS = 1;
 
@@ -142,7 +144,57 @@ const estimateConversationTokens = (messages: AnyRecord[]): number => {
 
 const estimateFileTokens = (file: AnyRecord): number => {
   const content = typeof file?.content === "string" ? file.content : "";
-  return Math.ceil(content.length / 4);
+  const imageDataUrl =
+    typeof file?.imageDataUrl === "string" ? file.imageDataUrl : "";
+  const previewUrl =
+    typeof file?.previewUrl === "string" ? file.previewUrl : "";
+  return Math.ceil(Math.max(content.length, imageDataUrl.length, previewUrl.length) / 4);
+};
+
+const compressConversationHistory = ({
+  conversationMessages,
+  filesInContext,
+  modelId,
+}: {
+  conversationMessages: AnyRecord[];
+  filesInContext: AnyRecord[];
+  modelId: string;
+}): AnyRecord[] => {
+  const contextWindowTokens = parseContextWindowTokens(getModelContextWindow(modelId));
+  if (!contextWindowTokens) {
+    return conversationMessages;
+  }
+
+  const fileTokens = filesInContext.reduce(
+    (total, file) => total + estimateFileTokens(file),
+    0,
+  );
+  const conversationTokens = estimateConversationTokens(conversationMessages);
+  if ((conversationTokens + fileTokens) / contextWindowTokens < CONVERSATION_COMPRESSION_TRIGGER_RATIO) {
+    return conversationMessages;
+  }
+
+  const conversationBudget = Math.max(
+    0,
+    Math.floor(contextWindowTokens * KG_CONTEXT_COMPRESSION_TARGET_RATIO) - fileTokens,
+  );
+  const recentMessages: AnyRecord[] = [];
+  let retainedTokens = 0;
+
+  for (let index = conversationMessages.length - 1; index >= 0; index -= 1) {
+    const message = conversationMessages[index];
+    const messageTokens = estimateConversationTokens([message]);
+    if (
+      recentMessages.length >= MIN_RECENT_CONVERSATION_MESSAGES &&
+      retainedTokens + messageTokens > conversationBudget
+    ) {
+      break;
+    }
+    recentMessages.unshift(message);
+    retainedTokens += messageTokens;
+  }
+
+  return recentMessages;
 };
 
 const buildKnowledgeGraphFileSummary = (filePath: string): { id: string; preview: string } | null => {
@@ -251,6 +303,72 @@ const compressFilesWithKnowledgeGraph = ({
     filesInContext: compressedFiles,
     contextSummaryEntries,
   };
+};
+
+const compactContextPayloads = ({
+  filesInContext,
+  conversationMessages,
+  modelId,
+  currentFilePath,
+  contextSummaryEntries,
+}: {
+  filesInContext: AnyRecord[];
+  conversationMessages: AnyRecord[];
+  modelId: string;
+  currentFilePath?: string;
+  contextSummaryEntries: Array<{ id: string; preview: string }>;
+}): {
+  filesInContext: AnyRecord[];
+  contextSummaryEntries: Array<{ id: string; preview: string }>;
+} => {
+  const contextWindowTokens = parseContextWindowTokens(getModelContextWindow(modelId));
+  if (!contextWindowTokens) {
+    return { filesInContext, contextSummaryEntries };
+  }
+
+  const targetTokens = Math.floor(contextWindowTokens * KG_CONTEXT_COMPRESSION_TARGET_RATIO);
+  let totalEstimatedTokens =
+    estimateConversationTokens(conversationMessages) +
+    filesInContext.reduce((sum, file) => sum + estimateFileTokens(file), 0);
+
+  if (totalEstimatedTokens <= targetTokens) {
+    return { filesInContext, contextSummaryEntries };
+  }
+
+  const compactedFiles = [...filesInContext];
+  const summaries = [...contextSummaryEntries];
+  const candidates = compactedFiles
+    .map((file, index) => ({ file, index, tokens: estimateFileTokens(file) }))
+    .filter(({ file, tokens }) => {
+      const filePath = typeof file?.path === "string" ? file.path : "";
+      return tokens > 0 && filePath.length > 0 && filePath !== currentFilePath;
+    })
+    .sort((a, b) => b.tokens - a.tokens);
+
+  for (const candidate of candidates) {
+    if (totalEstimatedTokens <= targetTokens) {
+      break;
+    }
+
+    const filePath = String(candidate.file.path || "");
+    const fileName = String(candidate.file.name || filePath.split(/[\\/]/).pop() || filePath);
+    const fileType = String(candidate.file.type || "unknown");
+    compactedFiles[candidate.index] = {
+      ...candidate.file,
+      content: null,
+      imageDataUrl: undefined,
+      previewUrl: undefined,
+      skippedReason: "compressed_to_preserve_context_budget",
+      compressedToPreserveContextBudget: true,
+    };
+    summaries.push({
+      id: `context_file:${filePath}`,
+      preview: `file=${fileName} | type=${fileType} | payload=compressed to preserve context budget`,
+    });
+    totalEstimatedTokens -= candidate.tokens;
+  }
+
+  return { filesInContext: compactedFiles, contextSummaryEntries: summaries };
 };
 
 type RunConversationLoopParams<T extends AnyRecord> = {
@@ -433,8 +551,21 @@ export async function runConversationLoop<T extends AnyRecord>({
         currentFilePath,
       });
 
-      if (compressedFileContextSummary.length > 0) {
-        contextSummary = [...(contextSummary || []), ...compressedFileContextSummary];
+      const compactedContext = compactContextPayloads({
+        filesInContext: compressedFilesInContext,
+        conversationMessages,
+        modelId,
+        currentFilePath,
+        contextSummaryEntries: compressedFileContextSummary,
+      });
+      const compressedConversationHistory = compressConversationHistory({
+        conversationMessages,
+        filesInContext: compactedContext.filesInContext,
+        modelId,
+      });
+
+      if (compactedContext.contextSummaryEntries.length > 0) {
+        contextSummary = [...(contextSummary || []), ...compactedContext.contextSummaryEntries];
       }
 
       if (questionKnowledgeContext.length > 0) {
@@ -556,9 +687,9 @@ export async function runConversationLoop<T extends AnyRecord>({
       const requestPayload = {
         message: conversationMessages[conversationMessages.length - 1].content,
         runId: activeRunId || undefined,
-        conversationHistory: conversationMessages,
+        conversationHistory: compressedConversationHistory,
         modelId,
-        filesInContext: compressedFilesInContext,
+        filesInContext: compactedContext.filesInContext,
         workspaceRoot,
         workspaceStructure,
         isTauri: isTauri(),
