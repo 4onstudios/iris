@@ -384,6 +384,7 @@ const compactContextPayloads = ({
 
 type RunConversationLoopParams<T extends AnyRecord> = {
   initialMessage: string;
+  chatSessionId: string | null;
   modelId: string;
   filesInContext: AnyRecord[];
   workspaceRoot: string | null;
@@ -431,6 +432,7 @@ type RunConversationLoopParams<T extends AnyRecord> = {
 
 export async function runConversationLoop<T extends AnyRecord>({
   initialMessage,
+  chatSessionId,
   modelId,
   filesInContext,
   workspaceRoot,
@@ -697,6 +699,7 @@ export async function runConversationLoop<T extends AnyRecord>({
 
       const requestPayload = {
         message: conversationMessages[conversationMessages.length - 1].content,
+        chatSessionId: chatSessionId || undefined,
         runId: activeRunId || undefined,
         conversationHistory: compressedConversationHistory,
         modelId,

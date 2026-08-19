@@ -1,6 +1,6 @@
-import { executeCommand } from "../src/agent/tools/executeCommand";
-import { runTerminalCommand } from "../src/agent/tools/runTerminalCommand";
-import { shouldAutoApproveTerminalCommand } from "../src/agent/tools/terminalAutoApprove";
+import { executeCommand } from "../api/core/agent/tools/executeCommand";
+import { runTerminalCommand } from "../api/core/agent/tools/runTerminalCommand";
+import { shouldAutoApproveTerminalCommand } from "../api/core/agent/tools/terminalAutoApprove";
 import {
   parseTerminalAutoApproveRulesJson,
   saveTerminalAutoApproveRule,

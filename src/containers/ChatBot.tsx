@@ -606,6 +606,18 @@ const normalizeTodoStatus = (value: unknown): TodoPanelStatus => {
   return "pending";
 };
 
+const MASTRA_TASK_TOOL_NAMES = new Set([
+  "task_write",
+  "task_update",
+  "task_complete",
+  "task_check",
+]);
+
+const LEGACY_TODO_MANAGER_TOOL_NAMES = new Set([
+  "todomanager",
+  "todo_manager",
+]);
+
 const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState | null => {
   type SessionAccumulator = {
     sessionId: string;
@@ -630,7 +642,7 @@ const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState |
     return created;
   };
 
-  const upsertTodo = (
+  const upsertLegacyTodo = (
     session: SessionAccumulator,
     todoValue: AnyRecord,
     fallbackUpdatedAt: number,
@@ -639,6 +651,7 @@ const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState |
     if (!title) {
       return;
     }
+
     const id =
       typeof todoValue?.id === "string" && todoValue.id.trim().length > 0
         ? todoValue.id.trim()
@@ -670,13 +683,51 @@ const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState |
       : [];
     toolResults.forEach((toolResult, toolIndex) => {
       const toolName = normalizeToolName(toolResult?.name || toolResult?.tool);
-      if (toolName.toLowerCase() !== "todomanager") {
+      const normalizedToolName = toolName.toLowerCase();
+      const result = getToolResultValue(toolResult?.result);
+      const isMastraTaskResult =
+        MASTRA_TASK_TOOL_NAMES.has(normalizedToolName) && Array.isArray(result?.tasks);
+      const isLegacyTodoManager = LEGACY_TODO_MANAGER_TOOL_NAMES.has(normalizedToolName);
+
+      if (!isMastraTaskResult && !isLegacyTodoManager) {
+        return;
+      }
+
+      if (isMastraTaskResult) {
+        const session = getSession("mastra_tasks");
+        session.lastTouched = messageIndex * 1000 + toolIndex;
+        session.items = new Map(
+          result.tasks.flatMap((taskValue: AnyRecord, taskIndex: number) => {
+            const title =
+              typeof taskValue?.content === "string" ? taskValue.content.trim() : "";
+            if (!title) {
+              return [];
+            }
+
+            const id =
+              typeof taskValue?.id === "string" && taskValue.id.trim().length > 0
+                ? taskValue.id.trim()
+                : title;
+            return [[
+              id,
+              {
+                id,
+                title,
+                description:
+                  typeof taskValue?.activeForm === "string"
+                    ? taskValue.activeForm
+                    : undefined,
+                status: normalizeTodoStatus(taskValue?.status),
+                updatedAt: messageIndex * 1000 + toolIndex * 100 + taskIndex,
+              } satisfies TodoPanelItem,
+            ]];
+          }),
+        );
         return;
       }
 
       const args =
         toolResult?.args && typeof toolResult.args === "object" ? toolResult.args : {};
-      const result = getToolResultValue(toolResult?.result);
 
       const resultSessionId =
         typeof result?.sessionId === "string" && result.sessionId.trim().length > 0
@@ -708,10 +759,12 @@ const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState |
           if (!title) {
             return;
           }
+
           const id =
             typeof todoValue?.id === "string" && todoValue.id.trim().length > 0
               ? todoValue.id.trim()
               : title;
+
           nextItems.set(id, {
             id,
             title,
@@ -720,7 +773,9 @@ const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState |
                 ? todoValue.description
                 : undefined,
             priority:
-              typeof todoValue?.priority === "string" ? todoValue.priority : undefined,
+              typeof todoValue?.priority === "string"
+                ? todoValue.priority
+                : undefined,
             status: normalizeTodoStatus(todoValue?.status),
             updatedAt:
               typeof todoValue?.updatedAt === "number" && Number.isFinite(todoValue.updatedAt)
@@ -732,7 +787,7 @@ const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState |
       }
 
       if (result?.todo && typeof result.todo === "object") {
-        upsertTodo(session, result.todo, messageIndex * 1000 + toolIndex);
+        upsertLegacyTodo(session, result.todo, messageIndex * 1000 + toolIndex);
       }
 
       if (action === "remove") {
@@ -1232,6 +1287,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     handleQueuedPromptRemove,
   } = useChatConversationController({
     auth,
+    chatSessionId: activeChatSessionId,
     selectedModel,
     workspaceRoot,
     filesInContext,

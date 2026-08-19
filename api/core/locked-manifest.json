@@ -50,7 +50,6 @@
     "api/core/agent/tools/runTerminalCommand.ts",
     "api/core/agent/tools/searchFiles.ts",
     "api/core/agent/tools/terminalAutoApprove.ts",
-    "api/core/agent/tools/todoManager.ts",
     "api/core/agent/tools/treeTraversal.ts",
     "api/core/agent/tools/webSearch.ts",
     "api/core/agent/tools/writeFile.ts",

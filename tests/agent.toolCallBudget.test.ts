@@ -5,6 +5,13 @@ import {
 } from "../api/core/agent/utils/toolCallBudget";
 
 describe("tool call budget admission", () => {
+  it("preserves opaque provider-defined tool markers", () => {
+    const providerTool = Object.freeze({ marker: true });
+    const tools = enforceToolCallBudgetForTools({ webSearch: providerTool });
+
+    expect(tools.webSearch).toBe(providerTool);
+  });
+
   it("rejects sibling tool calls beyond the request budget before execution", async () => {
     const firstExecute = jest.fn<Promise<{ success: boolean }>, [unknown, unknown]>(
       async () => ({ success: true }),

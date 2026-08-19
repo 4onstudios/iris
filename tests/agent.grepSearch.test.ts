@@ -1,7 +1,7 @@
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
-import { grepSearch } from "../src/agent/tools/grepSearch";
+import { grepSearch } from "../api/core/agent/tools/grepSearch";
 
 describe("grepSearch robustness", () => {
   let tempRoot: string;

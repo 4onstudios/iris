@@ -1,7 +1,7 @@
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
-import { applyDiff } from "../src/agent/tools/applyDiff";
+import { applyDiff } from "../api/core/agent/tools/applyDiff";
 
 describe("applyDiff tool", () => {
   let tempRoot: string;

@@ -1,5 +1,5 @@
-import { knowledgeGraph } from "../src/library/knowledgeGraph";
-import { queryKnowledgeGraph } from "../src/agent/tools/queryKnowledgeGraph";
+import { knowledgeGraph } from "../api/core/library/knowledgeGraph";
+import { queryKnowledgeGraph } from "../api/core/agent/tools/queryKnowledgeGraph";
 
 describe("knowledge graph question retrieval", () => {
   beforeEach(() => {

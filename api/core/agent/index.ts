@@ -1,4 +1,8 @@
-import { Agent } from "@mastra/core/agent";
+import { createCodingAgent as createMastraCodingAgent } from "@mastra/core/coding-agent";
+import {
+  webFetchTool as mastraWebFetchTool,
+  webSearchTool as mastraWebSearchTool,
+} from "@mastra/core/tools";
 import { openai, createOpenAI } from "@ai-sdk/openai";
 import { anthropic, createAnthropic } from "@ai-sdk/anthropic";
 import { google } from "@ai-sdk/google";
@@ -53,7 +57,6 @@ import getCodeActionsTool from "./tools/getCodeActions";
 import renameSymbolTool from "./tools/renameSymbol";
 import formatDocumentTool from "./tools/formatDocument";
 import getWorkspaceSymbolsTool from "./tools/getWorkspaceSymbols";
-import todoManagerTool from "./tools/todoManager";
 import {
   taskListTool,
   taskOutputTool,
@@ -61,7 +64,10 @@ import {
 } from "./tools/backgroundTasks";
 // Code context tool for VS Code Copilot-style responses
 import getCodeContextTool from "./tools/getCodeContext";
-import { TokenLimiterProcessor } from "@mastra/core/processors";
+import {
+  TokenLimiterProcessor,
+  StreamErrorRetryProcessor,
+} from "@mastra/core/processors";
 import { coreLsp } from "../library/lsp/coreLsp";
 import { executeToolWithRecovery } from "./utils/errorRecovery";
 import {
@@ -69,9 +75,8 @@ import {
   type SkillEntry,
 } from "./utils/skillsDiscovery";
 import { resolveModelInputTokenLimit } from "../../helpers/promptBudget";
-// Web Search tool
-import { webSearchTool } from "./tools/webSearch";
-import { fetchWebpageTool } from "./tools/fetchWebpage";
+// Browser-backed fallback for providers without native web search.
+import { webSearchTool as browserWebSearchTool } from "./tools/webSearch";
 //for skills to be called by the workspace
 import { Workspace, LocalFilesystem } from "@mastra/core/workspace";
 import { RequestContext } from "@mastra/core/request-context";
@@ -107,6 +112,13 @@ type AgentFactoryOptions = {
   defaultOptions?: Record<string, unknown>;
   mcpServers?: McpServerConfig[];
   terminalAutoApproveRules?: TerminalAutoApproveRules;
+  streamErrorRetry?: {
+    enabled?: boolean;
+    maxRetries?: number;
+    retryUnknownErrors?: boolean;
+    baseDelayMs?: number;
+    maxDelayMs?: number;
+  };
 };
 
 type AgentRequestContextValues = {
@@ -584,6 +596,110 @@ const getModel = (modelId: string) => {
   return openai(normalizedModelId);
 };
 
+const supportsMastraProviderWebSearch = (modelId: string): boolean => {
+  const normalizedModelId = modelId.endsWith("-other")
+    ? modelId.slice(0, -"-other".length)
+    : modelId;
+
+  if (
+    isLocalModelId(normalizedModelId) ||
+    normalizedModelId.startsWith("openrouter/") ||
+    normalizedModelId.startsWith("hf/") ||
+    normalizedModelId.startsWith("huggingface/")
+  ) {
+    return false;
+  }
+
+  return (
+    normalizedModelId.startsWith("gpt") ||
+    normalizedModelId.startsWith("o1") ||
+    normalizedModelId.startsWith("o3") ||
+    normalizedModelId.startsWith("openai/") ||
+    normalizedModelId.startsWith("claude") ||
+    normalizedModelId.startsWith("anthropic/") ||
+    normalizedModelId.startsWith("gemini") ||
+    normalizedModelId.startsWith("google/")
+  );
+};
+
+const toFinitePositiveInt = (value: unknown, fallback: number): number => {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return fallback;
+  }
+
+  const normalized = Math.floor(value);
+  return normalized > 0 ? normalized : fallback;
+};
+
+const parseOptionalBooleanEnv = (value: string | undefined): boolean | undefined => {
+  if (value === undefined) return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(normalized)) return true;
+  if (["0", "false", "no", "off"].includes(normalized)) return false;
+  return undefined;
+};
+
+const parseOptionalPositiveIntEnv = (value: string | undefined): number | undefined => {
+  if (value === undefined) return undefined;
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed)) return undefined;
+  const normalized = Math.floor(parsed);
+  return normalized > 0 ? normalized : undefined;
+};
+
+const resolveStreamErrorRetryConfig = (
+  retryConfig: AgentFactoryOptions["streamErrorRetry"],
+): AgentFactoryOptions["streamErrorRetry"] => {
+  if (retryConfig !== undefined) {
+    return retryConfig;
+  }
+
+  const enabled = parseOptionalBooleanEnv(process.env.IRIS_AGENT_STREAM_RETRY_ENABLED);
+  const retryUnknownErrors = parseOptionalBooleanEnv(
+    process.env.IRIS_AGENT_STREAM_RETRY_UNKNOWN_ERRORS,
+  );
+  const maxRetries = parseOptionalPositiveIntEnv(process.env.IRIS_AGENT_STREAM_RETRY_MAX_RETRIES);
+  const baseDelayMs = parseOptionalPositiveIntEnv(process.env.IRIS_AGENT_STREAM_RETRY_BASE_DELAY_MS);
+  const maxDelayMs = parseOptionalPositiveIntEnv(process.env.IRIS_AGENT_STREAM_RETRY_MAX_DELAY_MS);
+
+  const fromEnv: AgentFactoryOptions["streamErrorRetry"] = {
+    enabled,
+    retryUnknownErrors,
+    maxRetries,
+    baseDelayMs,
+    maxDelayMs,
+  };
+
+  return Object.values(fromEnv).some((value) => value !== undefined)
+    ? fromEnv
+    : undefined;
+};
+
+const buildStreamErrorRetryProcessors = (
+  retryConfig: AgentFactoryOptions["streamErrorRetry"],
+): StreamErrorRetryProcessor[] | [] | undefined => {
+  if (retryConfig === undefined) {
+    return undefined;
+  }
+
+  if (retryConfig.enabled === false) {
+    return [];
+  }
+
+  const maxRetries = toFinitePositiveInt(retryConfig.maxRetries, 3);
+  const baseDelayMs = toFinitePositiveInt(retryConfig.baseDelayMs, 800);
+  const maxDelayMs = toFinitePositiveInt(retryConfig.maxDelayMs, 30_000);
+
+  return [
+    new StreamErrorRetryProcessor({
+      maxRetries,
+      retryUnknownErrors: retryConfig.retryUnknownErrors === true,
+      delayMs: ({ retryCount }: { retryCount: number }) =>
+        Math.min(baseDelayMs * 2 ** retryCount, maxDelayMs),
+    }),
+  ];
+};
+
 /**
  * Module-level cache of all skill entries, populated lazily on the first call
  * to `loadAllSkills` and retained for the lifetime of the process.
@@ -738,6 +854,16 @@ export const createCodingAgent = async (
   const mcpServers = options.mcpServers || [];
   const terminalAutoApproveRules = options.terminalAutoApproveRules;
   const modelInputTokenLimit = resolveModelInputTokenLimit(modelId);
+  const resolvedStreamErrorRetryConfig = resolveStreamErrorRetryConfig(
+    options.streamErrorRetry,
+  );
+  const configuredErrorProcessors = buildStreamErrorRetryProcessors(
+    resolvedStreamErrorRetryConfig,
+  );
+  const errorProcessorOverrides =
+    configuredErrorProcessors === undefined
+      ? {}
+      : { errorProcessors: configuredErrorProcessors };
   const observationalMemoryOption = resolveObservationalMemoryOption(
     options.useMastraObservationalMemory,
     options.observationalMemorySettings,
@@ -952,9 +1078,6 @@ export const createCodingAgent = async (
     getWorkspaceSymbolsTool.execute(p),
   );
 
-  // todoManager already carries its own context-aware execution contract.
-  const wrappedTodoManager = todoManagerTool;
-
   // Wrap getCodeContext tool for VS Code Copilot-style responses
   const wrappedGetCodeContext = {
     ...getCodeContextTool,
@@ -971,13 +1094,13 @@ export const createCodingAgent = async (
       );
     },
   };
-  // Wrap webSearch tool for real-time information retrieval
-  const wrappedWebSearch = wrapTool(webSearchTool, async (p: Parameters<typeof webSearchTool.execute>[0]) =>
-    webSearchTool.execute(p)
+  // Keep browser search as a fallback for local, routed, and unsupported providers.
+  const wrappedBrowserWebSearch = wrapTool(browserWebSearchTool, async (p: Parameters<typeof browserWebSearchTool.execute>[0]) =>
+    browserWebSearchTool.execute(p)
   );
-  const wrappedFetchWebpage = wrapTool(fetchWebpageTool, async (p: Parameters<typeof fetchWebpageTool.execute>[0]) =>
-    fetchWebpageTool.execute(p)
-  );
+  const resolvedWebSearchTool = supportsMastraProviderWebSearch(modelId)
+    ? mastraWebSearchTool
+    : wrappedBrowserWebSearch;
 
   // Initialize LSP manager with workspace path
   if (workspacePath) {
@@ -1063,7 +1186,7 @@ export const createCodingAgent = async (
     },
   };
 
-  return new Agent({
+  return createMastraCodingAgent({
     id: options.id || "custom-coding-agent",
     name: options.name || "Coding Agent",
     skills: async ({ requestContext }) => {
@@ -1136,14 +1259,13 @@ Your role is to:
 4. Provide helpful error context and recovery suggestions
 
 **Task Management:**
-For complex multi-step tasks, use the \`todoManager\` tool to track progress:
-1. **Create** a todo list at the start: \`{"action": "create"}\` returns sessionId
-2. **Add** tasks: \`{"action": "add", "sessionId": "...", "title": "Task name", "description": "Details"}\`
-3. **Update** status as you work: \`{"action": "update", "sessionId": "...", "title": "Task name", "status": "in-progress"}\`
-4. **Complete** tasks: \`{"action": "complete", "sessionId": "...", "title": "Task name"}\`
-5. **Check** progress: \`{"action": "summary", "sessionId": "..."}\` shows completion percentage
+For complex multi-step tasks, use the task tools to track progress:
+1. Use \`task_write\` to create or replace the task list
+2. Use \`task_update\` to mark one task \`in_progress\` or revise it
+3. Use \`task_complete\` immediately after finishing a task
+4. Use \`task_check\` to inspect current progress
 
-Use todoManager when:
+Use task tools when:
 - User requests multiple related changes
 - Task involves 3+ distinct steps
 - You need to track what's done and what's remaining
@@ -1958,14 +2080,13 @@ User: "Fix the error in server.js"
       getWorkspaceSymbols: wrappedGetWorkspaceSymbols,
       // Code context tool for answering questions about code
       getCodeContext: wrappedGetCodeContext,
-      // Task management
-      todoManager: wrappedTodoManager,
+      // Background task management
       taskList: taskListTool,
       taskOutput: taskOutputTool,
       taskStop: taskStopTool,
-      //for web search
-      webSearch: wrappedWebSearch,
-      fetchWebpage: wrappedFetchWebpage,
+      // Web access: provider-native search when available, browser fallback otherwise.
+      webSearch: resolvedWebSearchTool,
+      fetchWebpage: mastraWebFetchTool,
       ...mcpTools,
     }),
 
@@ -2001,6 +2122,8 @@ User: "Fix the error in server.js"
     // TokenLimiterProcessor limits input tokens; outputProcessors can compress output if needed.
     inputProcessors: [new TokenLimiterProcessor(modelInputTokenLimit)],
     outputProcessors: [new ToolResultSafetyProcessor()],
+    // Keep helper defaults unless explicit retry overrides are provided.
+    ...errorProcessorOverrides,
 
     // Default configuration
     defaultOptions: {

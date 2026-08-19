@@ -2,6 +2,7 @@ import express from "express";
 import http from "http";
 
 const mockCreateCodingAgent = jest.fn();
+const mockAgentStream = jest.fn();
 const mockCreateAgentRequestContext = jest.fn((enabledSkills?: string[], requestValues?: Record<string, unknown>) => ({
   enabledSkills,
   ...requestValues,
@@ -178,29 +179,64 @@ const createMockFullStream = (chunks: Array<Record<string, unknown>>) => {
 describe("agent chat streaming", () => {
   beforeEach(() => {
     mockCreateCodingAgent.mockReset();
+    mockAgentStream.mockReset();
     mockCreateAgentRequestContext.mockClear();
+
+    mockAgentStream.mockResolvedValue({
+      fullStream: createMockFullStream([
+        {
+          type: "reasoning-delta",
+          payload: { text: "Plan first." },
+        },
+        {
+          type: "text-delta",
+          payload: { text: "Final answer part 1." },
+        },
+        {
+          type: "text-delta",
+          payload: { text: " Final answer part 2." },
+        },
+      ]),
+      text: Promise.resolve("Final answer part 1. Final answer part 2."),
+      toolCalls: Promise.resolve([]),
+    });
 
     mockCreateCodingAgent.mockResolvedValue({
       generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
-      stream: jest.fn(async () => ({
-        fullStream: createMockFullStream([
-          {
-            type: "reasoning-delta",
-            payload: { text: "Plan first." },
-          },
-          {
-            type: "text-delta",
-            payload: { text: "Final answer part 1." },
-          },
-          {
-            type: "text-delta",
-            payload: { text: " Final answer part 2." },
-          },
-        ]),
-        text: Promise.resolve("Final answer part 1. Final answer part 2."),
-        toolCalls: Promise.resolve([]),
-      })),
+      stream: mockAgentStream,
     });
+  });
+
+  it("scopes Mastra task memory without replaying Iris conversation history", async () => {
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "hello",
+        chatSessionId: "chat-session-memory",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-test-memory-scope",
+        isTauri: false,
+        stream: true,
+      });
+
+      expect(response.status).toBe(200);
+      expect(mockAgentStream).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          memory: {
+            thread: "chat-session-memory",
+            resource: "iris-chat:chat-session-memory",
+            options: {
+              readOnly: true,
+              lastMessages: false,
+            },
+          },
+        }),
+      );
+    } finally {
+      await stopServer(server);
+    }
   });
 
   it("streams thought and text deltas before done", async () => {

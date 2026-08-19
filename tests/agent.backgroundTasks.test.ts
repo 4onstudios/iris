@@ -3,8 +3,8 @@ import {
   getBackgroundTaskOutput,
   listBackgroundTasks,
   stopBackgroundTask,
-} from "../src/agent/tools/backgroundTasks";
-import { executeCommand } from "../src/agent/tools/executeCommand";
+} from "../api/core/agent/tools/backgroundTasks";
+import { executeCommand } from "../api/core/agent/tools/executeCommand";
 import path from "path";
 
 const quoteForShell = (value: string): string => {

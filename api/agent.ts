@@ -3,6 +3,7 @@ import type { Request, Response, NextFunction } from "express";
 import os from "os";
 import { randomUUID } from "node:crypto";
 import { createCodingAgent, createAgentRequestContext, getSkillsList } from "./core/agent/index";
+import fsNative from "fs";
 import fs from "fs/promises";
 import path from "path";
 import { truncateEnvironmentResponse } from "./helpers/agentUtils";
@@ -105,8 +106,23 @@ type WorkspaceTreeNode = {
   children?: WorkspaceTreeNode[];
 };
 
+type StreamErrorRetryRequest = {
+  enabled?: boolean;
+  maxRetries?: number;
+  retryUnknownErrors?: boolean;
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+};
+
+type WorkspaceAirisConfig = {
+  agent?: {
+    streamErrorRetry?: StreamErrorRetryRequest;
+  };
+};
+
 type AgentChatRequestBody = {
   message: string;
+  chatSessionId?: string;
   runId?: string;
   conversationHistory?: ConversationMessage[];
   toolResults?: Array<Record<string, unknown>>;
@@ -127,6 +143,7 @@ type AgentChatRequestBody = {
   terminalAutoApproveRules?: TerminalAutoApproveRules;
   useMastraObservationalMemory?: boolean;
   observationalMemorySettings?: ObservationalMemorySettingsPayload;
+  streamErrorRetry?: StreamErrorRetryRequest;
 };
 
 type CommandConfirmationRequestBody = {
@@ -640,6 +657,7 @@ async function getOrCreateAgent(
   terminalAutoApproveRules?: TerminalAutoApproveRules,
   useMastraObservationalMemory?: boolean,
   observationalMemorySettings?: ObservationalMemorySettingsPayload,
+  streamErrorRetry?: StreamErrorRetryRequest,
 ) {
   // Initialize Language Model Tools system with MCP servers
   try {
@@ -657,10 +675,11 @@ async function getOrCreateAgent(
   const memorySettingsFingerprint = JSON.stringify(
     observationalMemorySettings || {},
   );
+  const streamErrorRetryFingerprint = JSON.stringify(streamErrorRetry || {});
   const memoryFingerprint = useMastraObservationalMemory
     ? `om:on:${memorySettingsFingerprint}`
     : "om:off";
-  const key = `${modelId}:${workspacePath}:${mcpFingerprint}:${normalizedPreferredAgentId}:${terminalRulesFingerprint}:${memoryFingerprint}`;
+  const key = `${modelId}:${workspacePath}:${mcpFingerprint}:${normalizedPreferredAgentId}:${terminalRulesFingerprint}:${memoryFingerprint}:retry:${streamErrorRetryFingerprint}`;
   if (agentCache.has(key)) {
     // Move to end to mark as recently used (LRU semantics via Map insertion order).
     const existing = agentCache.get(key)!;
@@ -709,6 +728,7 @@ async function getOrCreateAgent(
         terminalAutoApproveRules,
         useMastraObservationalMemory,
         observationalMemorySettings,
+        streamErrorRetry,
       }) as Promise<GeneratedAgent>,
     externalRegistration: manifestExternalRegistration,
   });
@@ -909,6 +929,88 @@ const asPositiveInt = (
   const parsed = Number.parseInt(value, 10);
   if (!Number.isFinite(parsed)) return fallback;
   return Math.max(min, Math.min(max, parsed));
+};
+
+const sanitizeStreamErrorRetryRequest = (
+  value: unknown,
+): StreamErrorRetryRequest | undefined => {
+  if (!value || typeof value !== "object") {
+    return undefined;
+  }
+
+  const input = value as Record<string, unknown>;
+  const normalized: StreamErrorRetryRequest = {};
+
+  if (typeof input.enabled === "boolean") {
+    normalized.enabled = input.enabled;
+  }
+
+  if (typeof input.retryUnknownErrors === "boolean") {
+    normalized.retryUnknownErrors = input.retryUnknownErrors;
+  }
+
+  if (typeof input.maxRetries === "number" && Number.isFinite(input.maxRetries)) {
+    normalized.maxRetries = Math.max(0, Math.min(10, Math.floor(input.maxRetries)));
+  }
+
+  if (typeof input.baseDelayMs === "number" && Number.isFinite(input.baseDelayMs)) {
+    normalized.baseDelayMs = Math.max(50, Math.min(30_000, Math.floor(input.baseDelayMs)));
+  }
+
+  if (typeof input.maxDelayMs === "number" && Number.isFinite(input.maxDelayMs)) {
+    normalized.maxDelayMs = Math.max(50, Math.min(120_000, Math.floor(input.maxDelayMs)));
+  }
+
+  return Object.keys(normalized).length > 0 ? normalized : undefined;
+};
+
+const readWorkspaceAirisConfigForAgent = async (
+  workspaceRoot: string,
+): Promise<WorkspaceAirisConfig | null> => {
+  const normalizedRoot = workspaceRoot.trim();
+  if (!normalizedRoot) {
+    return null;
+  }
+
+  const airisDirPath = path.join(normalizedRoot, ".airis");
+  const settingsPath = path.join(airisDirPath, "settings.json");
+
+  let airisStat: fsNative.Stats | null = null;
+  try {
+    airisStat = await fs.stat(airisDirPath);
+  } catch (error) {
+    const fsError = error as NodeJS.ErrnoException;
+    if (!fsError || fsError.code !== "ENOENT") {
+      throw error;
+    }
+  }
+
+  let raw = "";
+  if (airisStat?.isDirectory()) {
+    raw = await fs.readFile(settingsPath, "utf8").catch((error) => {
+      const fsError = error as NodeJS.ErrnoException;
+      if (fsError && fsError.code === "ENOENT") {
+        return "";
+      }
+      throw error;
+    });
+  } else if (airisStat?.isFile()) {
+    // Backward compatibility: old installs used a single .airis JSON file.
+    raw = await fs.readFile(airisDirPath, "utf8");
+  } else {
+    return null;
+  }
+
+  if (!raw) {
+    return null;
+  }
+
+  const parsed = JSON.parse(raw) as Record<string, unknown>;
+  if (!parsed || typeof parsed !== "object") {
+    return null;
+  }
+
+  return parsed as WorkspaceAirisConfig;
 };
 
 const shouldUseMastraManagedContextMode = (
@@ -1210,6 +1312,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
   try {
     const {
       message,
+      chatSessionId: rawChatSessionId,
       runId,
       conversationHistory,
       toolResults,
@@ -1227,12 +1330,30 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       terminalAutoApproveRules: rawTerminalAutoApproveRules,
       useMastraObservationalMemory: rawUseMastraObservationalMemory,
       observationalMemorySettings: rawObservationalMemorySettings,
+      streamErrorRetry: rawStreamErrorRetry,
     } = req.body;
 
     requestedModelId = modelId;
     if (typeof runId === "string" && runId.trim().length > 0 && !isSafeRunId(runId.trim())) {
       return res.status(400).json({ success: false, error: "Invalid run id" });
     }
+
+    const chatSessionId =
+      typeof rawChatSessionId === "string" ? rawChatSessionId.trim() : "";
+    if (chatSessionId && !isSafeSessionId(chatSessionId)) {
+      return res.status(400).json({ success: false, error: "Invalid chat session id" });
+    }
+
+    const mastraMemoryScope = chatSessionId
+      ? {
+          thread: chatSessionId,
+          resource: `iris-chat:${chatSessionId}`,
+          options: {
+            readOnly: true,
+            lastMessages: false,
+          },
+        }
+      : undefined;
 
     const resolvedRunId =
       typeof runId === "string" && runId.trim().length > 0
@@ -1297,6 +1418,9 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
     const observationalMemorySettings = sanitizeObservationalMemorySettings(
       rawObservationalMemorySettings,
     );
+    const streamErrorRetry = sanitizeStreamErrorRetryRequest(
+      rawStreamErrorRetry,
+    );
     const allowMcp = Boolean(isTauri && hasDesktopAuth(req));
     const mcpServers = allowMcp ? requestedMcpServers : [];
 
@@ -1346,6 +1470,17 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
 
     // Use provided workspace root or default to current directory
     const workspacePath = workspaceRoot || process.cwd();
+    const workspaceAirisConfig = await readWorkspaceAirisConfigForAgent(workspacePath).catch(
+      (error) => {
+        const err = error as Error;
+        console.warn("[agent] failed to read workspace AIRIS config:", err.message);
+        return null;
+      },
+    );
+    const workspaceStreamErrorRetry = sanitizeStreamErrorRetryRequest(
+      workspaceAirisConfig?.agent?.streamErrorRetry,
+    );
+    const effectiveStreamErrorRetry = streamErrorRetry ?? workspaceStreamErrorRetry;
     await persistLifecycle("running", "none", "run_started", {
       workspacePath,
       modelId,
@@ -1567,6 +1702,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       terminalAutoApproveRules,
       useMastraObservationalMemory,
       observationalMemorySettings,
+      effectiveStreamErrorRetry,
     );
 
     // Build context from files
@@ -1818,6 +1954,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     const generateOptions = {
       maxSteps: maxSteps,
       maxOutputTokens,
+      ...(mastraMemoryScope ? { memory: mastraMemoryScope } : {}),
       toolChoice: "auto" as "auto" | "none" | "required",
       toolCallConcurrency: 1,
       stopWhen: ({ steps }: { steps: Array<{ toolCalls?: unknown[] }> }) =>
@@ -2706,6 +2843,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         const autoFixOptions = {
           maxSteps: Math.max(1, Math.min(modelProfile.reflectionMaxSteps, maxSteps)),
           maxOutputTokens,
+          ...(mastraMemoryScope ? { memory: mastraMemoryScope } : {}),
         };
 
         const autoFixResult = await generateWithRetry(

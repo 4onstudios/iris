@@ -69,6 +69,7 @@ describe("runConversationLoop", () => {
     return {
       params: {
         initialMessage: "Help me inspect this repo",
+        chatSessionId: "chat-session-1",
         modelId: "gpt-test",
         filesInContext: [],
         workspaceRoot: "/workspace/iris",
@@ -201,6 +202,9 @@ describe("runConversationLoop", () => {
     const { params, getMessages } = createParams();
 
     const result = await runConversationLoop(params as any);
+
+    const requestBody = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
+    expect(requestBody.chatSessionId).toBe("chat-session-1");
 
     expect(result).toMatchObject({
       success: true,
