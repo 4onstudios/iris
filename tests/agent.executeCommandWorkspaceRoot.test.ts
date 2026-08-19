@@ -1,5 +1,5 @@
 import path from "path";
-import { executeCommand } from "../src/agent/tools/executeCommand";
+import { executeCommand } from "../api/core/agent/tools/executeCommand";
 
 describe("executeCommand workspace root inference", () => {
   const originalCwd = process.cwd();

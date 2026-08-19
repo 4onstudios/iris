@@ -1,4 +1,4 @@
-import { executeCommand } from "../src/agent/tools/executeCommand";
+import { executeCommand } from "../api/core/agent/tools/executeCommand";
 
 describe("executeCommand package version spec handling", () => {
   it("does not force shell mode for conda-style >= version specs", async () => {

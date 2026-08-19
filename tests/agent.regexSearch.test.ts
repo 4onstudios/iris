@@ -1,7 +1,7 @@
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
-import { regexSearch } from "../src/agent/tools/regexSearch";
+import { regexSearch } from "../api/core/agent/tools/regexSearch";
 
 describe("regexSearch invalid regex fallback", () => {
   let tempRoot: string;

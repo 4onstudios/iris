@@ -273,7 +273,7 @@ describe("ChatBot todo panel", () => {
     jest.clearAllMocks();
   });
 
-  it("renders todo panel from todoManager results and prefills composer on todo click", async () => {
+  it("renders todo panel from Mastra task results and prefills composer on todo click", async () => {
     const now = Date.now();
     const sessionId = "session-todo-panel";
     (window as any).workspaceRoot = "/workspace/iris";
@@ -285,46 +285,29 @@ describe("ChatBot todo panel", () => {
         isComplete: true,
         toolResults: [
           {
-            name: "todoManager",
-            args: { action: "list", sessionId: "todo-session-1" },
+            name: "task_check",
+            args: {},
             result: {
-              sessionId: "todo-session-1",
-              todos: [
+              tasks: [
                 {
                   id: "todo-1",
-                  title: "Write tests",
-                  description: "Cover Todo panel behavior",
+                  content: "Write tests",
+                  activeForm: "Writing tests",
                   status: "pending",
-                  updatedAt: now - 2000,
                 },
                 {
                   id: "todo-2",
-                  title: "Ship fix",
-                  status: "in-progress",
-                  updatedAt: now - 1000,
+                  content: "Ship fix",
+                  activeForm: "Shipping fix",
+                  status: "in_progress",
+                },
+                {
+                  id: "todo-3",
+                  content: "Review PR",
+                  activeForm: "Reviewing PR",
+                  status: "completed",
                 },
               ],
-            },
-          },
-          {
-            name: "todoManager",
-            args: { action: "add", sessionId: "todo-session-1", title: "Review PR" },
-            result: {
-              sessionId: "todo-session-1",
-              todo: {
-                id: "todo-3",
-                title: "Review PR",
-                description: "Double check regressions",
-                status: "pending",
-                updatedAt: now,
-              },
-            },
-          },
-          {
-            name: "todoManager",
-            args: { action: "complete", sessionId: "todo-session-1", title: "Review PR" },
-            result: {
-              sessionId: "todo-session-1",
             },
           },
         ],
@@ -533,7 +516,7 @@ describe("ChatBot todo panel", () => {
 
     const composerInput = container.querySelector('[data-testid="composer-input"]') as HTMLTextAreaElement;
     expect(composerInput.value).toBe(
-      "Continue this task: Write tests\nContext: Cover Todo panel behavior\nGive me the next concrete implementation step and start applying it.",
+      "Continue this task: Write tests\nContext: Writing tests\nGive me the next concrete implementation step and start applying it.",
     );
 
     const closeButton = Array.from(container.querySelectorAll("button")).find((button) =>

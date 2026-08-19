@@ -28,6 +28,7 @@ type CommandExecutionResult = {
 
 type UseChatConversationControllerArgs = {
   auth: AnyRecord;
+  chatSessionId: string | null;
   selectedModel: string;
   workspaceRoot: string | null;
   filesInContext: AnyRecord[];
@@ -364,6 +365,7 @@ export const buildPendingMessages = ({
 
 export const useChatConversationController = ({
   auth,
+  chatSessionId,
   selectedModel,
   workspaceRoot,
   filesInContext,
@@ -825,6 +827,7 @@ export const useChatConversationController = ({
 
         const result = await runConversationLoop<ChatMessagePayload>({
           initialMessage: normalizedMessage,
+          chatSessionId,
           modelId: selectedModel,
           filesInContext: filesWithContent,
           workspaceRoot: workspaceRootPath,
@@ -1051,6 +1054,7 @@ export const useChatConversationController = ({
       approvalMode,
       auth,
       buildQuestionKnowledgeContext,
+      chatSessionId,
       clearPendingFromKeys,
       enabledSkillIds,
       filterUnseenConfirmations,

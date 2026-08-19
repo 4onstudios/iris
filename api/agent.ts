@@ -107,6 +107,7 @@ type WorkspaceTreeNode = {
 
 type AgentChatRequestBody = {
   message: string;
+  chatSessionId?: string;
   runId?: string;
   conversationHistory?: ConversationMessage[];
   toolResults?: Array<Record<string, unknown>>;
@@ -1210,6 +1211,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
   try {
     const {
       message,
+      chatSessionId: rawChatSessionId,
       runId,
       conversationHistory,
       toolResults,
@@ -1233,6 +1235,23 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
     if (typeof runId === "string" && runId.trim().length > 0 && !isSafeRunId(runId.trim())) {
       return res.status(400).json({ success: false, error: "Invalid run id" });
     }
+
+    const chatSessionId =
+      typeof rawChatSessionId === "string" ? rawChatSessionId.trim() : "";
+    if (chatSessionId && !isSafeSessionId(chatSessionId)) {
+      return res.status(400).json({ success: false, error: "Invalid chat session id" });
+    }
+
+    const mastraMemoryScope = chatSessionId
+      ? {
+          thread: chatSessionId,
+          resource: `iris-chat:${chatSessionId}`,
+          options: {
+            readOnly: true,
+            lastMessages: false,
+          },
+        }
+      : undefined;
 
     const resolvedRunId =
       typeof runId === "string" && runId.trim().length > 0
@@ -1818,6 +1837,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     const generateOptions = {
       maxSteps: maxSteps,
       maxOutputTokens,
+      ...(mastraMemoryScope ? { memory: mastraMemoryScope } : {}),
       toolChoice: "auto" as "auto" | "none" | "required",
       toolCallConcurrency: 1,
       stopWhen: ({ steps }: { steps: Array<{ toolCalls?: unknown[] }> }) =>
@@ -2706,6 +2726,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         const autoFixOptions = {
           maxSteps: Math.max(1, Math.min(modelProfile.reflectionMaxSteps, maxSteps)),
           maxOutputTokens,
+          ...(mastraMemoryScope ? { memory: mastraMemoryScope } : {}),
         };
 
         const autoFixResult = await generateWithRetry(

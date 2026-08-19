@@ -191,7 +191,8 @@ export async function executeCommand({
     const parts = command.trim().split(/\s+/);
     const execCommand = parts[0];
     const args = parts.slice(1);
-    const needsShell = /[`$();|&<>]/.test(command);
+    // Package managers commonly use >= / <= version specs; those are not shell operators.
+    const needsShell = /[`$();|&<>]/.test(command.replace(/[<>]=/g, ""));
 
     try {
       let stdout = "";

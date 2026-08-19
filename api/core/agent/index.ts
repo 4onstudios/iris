@@ -1,4 +1,4 @@
-import { Agent } from "@mastra/core/agent";
+import { createCodingAgent as createMastraCodingAgent } from "@mastra/core/coding-agent";
 import { openai, createOpenAI } from "@ai-sdk/openai";
 import { anthropic, createAnthropic } from "@ai-sdk/anthropic";
 import { google } from "@ai-sdk/google";
@@ -53,7 +53,6 @@ import getCodeActionsTool from "./tools/getCodeActions";
 import renameSymbolTool from "./tools/renameSymbol";
 import formatDocumentTool from "./tools/formatDocument";
 import getWorkspaceSymbolsTool from "./tools/getWorkspaceSymbols";
-import todoManagerTool from "./tools/todoManager";
 import {
   taskListTool,
   taskOutputTool,
@@ -952,9 +951,6 @@ export const createCodingAgent = async (
     getWorkspaceSymbolsTool.execute(p),
   );
 
-  // todoManager already carries its own context-aware execution contract.
-  const wrappedTodoManager = todoManagerTool;
-
   // Wrap getCodeContext tool for VS Code Copilot-style responses
   const wrappedGetCodeContext = {
     ...getCodeContextTool,
@@ -1063,7 +1059,7 @@ export const createCodingAgent = async (
     },
   };
 
-  return new Agent({
+  return createMastraCodingAgent({
     id: options.id || "custom-coding-agent",
     name: options.name || "Coding Agent",
     skills: async ({ requestContext }) => {
@@ -1136,14 +1132,13 @@ Your role is to:
 4. Provide helpful error context and recovery suggestions
 
 **Task Management:**
-For complex multi-step tasks, use the \`todoManager\` tool to track progress:
-1. **Create** a todo list at the start: \`{"action": "create"}\` returns sessionId
-2. **Add** tasks: \`{"action": "add", "sessionId": "...", "title": "Task name", "description": "Details"}\`
-3. **Update** status as you work: \`{"action": "update", "sessionId": "...", "title": "Task name", "status": "in-progress"}\`
-4. **Complete** tasks: \`{"action": "complete", "sessionId": "...", "title": "Task name"}\`
-5. **Check** progress: \`{"action": "summary", "sessionId": "..."}\` shows completion percentage
+For complex multi-step tasks, use the task tools to track progress:
+1. Use \`task_write\` to create or replace the task list
+2. Use \`task_update\` to mark one task \`in_progress\` or revise it
+3. Use \`task_complete\` immediately after finishing a task
+4. Use \`task_check\` to inspect current progress
 
-Use todoManager when:
+Use task tools when:
 - User requests multiple related changes
 - Task involves 3+ distinct steps
 - You need to track what's done and what's remaining
@@ -1958,8 +1953,7 @@ User: "Fix the error in server.js"
       getWorkspaceSymbols: wrappedGetWorkspaceSymbols,
       // Code context tool for answering questions about code
       getCodeContext: wrappedGetCodeContext,
-      // Task management
-      todoManager: wrappedTodoManager,
+      // Background task management
       taskList: taskListTool,
       taskOutput: taskOutputTool,
       taskStop: taskStopTool,

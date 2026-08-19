@@ -1,8 +1,8 @@
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
-import { readFile as readFileToolExecute } from "../src/agent/tools/readFile";
-import { searchFiles as searchFilesToolExecute } from "../src/agent/tools/searchFiles";
+import { readFile as readFileToolExecute } from "../api/core/agent/tools/readFile";
+import { searchFiles as searchFilesToolExecute } from "../api/core/agent/tools/searchFiles";
 
 describe("agent file tool terminal fallback", () => {
   let tempRoot: string;

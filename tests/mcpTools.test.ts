@@ -1,7 +1,7 @@
 import {
   summarizeMcpToolError,
   validateMcpToolInput,
-} from "../src/agent/tools/mcpTools";
+} from "../api/core/agent/tools/mcpTools";
 
 describe("MCP tool helpers", () => {
   it("rejects MCP tool inputs that do not match the declared schema", () => {
