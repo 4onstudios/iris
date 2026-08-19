@@ -169,6 +169,53 @@ APP_STRIPE_PK=pk_test_your_dev_key
 
 This enables developers to set local values without affecting production `.env` or committing secrets.
 
+### Agent Stream Retry Policy (Optional)
+
+You can configure the coding-agent stream retry processor globally with environment variables.
+
+Add to `.env.local` (or your deployment environment):
+
+IRIS_AGENT_STREAM_RETRY_ENABLED=true
+IRIS_AGENT_STREAM_RETRY_MAX_RETRIES=5
+IRIS_AGENT_STREAM_RETRY_BASE_DELAY_MS=1000
+IRIS_AGENT_STREAM_RETRY_MAX_DELAY_MS=30000
+IRIS_AGENT_STREAM_RETRY_UNKNOWN_ERRORS=true
+
+Notes:
+
+- If none of these values are set, AIRIS keeps Mastra helper defaults.
+- Request-level `streamErrorRetry` values sent to `/api/agent/chat` override env defaults for that request.
+- Setting `streamErrorRetry.enabled=false` disables explicit retry processors for that request/runtime configuration.
+
+### Repo-Level Agent Config (like VS Code settings)
+
+AIRIS supports workspace-scoped JSON config in:
+
+- `.airis/settings.json`
+
+You can define agent retry defaults per repository:
+
+```json
+{
+  "agent": {
+    "streamErrorRetry": {
+      "enabled": true,
+      "maxRetries": 5,
+      "baseDelayMs": 1000,
+      "maxDelayMs": 30000,
+      "retryUnknownErrors": true
+    }
+  }
+}
+```
+
+Precedence order for retry policy:
+
+1. Request payload (`/api/agent/chat` -> `streamErrorRetry`)
+2. Repo config (`.airis/settings.json` -> `agent.streamErrorRetry`)
+3. Environment variables (`IRIS_AGENT_STREAM_RETRY_*`)
+4. Mastra helper defaults
+
 ## Attribution
 
 AIRIS is open source and distributed under the ISC license.

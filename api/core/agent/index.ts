@@ -64,7 +64,10 @@ import {
 } from "./tools/backgroundTasks";
 // Code context tool for VS Code Copilot-style responses
 import getCodeContextTool from "./tools/getCodeContext";
-import { TokenLimiterProcessor } from "@mastra/core/processors";
+import {
+  TokenLimiterProcessor,
+  StreamErrorRetryProcessor,
+} from "@mastra/core/processors";
 import { coreLsp } from "../library/lsp/coreLsp";
 import { executeToolWithRecovery } from "./utils/errorRecovery";
 import {
@@ -109,6 +112,13 @@ type AgentFactoryOptions = {
   defaultOptions?: Record<string, unknown>;
   mcpServers?: McpServerConfig[];
   terminalAutoApproveRules?: TerminalAutoApproveRules;
+  streamErrorRetry?: {
+    enabled?: boolean;
+    maxRetries?: number;
+    retryUnknownErrors?: boolean;
+    baseDelayMs?: number;
+    maxDelayMs?: number;
+  };
 };
 
 type AgentRequestContextValues = {
@@ -612,6 +622,84 @@ const supportsMastraProviderWebSearch = (modelId: string): boolean => {
   );
 };
 
+const toFinitePositiveInt = (value: unknown, fallback: number): number => {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return fallback;
+  }
+
+  const normalized = Math.floor(value);
+  return normalized > 0 ? normalized : fallback;
+};
+
+const parseOptionalBooleanEnv = (value: string | undefined): boolean | undefined => {
+  if (value === undefined) return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(normalized)) return true;
+  if (["0", "false", "no", "off"].includes(normalized)) return false;
+  return undefined;
+};
+
+const parseOptionalPositiveIntEnv = (value: string | undefined): number | undefined => {
+  if (value === undefined) return undefined;
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed)) return undefined;
+  const normalized = Math.floor(parsed);
+  return normalized > 0 ? normalized : undefined;
+};
+
+const resolveStreamErrorRetryConfig = (
+  retryConfig: AgentFactoryOptions["streamErrorRetry"],
+): AgentFactoryOptions["streamErrorRetry"] => {
+  if (retryConfig !== undefined) {
+    return retryConfig;
+  }
+
+  const enabled = parseOptionalBooleanEnv(process.env.IRIS_AGENT_STREAM_RETRY_ENABLED);
+  const retryUnknownErrors = parseOptionalBooleanEnv(
+    process.env.IRIS_AGENT_STREAM_RETRY_UNKNOWN_ERRORS,
+  );
+  const maxRetries = parseOptionalPositiveIntEnv(process.env.IRIS_AGENT_STREAM_RETRY_MAX_RETRIES);
+  const baseDelayMs = parseOptionalPositiveIntEnv(process.env.IRIS_AGENT_STREAM_RETRY_BASE_DELAY_MS);
+  const maxDelayMs = parseOptionalPositiveIntEnv(process.env.IRIS_AGENT_STREAM_RETRY_MAX_DELAY_MS);
+
+  const fromEnv: AgentFactoryOptions["streamErrorRetry"] = {
+    enabled,
+    retryUnknownErrors,
+    maxRetries,
+    baseDelayMs,
+    maxDelayMs,
+  };
+
+  return Object.values(fromEnv).some((value) => value !== undefined)
+    ? fromEnv
+    : undefined;
+};
+
+const buildStreamErrorRetryProcessors = (
+  retryConfig: AgentFactoryOptions["streamErrorRetry"],
+): StreamErrorRetryProcessor[] | [] | undefined => {
+  if (retryConfig === undefined) {
+    return undefined;
+  }
+
+  if (retryConfig.enabled === false) {
+    return [];
+  }
+
+  const maxRetries = toFinitePositiveInt(retryConfig.maxRetries, 3);
+  const baseDelayMs = toFinitePositiveInt(retryConfig.baseDelayMs, 800);
+  const maxDelayMs = toFinitePositiveInt(retryConfig.maxDelayMs, 30_000);
+
+  return [
+    new StreamErrorRetryProcessor({
+      maxRetries,
+      retryUnknownErrors: retryConfig.retryUnknownErrors === true,
+      delayMs: ({ retryCount }: { retryCount: number }) =>
+        Math.min(baseDelayMs * 2 ** retryCount, maxDelayMs),
+    }),
+  ];
+};
+
 /**
  * Module-level cache of all skill entries, populated lazily on the first call
  * to `loadAllSkills` and retained for the lifetime of the process.
@@ -766,6 +854,16 @@ export const createCodingAgent = async (
   const mcpServers = options.mcpServers || [];
   const terminalAutoApproveRules = options.terminalAutoApproveRules;
   const modelInputTokenLimit = resolveModelInputTokenLimit(modelId);
+  const resolvedStreamErrorRetryConfig = resolveStreamErrorRetryConfig(
+    options.streamErrorRetry,
+  );
+  const configuredErrorProcessors = buildStreamErrorRetryProcessors(
+    resolvedStreamErrorRetryConfig,
+  );
+  const errorProcessorOverrides =
+    configuredErrorProcessors === undefined
+      ? {}
+      : { errorProcessors: configuredErrorProcessors };
   const observationalMemoryOption = resolveObservationalMemoryOption(
     options.useMastraObservationalMemory,
     options.observationalMemorySettings,
@@ -2024,6 +2122,8 @@ User: "Fix the error in server.js"
     // TokenLimiterProcessor limits input tokens; outputProcessors can compress output if needed.
     inputProcessors: [new TokenLimiterProcessor(modelInputTokenLimit)],
     outputProcessors: [new ToolResultSafetyProcessor()],
+    // Keep helper defaults unless explicit retry overrides are provided.
+    ...errorProcessorOverrides,
 
     // Default configuration
     defaultOptions: {
