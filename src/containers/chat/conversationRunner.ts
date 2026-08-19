@@ -178,6 +178,10 @@ const compressConversationHistory = ({
     0,
     Math.floor(contextWindowTokens * KG_CONTEXT_COMPRESSION_TARGET_RATIO) - fileTokens,
   );
+  if (conversationBudget <= 0) {
+    return [];
+  }
+
   const recentMessages: AnyRecord[] = [];
   let retainedTokens = 0;
 
@@ -337,22 +341,29 @@ const compactContextPayloads = ({
 
   const compactedFiles = [...filesInContext];
   const summaries = [...contextSummaryEntries];
-  const candidates = compactedFiles
+  const allCandidates = compactedFiles
     .map((file, index) => ({ file, index, tokens: estimateFileTokens(file) }))
     .filter(({ file, tokens }) => {
       const filePath = typeof file?.path === "string" ? file.path : "";
-      return tokens > 0 && filePath.length > 0 && filePath !== currentFilePath;
+      return tokens > 0 && filePath.length > 0;
     })
     .sort((a, b) => b.tokens - a.tokens);
+
+  // Preserve active editing context when possible, but allow it as a final
+  // budget safety valve if no other compaction can bring payload under target.
+  const candidates = [
+    ...allCandidates.filter(({ file }) => file.path !== currentFilePath),
+    ...allCandidates.filter(({ file }) => file.path === currentFilePath),
+  ];
 
   for (const candidate of candidates) {
     if (totalEstimatedTokens <= targetTokens) {
       break;
     }
 
-    const filePath = String(candidate.file.path || "");
-    const fileName = String(candidate.file.name || filePath.split(/[\\/]/).pop() || filePath);
-    const fileType = String(candidate.file.type || "unknown");
+    const filePath = String(candidate.file.path ?? "");
+    const fileName = String(candidate.file.name ?? filePath.split(/[\\/]/).pop() ?? filePath);
+    const fileType = String(candidate.file.type ?? "unknown");
     compactedFiles[candidate.index] = {
       ...candidate.file,
       content: null,
@@ -565,7 +576,7 @@ export async function runConversationLoop<T extends AnyRecord>({
       });
 
       if (compactedContext.contextSummaryEntries.length > 0) {
-        contextSummary = [...(contextSummary || []), ...compactedContext.contextSummaryEntries];
+        contextSummary = [...(contextSummary ?? []), ...compactedContext.contextSummaryEntries];
       }
 
       if (questionKnowledgeContext.length > 0) {
@@ -576,7 +587,7 @@ export async function runConversationLoop<T extends AnyRecord>({
           maxTokens: 1500,
         });
 
-        contextSummary = [...(contextSummary || []), ...questionKnowledgeContext];
+        contextSummary = [...(contextSummary ?? []), ...questionKnowledgeContext];
       }
 
       if (isTauri()) {
