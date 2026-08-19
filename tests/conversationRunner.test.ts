@@ -215,6 +215,59 @@ describe("runConversationLoop", () => {
     });
   });
 
+  it("trims older history before sending a context-window-sized request", async () => {
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: jest.fn(() => "application/json") },
+      json: jest.fn().mockResolvedValue({ success: true, response: "Continued." }),
+    });
+    const { params } = createParams({
+      conversationMessages: Array.from({ length: 12 }, (_, index) => ({
+        role: index === 11 ? "user" : "assistant",
+        content: "x".repeat(4_000),
+      })),
+    });
+
+    await runConversationLoop(params as any);
+
+    const requestBody = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
+    expect(requestBody.conversationHistory.length).toBeGreaterThanOrEqual(4);
+    expect(requestBody.conversationHistory.length).toBeLessThan(12);
+    expect(requestBody.conversationHistory.at(-1).content).toHaveLength(4_000);
+  });
+
+  it("drops conversation history when file context alone exceeds target budget", async () => {
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: jest.fn(() => "application/json") },
+      json: jest.fn().mockResolvedValue({ success: true, response: "Continued." }),
+    });
+
+    const { params } = createParams({
+      modelId: "openrouter/openai/gpt-5.3-codex",
+      conversationMessages: Array.from({ length: 8 }, (_, index) => ({
+        role: index === 7 ? "user" : "assistant",
+        content: "m".repeat(2_000),
+      })),
+      filesInContext: [
+        {
+          name: "dominant.ts",
+          path: "",
+          content: "x".repeat(80_000),
+          type: "text/typescript",
+        },
+      ],
+    });
+
+    await runConversationLoop(params as any);
+
+    const [, requestInit] = (global.fetch as jest.Mock).mock.calls[0];
+    const requestBody = JSON.parse(String(requestInit?.body || "{}"));
+    expect(requestBody.conversationHistory).toEqual([]);
+  });
+
   it("fails fast when backend returns pending tool calls", async () => {
     (global.fetch as jest.Mock).mockResolvedValue({
       ok: true,
@@ -362,6 +415,67 @@ describe("runConversationLoop", () => {
         expect.objectContaining({
           id: `knowledge_graph_file:${filePath}`,
           preview: expect.stringContaining("components=buildHugeThing"),
+        }),
+      ]),
+    );
+  });
+
+  it("compresses the current file as a last resort when it dominates context payload", async () => {
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: {
+        get: jest.fn(() => "application/json"),
+      },
+      json: jest.fn().mockResolvedValue({
+        success: true,
+        response: "Compressed context sent.",
+        toolCalls: [],
+        executedToolResults: [],
+      }),
+    });
+
+    const filePath = "/workspace/iris/src/current-dominant.ts";
+    const { params } = createParams({
+      modelId: "openrouter/openai/gpt-5.3-codex",
+      currentFilePath: filePath,
+      filesInContext: [
+        {
+          name: "current-dominant.ts",
+          path: filePath,
+          content: "x".repeat(50000),
+          type: "text/typescript",
+          imageDataUrl: "data:image/png;base64," + "a".repeat(1200),
+          previewUrl: "blob://preview-current-dominant",
+        },
+      ],
+    });
+
+    const result = await runConversationLoop(params as any);
+
+    expect(result).toMatchObject({
+      success: true,
+      response: "Compressed context sent.",
+    });
+
+    const [, requestInit] = (global.fetch as jest.Mock).mock.calls[0];
+    const requestBody = JSON.parse(String(requestInit?.body || "{}"));
+
+    expect(requestBody.filesInContext).toEqual([
+      expect.objectContaining({
+        path: filePath,
+        content: null,
+        compressedToPreserveContextBudget: true,
+        skippedReason: "compressed_to_preserve_context_budget",
+      }),
+    ]);
+    expect(requestBody.filesInContext[0]).not.toHaveProperty("imageDataUrl");
+    expect(requestBody.filesInContext[0]).not.toHaveProperty("previewUrl");
+    expect(requestBody.contextSummary).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: `context_file:${filePath}`,
+          preview: expect.stringContaining("payload=compressed to preserve context budget"),
         }),
       ]),
     );

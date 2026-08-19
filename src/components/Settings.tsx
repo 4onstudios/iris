@@ -391,7 +391,7 @@ const DEFAULT_SETTINGS = {
   autoSave: false,
   autoSaveDelay: 2000, // 2 seconds
   editorMouseWheelZoom: false,
-  agentMaxSteps: 25, // VS Code default
+  agentMaxSteps: 50,
   preferredAgentId: "iris",
   enableSlashCommands: true,
   useMastraObservationalMemory: false,

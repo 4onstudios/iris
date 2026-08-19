@@ -937,7 +937,7 @@ const getModelExecutionProfile = (modelId: string): ModelExecutionProfile => {
     reflectionMaxAttempts: 2,
     reflectionRetryAttempts: 2,
     reflectionMaxSteps: 8,
-    maxStepsCapDesktop: 25,
+    maxStepsCapDesktop: 50,
     maxStepsCapWeb: 3,
     maxOutputTokens: 8192,
   };
