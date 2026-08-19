@@ -4,7 +4,7 @@ version = 3
 
 [[package]]
 name = "Airis"
-version = "0.27.2"
+version = "0.28.0"
 dependencies = [
  "git2",
  "grep-matcher",
