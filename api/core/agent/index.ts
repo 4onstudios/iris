@@ -2004,7 +2004,7 @@ User: "Fix the error in server.js"
 
     // Default configuration
     defaultOptions: {
-      maxSteps: options.maxSteps || 25,
+      maxSteps: options.maxSteps || 50,
       toolChoice: options.toolChoice || "auto",
       ...options.defaultOptions,
     } as never,

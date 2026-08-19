@@ -585,7 +585,7 @@ export async function runConversationLoop<T extends AnyRecord>({
 
       const apiUrl = resolveApiUrl("/api/agent/chat");
 
-      let maxSteps = 25;
+      let maxSteps = 50;
       let enableSlashCommands = true;
       let useMastraObservationalMemory = false;
       let observationalModel = "google/gemini-2.5-flash";

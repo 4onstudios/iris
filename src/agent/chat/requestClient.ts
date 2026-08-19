@@ -129,7 +129,7 @@ export const requestChatCompletion = async ({
 
   const apiUrl = resolveApiUrl("/api/agent/chat");
 
-  let maxSteps = 25;
+  let maxSteps = 50;
   let enableSlashCommands = true;
   let preferredAgentId = "iris";
   let useMastraObservationalMemory = false;
