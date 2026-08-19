@@ -613,6 +613,11 @@ const MASTRA_TASK_TOOL_NAMES = new Set([
   "task_check",
 ]);
 
+const LEGACY_TODO_MANAGER_TOOL_NAMES = new Set([
+  "todomanager",
+  "todo_manager",
+]);
+
 const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState | null => {
   type SessionAccumulator = {
     sessionId: string;
@@ -621,6 +626,7 @@ const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState |
   };
 
   const sessions = new Map<string, SessionAccumulator>();
+  let currentSessionHint: string | null = null;
 
   const getSession = (sessionId: string): SessionAccumulator => {
     const existing = sessions.get(sessionId);
@@ -636,6 +642,41 @@ const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState |
     return created;
   };
 
+  const upsertLegacyTodo = (
+    session: SessionAccumulator,
+    todoValue: AnyRecord,
+    fallbackUpdatedAt: number,
+  ) => {
+    const title = typeof todoValue?.title === "string" ? todoValue.title.trim() : "";
+    if (!title) {
+      return;
+    }
+
+    const id =
+      typeof todoValue?.id === "string" && todoValue.id.trim().length > 0
+        ? todoValue.id.trim()
+        : title;
+    const existing = session.items.get(id);
+
+    session.items.set(id, {
+      id,
+      title,
+      description:
+        typeof todoValue?.description === "string"
+          ? todoValue.description
+          : existing?.description,
+      priority:
+        typeof todoValue?.priority === "string"
+          ? todoValue.priority
+          : existing?.priority,
+      status: normalizeTodoStatus(todoValue?.status ?? existing?.status),
+      updatedAt:
+        typeof todoValue?.updatedAt === "number" && Number.isFinite(todoValue.updatedAt)
+          ? todoValue.updatedAt
+          : existing?.updatedAt ?? fallbackUpdatedAt,
+    });
+  };
+
   messages.forEach((messagePayload, messageIndex) => {
     const toolResults = Array.isArray(messagePayload.toolResults)
       ? messagePayload.toolResults
@@ -644,40 +685,136 @@ const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState |
       const toolName = normalizeToolName(toolResult?.name || toolResult?.tool);
       const normalizedToolName = toolName.toLowerCase();
       const result = getToolResultValue(toolResult?.result);
+      const isMastraTaskResult =
+        MASTRA_TASK_TOOL_NAMES.has(normalizedToolName) && Array.isArray(result?.tasks);
+      const isLegacyTodoManager = LEGACY_TODO_MANAGER_TOOL_NAMES.has(normalizedToolName);
 
-      if (!MASTRA_TASK_TOOL_NAMES.has(normalizedToolName) || !Array.isArray(result?.tasks)) {
+      if (!isMastraTaskResult && !isLegacyTodoManager) {
         return;
       }
 
-      const session = getSession("mastra_tasks");
+      if (isMastraTaskResult) {
+        const session = getSession("mastra_tasks");
+        session.lastTouched = messageIndex * 1000 + toolIndex;
+        session.items = new Map(
+          result.tasks.flatMap((taskValue: AnyRecord, taskIndex: number) => {
+            const title =
+              typeof taskValue?.content === "string" ? taskValue.content.trim() : "";
+            if (!title) {
+              return [];
+            }
+
+            const id =
+              typeof taskValue?.id === "string" && taskValue.id.trim().length > 0
+                ? taskValue.id.trim()
+                : title;
+            return [[
+              id,
+              {
+                id,
+                title,
+                description:
+                  typeof taskValue?.activeForm === "string"
+                    ? taskValue.activeForm
+                    : undefined,
+                status: normalizeTodoStatus(taskValue?.status),
+                updatedAt: messageIndex * 1000 + toolIndex * 100 + taskIndex,
+              } satisfies TodoPanelItem,
+            ]];
+          }),
+        );
+        return;
+      }
+
+      const args =
+        toolResult?.args && typeof toolResult.args === "object" ? toolResult.args : {};
+
+      const resultSessionId =
+        typeof result?.sessionId === "string" && result.sessionId.trim().length > 0
+          ? result.sessionId.trim()
+          : "";
+      const argsSessionId =
+        typeof args?.sessionId === "string" && args.sessionId.trim().length > 0
+          ? args.sessionId.trim()
+          : "";
+      const sessionId = resultSessionId || argsSessionId || currentSessionHint || "todo_default";
+      if (resultSessionId) {
+        currentSessionHint = resultSessionId;
+      } else if (argsSessionId) {
+        currentSessionHint = argsSessionId;
+      }
+
+      const session = getSession(sessionId);
       session.lastTouched = messageIndex * 1000 + toolIndex;
-      session.items = new Map(
-        result.tasks.flatMap((taskValue: AnyRecord, taskIndex: number) => {
-          const title =
-            typeof taskValue?.content === "string" ? taskValue.content.trim() : "";
+
+      const action =
+        typeof args?.action === "string" && args.action.trim().length > 0
+          ? args.action.trim().toLowerCase()
+          : "";
+
+      if (Array.isArray(result?.todos)) {
+        const nextItems = new Map<string, TodoPanelItem>();
+        result.todos.forEach((todoValue: AnyRecord, todoIndex: number) => {
+          const title = typeof todoValue?.title === "string" ? todoValue.title.trim() : "";
           if (!title) {
-            return [];
+            return;
           }
 
           const id =
-            typeof taskValue?.id === "string" && taskValue.id.trim().length > 0
-              ? taskValue.id.trim()
+            typeof todoValue?.id === "string" && todoValue.id.trim().length > 0
+              ? todoValue.id.trim()
               : title;
-          return [[
+
+          nextItems.set(id, {
             id,
-            {
-              id,
-              title,
-              description:
-                typeof taskValue?.activeForm === "string"
-                  ? taskValue.activeForm
-                  : undefined,
-              status: normalizeTodoStatus(taskValue?.status),
-              updatedAt: messageIndex * 1000 + toolIndex * 100 + taskIndex,
-            } satisfies TodoPanelItem,
-          ]];
-        }),
-      );
+            title,
+            description:
+              typeof todoValue?.description === "string"
+                ? todoValue.description
+                : undefined,
+            priority:
+              typeof todoValue?.priority === "string"
+                ? todoValue.priority
+                : undefined,
+            status: normalizeTodoStatus(todoValue?.status),
+            updatedAt:
+              typeof todoValue?.updatedAt === "number" && Number.isFinite(todoValue.updatedAt)
+                ? todoValue.updatedAt
+                : messageIndex * 1000 + toolIndex * 100 + todoIndex,
+          });
+        });
+        session.items = nextItems;
+      }
+
+      if (result?.todo && typeof result.todo === "object") {
+        upsertLegacyTodo(session, result.todo, messageIndex * 1000 + toolIndex);
+      }
+
+      if (action === "remove") {
+        const title = typeof args?.title === "string" ? args.title.trim() : "";
+        if (title) {
+          for (const [id, item] of session.items.entries()) {
+            if (item.title === title || id === title) {
+              session.items.delete(id);
+            }
+          }
+        }
+      }
+
+      if (action === "complete") {
+        const title = typeof args?.title === "string" ? args.title.trim() : "";
+        if (title) {
+          for (const [id, item] of session.items.entries()) {
+            if (item.title === title || id === title) {
+              session.items.set(id, {
+                ...item,
+                status: "completed",
+                updatedAt: messageIndex * 1000 + toolIndex,
+              });
+            }
+          }
+        }
+      }
     });
   });
 

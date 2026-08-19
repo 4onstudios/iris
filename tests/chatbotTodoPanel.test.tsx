@@ -533,4 +533,192 @@ describe("ChatBot todo panel", () => {
 
     expect(container.querySelector('section[aria-label="Task todos"]')).toBeNull();
   });
+
+  it("renders todo panel from legacy todoManager results in persisted history", async () => {
+    const now = Date.now();
+    const sessionId = "session-legacy-todo-manager";
+    (window as any).workspaceRoot = "/workspace/iris";
+    const sessionMessages = [
+      {
+        id: "assistant-legacy-todos-1",
+        message: "legacy todo snapshot",
+        isUserSubmitted: false,
+        isComplete: true,
+        toolResults: [
+          {
+            name: "todoManager",
+            args: { sessionId: "legacy-session" },
+            result: {
+              sessionId: "legacy-session",
+              todos: [
+                {
+                  id: "legacy-1",
+                  title: "Backfill todo parser",
+                  description: "Preserve historic session compatibility",
+                  status: "in_progress",
+                },
+                {
+                  id: "legacy-2",
+                  title: "Verify old transcripts",
+                  status: "pending",
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ];
+
+    const sessions = [
+      {
+        id: sessionId,
+        title: "Legacy Todo Session",
+        createdAt: now,
+        updatedAt: now,
+        messageCount: sessionMessages.length,
+      },
+    ];
+
+    jest
+      .spyOn(chatSessionStoreModule, "createChatSessionStore")
+      .mockReturnValue({
+        bootstrap: async () => ({
+          activeSessionId: sessionId,
+          sessions,
+          messages: sessionMessages,
+          timelineState: undefined,
+        }),
+        createSession: async () => ({
+          activeSessionId: sessionId,
+          sessions,
+          messages: [],
+          timelineState: undefined,
+        }),
+        openSession: async () => ({
+          activeSessionId: sessionId,
+          sessions,
+          messages: sessionMessages,
+          timelineState: undefined,
+        }),
+        persistSession: async () => ({ sessions }),
+        deleteSession: async () => ({
+          activeSessionId: null,
+          sessions: [],
+          messages: [],
+          timelineState: undefined,
+        }),
+        clearAllLocal: () => {},
+      } as any);
+
+    const sessionIndexPayload = JSON.stringify({
+      version: 1,
+      sessions: [
+        {
+          id: sessionId,
+          title: "Legacy Todo Session",
+          createdAt: now,
+          updatedAt: now,
+          messageCount: sessionMessages.length,
+        },
+      ],
+    });
+    const sessionItemPayload = JSON.stringify({
+      version: 1,
+      id: sessionId,
+      title: "Legacy Todo Session",
+      createdAt: now,
+      updatedAt: now,
+      messages: sessionMessages,
+    });
+
+    const indexKeys = [
+      CHAT_SESSION_INDEX_KEY,
+      `${CHAT_SESSION_INDEX_KEY}:default`,
+      `${CHAT_SESSION_INDEX_KEY}:workspace-iris`,
+    ];
+    const activeKeys = [
+      CHAT_SESSION_ACTIVE_KEY,
+      `${CHAT_SESSION_ACTIVE_KEY}:default`,
+      `${CHAT_SESSION_ACTIVE_KEY}:workspace-iris`,
+    ];
+    const itemKeys = [
+      `${CHAT_SESSION_ITEM_PREFIX}${sessionId}`,
+      `${CHAT_SESSION_ITEM_PREFIX}${sessionId}:default`,
+      `${CHAT_SESSION_ITEM_PREFIX}${sessionId}:workspace-iris`,
+    ];
+
+    indexKeys.forEach((key) => localStorage.setItem(key, sessionIndexPayload));
+    activeKeys.forEach((key) => localStorage.setItem(key, sessionId));
+    itemKeys.forEach((key) => localStorage.setItem(key, sessionItemPayload));
+
+    fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {
+      const requestUrl = String(url);
+      const method = String(init?.method || "GET").toUpperCase();
+
+      if (requestUrl.includes("/api/agent/chat-sessions")) {
+        if (method === "GET") {
+          return makeJsonResponse({
+            id: sessionId,
+            title: "Legacy Todo Session",
+            createdAt: now,
+            updatedAt: now,
+            messages: sessionMessages,
+          });
+        }
+        return makeJsonResponse({ success: true, syncedAt: now });
+      }
+
+      if (requestUrl === "/api/agent/chat") {
+        return makeJsonResponse({ success: true, response: "ok", toolCalls: [] });
+      }
+
+      return makeJsonResponse({ success: true });
+    });
+
+    await act(async () => {
+      root.render(
+        <ChatBot auth={{ isAuthenticated: true }} isExpanded={true} />,
+      );
+    });
+    await flush(6);
+
+    const firstSessionOption = (await waitForSelector(
+      container,
+      ".chatbot-session-list-item",
+      25,
+    )) as HTMLElement | null;
+    expect(firstSessionOption).toBeTruthy();
+    await act(async () => {
+      firstSessionOption?.click();
+    });
+    await flush(6);
+
+    const panel = (await waitForSelector(
+      container,
+      'section[aria-label="Task todos"]',
+      25,
+    )) as HTMLElement | null;
+    expect(panel).toBeTruthy();
+    if (!panel) {
+      throw new Error("Task todos panel should be rendered");
+    }
+
+    expect(panel.textContent).toContain("Todos (0/2)");
+    expect(panel.textContent).toContain("1 in progress · 1 pending");
+
+    const legacyTodoButton = Array.from(container.querySelectorAll("button")).find((button) =>
+      button.getAttribute("aria-label") === "Use todo in composer: Backfill todo parser",
+    ) as HTMLButtonElement;
+
+    expect(legacyTodoButton).toBeTruthy();
+
+    await act(async () => {
+      legacyTodoButton.click();
+    });
+
+    const composerInput = container.querySelector('[data-testid="composer-input"]') as HTMLTextAreaElement;
+    expect(composerInput.value).toBe(
+      "Continue this task: Backfill todo parser\nContext: Preserve historic session compatibility\nGive me the next concrete implementation step and start applying it.",
+    );
+  });
 });
