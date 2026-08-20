@@ -15,6 +15,16 @@ describe("toolProgress timeline presentation", () => {
       label: "Created",
     });
 
+    expect(toToolTimelinePresentation("listDirectory")).toEqual({
+      kind: "read",
+      label: "Listed",
+    });
+
+    expect(toToolTimelinePresentation("createDirectory")).toEqual({
+      kind: "create",
+      label: "Created",
+    });
+
     expect(toToolTimelinePresentation("mastra_workspace_delete")).toEqual({
       kind: "delete",
       label: "Deleted",
