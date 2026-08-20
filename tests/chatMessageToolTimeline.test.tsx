@@ -14,12 +14,10 @@ import {
   useAui,
 } from "@assistant-ui/react";
 
-jest.mock("../src/styles/RegexSearchResults.css", () => ({}), { virtual: true });
 jest.mock("../src/styles/ChatMessage.css", () => ({}), { virtual: true });
 jest.mock("../src/styles/CodeReference.css", () => ({}), { virtual: true });
 jest.mock("../src/styles/AgentTimeline.css", () => ({}), { virtual: true });
 
-jest.mock("../src/components/RegexSearchResults", () => () => null);
 jest.mock("../src/components/ToolStatus", () => ({
   ToolStatusGroup: () => null,
 }));
