@@ -78,7 +78,7 @@ import { resolveModelInputTokenLimit } from "../../helpers/promptBudget";
 // Browser-backed fallback for providers without native web search.
 import { webSearchTool as browserWebSearchTool } from "./tools/webSearch";
 //for skills to be called by the workspace
-import { Workspace, LocalFilesystem } from "@mastra/core/workspace";
+import { Workspace, LocalFilesystem, WORKSPACE_TOOLS } from "@mastra/core/workspace";
 import { RequestContext } from "@mastra/core/request-context";
 import type { McpServerConfig } from "../library/mcpSettings";
 import type { TerminalAutoApproveRules } from "../library/terminalAutoApproveSettings";
@@ -90,10 +90,23 @@ import {
 import { resolveOpenRouterModelSettings } from "./utils/openRouterModelSettings";
 import { ToolResultSafetyProcessor } from "./utils/toolResultSafetyProcessor";
 
+export const createIrisWorkspaceToolsConfig = () => ({
+  [WORKSPACE_TOOLS.FILESYSTEM.READ_FILE]: { name: "readFile" },
+  [WORKSPACE_TOOLS.FILESYSTEM.LIST_FILES]: { name: "listDirectory" },
+  [WORKSPACE_TOOLS.FILESYSTEM.GREP]: { name: "grepSearch" },
+  [WORKSPACE_TOOLS.FILESYSTEM.WRITE_FILE]: { enabled: false },
+  [WORKSPACE_TOOLS.FILESYSTEM.EDIT_FILE]: { enabled: false },
+  [WORKSPACE_TOOLS.FILESYSTEM.DELETE]: { enabled: false },
+  [WORKSPACE_TOOLS.FILESYSTEM.MKDIR]: { enabled: false },
+  [WORKSPACE_TOOLS.FILESYSTEM.AST_EDIT]: { enabled: false },
+});
+
 type AgentFactoryOptions = {
   id?: string;
   name?: string;
   enableMemory?: boolean;
+  goalJudgeModelId?: string;
+  goalMaxRuns?: number;
   useMastraObservationalMemory?: boolean;
   observationalMemorySettings?: {
     model?: string;
@@ -868,6 +881,8 @@ export const createCodingAgent = async (
     options.useMastraObservationalMemory,
     options.observationalMemorySettings,
   );
+  const goalJudgeModelId =
+    options.goalJudgeModelId || process.env.IRIS_AGENT_GOAL_JUDGE_MODEL || modelId;
 
   let workspace: Workspace | undefined;
 
@@ -881,6 +896,7 @@ export const createCodingAgent = async (
           instructions: "Access workspace files using search, grep, file search, and file reading tools. Use these to understand the codebase structure and locate relevant code.",
         }),
         bm25: true,
+        tools: createIrisWorkspaceToolsConfig(),
       });
       await workspace.init();
       console.log("Workspace initialized");
@@ -2050,7 +2066,15 @@ User: "Fix the error in server.js"
     model: getModel(modelId),
     workspace,
     tools: enforceToolCallBudgetForTools({
-      readFile: wrappedReadFile,
+      // Local workspaces provide these through Mastra Workspace under the
+      // established Iris names. Virtual workspaces retain the client-aware tools.
+      ...(workspace
+        ? {}
+        : {
+          readFile: wrappedReadFile,
+          listDirectory: wrappedListDirectory,
+          grepSearch: wrappedGrepSearch,
+        }),
       searchFiles: wrappedSearchFiles,
       writeFile: wrappedWriteFile,
       editFile: wrappedEditFile,
@@ -2059,8 +2083,6 @@ User: "Fix the error in server.js"
       createDirectory: wrappedCreateDirectory,
       getWorkspaceInfo: wrappedGetWorkspaceInfo,
       findFileContent: wrappedFindFileContent,
-      listDirectory: wrappedListDirectory,
-      grepSearch: wrappedGrepSearch,
       regexSearch: wrappedRegexSearch,
       getSymbols: wrappedGetSymbols,
       runTerminalCommand: wrappedRunTerminalCommand,
@@ -2116,6 +2138,16 @@ User: "Fix the error in server.js"
           url: options.dbUrl || getDefaultDbUrl(),
         }),
       })
+      : undefined,
+
+    goal: isMemoryEnabled(options.enableMemory)
+      ? {
+        judge: getModel(goalJudgeModelId),
+        maxRuns: options.goalMaxRuns ?? 12,
+        maxSteps: 1,
+        prompt:
+          "Mark the objective complete only when the requested implementation is complete and applicable validation has passed. Do not accept a plan, partial implementation, or an unsupported completion claim.",
+      }
       : undefined,
 
     // Token-aware budgeting: enforce model-specific input token limits.

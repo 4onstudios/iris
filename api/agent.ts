@@ -200,6 +200,14 @@ type GeneratedAgent = {
       (Record<string, unknown> | undefined)?,
     ]
   ) => Promise<AgentGenerateResult>;
+  setObjective?: (
+    objective: string,
+    options: {
+      threadId: string;
+      resourceId?: string;
+      maxRuns?: number;
+    },
+  ) => Promise<unknown>;
 };
 
 const IMAGE_EXT_TO_MIME: Record<string, string> = {
@@ -726,6 +734,8 @@ async function getOrCreateAgent(
       createCodingAgent(modelId, workspacePath, {
         mcpServers,
         terminalAutoApproveRules,
+        enableMemory: true,
+        goalMaxRuns: 12,
         useMastraObservationalMemory,
         observationalMemorySettings,
         streamErrorRetry,
@@ -1017,6 +1027,17 @@ const shouldUseMastraManagedContextMode = (
   useMastraObservationalMemory?: boolean,
 ): boolean => {
   return useMastraObservationalMemory === true;
+};
+
+const isCodingObjectiveRequest = (
+  message: string,
+  hasToolResults: boolean,
+  isSynthesisOnlyContinuation: boolean,
+): boolean => {
+  if (hasToolResults || isSynthesisOnlyContinuation) return false;
+  return /\b(add|build|change|create|debug|edit|fix|implement|integrate|migrate|modify|refactor|remove|replace|test|update)\b/i.test(
+    message,
+  );
 };
 
 const asBoundedFloat = (
@@ -1344,22 +1365,16 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       return res.status(400).json({ success: false, error: "Invalid chat session id" });
     }
 
-    const mastraMemoryScope = chatSessionId
-      ? {
-          thread: chatSessionId,
-          resource: `iris-chat:${chatSessionId}`,
-          options: {
-            readOnly: true,
-            lastMessages: false,
-          },
-        }
-      : undefined;
-
     const resolvedRunId =
       typeof runId === "string" && runId.trim().length > 0
         ? runId.trim()
         : `run_${randomUUID()}`;
     activeRunId = resolvedRunId;
+    const mastraThreadId = chatSessionId || resolvedRunId;
+    const mastraMemoryScope = {
+      thread: mastraThreadId,
+      resource: `iris-chat:${mastraThreadId}`,
+    };
     let lifecycleState: RunLifecycleState = "queued";
     let stopReason: RunStopReason = "none";
 
@@ -1923,6 +1938,22 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     const lastMessage = messages[messages.length - 1];
     const isSynthesisOnlyContinuation = isSynthesisOnlyContinuationMessage(lastMessage);
 
+    if (
+      typeof effectiveMessage === "string" &&
+      isCodingObjectiveRequest(
+        effectiveMessage,
+        Array.isArray(toolResults) && toolResults.length > 0,
+        isSynthesisOnlyContinuation,
+      ) &&
+      typeof agent.setObjective === "function"
+    ) {
+      await agent.setObjective(effectiveMessage, {
+        threadId: mastraThreadId,
+        resourceId: `iris-chat:${mastraThreadId}`,
+        maxRuns: 12,
+      });
+    }
+
     // Extract any relevant options from the request body
     // Note: isWebWorkspace already declared at line 89
 
@@ -2392,6 +2423,9 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         } else if (normalizedStreamToolCalls.length > 0) {
           streamLifecycleState = "waiting_tool";
           streamStopReason = "none";
+        } else if (streamBudgetReached) {
+          streamLifecycleState = "paused";
+          streamStopReason = "max_steps_reached";
         }
 
         await persistLifecycle(

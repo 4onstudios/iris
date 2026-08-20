@@ -207,7 +207,7 @@ describe("agent chat streaming", () => {
     });
   });
 
-  it("scopes Mastra task memory without replaying Iris conversation history", async () => {
+  it("scopes writable Mastra task memory to the chat thread", async () => {
     const { server, baseUrl } = await startServer();
 
     try {
@@ -227,10 +227,6 @@ describe("agent chat streaming", () => {
           memory: {
             thread: "chat-session-memory",
             resource: "iris-chat:chat-session-memory",
-            options: {
-              readOnly: true,
-              lastMessages: false,
-            },
           },
         }),
       );
@@ -477,6 +473,60 @@ describe("agent chat streaming", () => {
       expect(response.body).toContain('"stepsUsed":2');
       expect(response.body).toContain('"toolCallsUsed":1');
       expect(response.body).toContain('"maxStepsReached":false');
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
+  it("pauses instead of completing when the tool-call budget is exhausted", async () => {
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "src/containers/ChatBot.tsx" },
+              toolCallId: "call_1",
+            },
+          },
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "src/containers/ChatBot.tsx" },
+              toolCallId: "call_1",
+              result: { success: true },
+            },
+          },
+        ]),
+        text: Promise.resolve("Read the file."),
+        toolCalls: Promise.resolve([]),
+        steps: Promise.resolve([
+          {
+            toolCalls: [{ toolName: "read_file" }],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "inspect the file",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-tools-budget",
+        isTauri: false,
+        stream: true,
+        maxSteps: 1,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toContain('"lifecycleState":"paused"');
+      expect(response.body).toContain('"stopReason":"max_steps_reached"');
+      expect(response.body).toContain('"maxStepsReached":true');
     } finally {
       await stopServer(server);
     }

@@ -10,6 +10,16 @@ describe("toolProgress timeline presentation", () => {
       label: "Read",
     });
 
+    expect(toToolTimelinePresentation("mastra_workspace_write_file")).toEqual({
+      kind: "create",
+      label: "Created",
+    });
+
+    expect(toToolTimelinePresentation("mastra_workspace_delete")).toEqual({
+      kind: "delete",
+      label: "Deleted",
+    });
+
     expect(toToolTimelinePresentation("executeCommand")).toEqual({
       kind: "command",
       label: "Ran",

@@ -25,6 +25,10 @@ const WORKSPACE_MUTATION_TOOLS = new Set([
   "renameFile",
   "createDirectory",
   "applyDiff",
+  "mastra_workspace_write_file",
+  "mastra_workspace_edit_file",
+  "mastra_workspace_delete",
+  "mastra_workspace_mkdir",
 ]);
 
 export type WorkspaceMutation = {
@@ -58,7 +62,7 @@ const isSuccessfulToolResult = (result: unknown): boolean => {
 
 const getMutationPath = (args: AnyRecord, result: unknown): string | null => {
   const payload = getToolResultPayload(result);
-  const candidates = [args.filePath, args.newPath, args.oldPath, args.dirPath];
+  const candidates = [args.filePath, args.path, args.newPath, args.oldPath, args.dirPath];
 
   if (payload) {
     candidates.push(payload.filePath, payload.newPath, payload.oldPath, payload.dirPath, payload.path);
