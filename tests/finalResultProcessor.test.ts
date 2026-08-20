@@ -124,6 +124,26 @@ describe("finalResultProcessor", () => {
     ]);
   });
 
+  it("treats Mastra workspace file tools as successful mutations", () => {
+    expect(
+      getSuccessfulWorkspaceMutations([
+        {
+          name: "mastra_workspace_write_file",
+          args: { path: "src/workspace-created.ts" },
+          result: { success: true },
+        },
+        {
+          name: "mastra_workspace_delete",
+          args: { path: "src/workspace-deleted.ts" },
+          result: { success: true },
+        },
+      ]),
+    ).toEqual([
+      { tool: "mastra_workspace_write_file", path: "src/workspace-created.ts" },
+      { tool: "mastra_workspace_delete", path: "src/workspace-deleted.ts" },
+    ]);
+  });
+
   it("ignores streamed result.value failures", () => {
     expect(
       getSuccessfulWorkspaceMutations([

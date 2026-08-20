@@ -36,7 +36,6 @@ import editFileTool from "./tools/editFile";
 import listDirectoryTool from "./tools/listDirectory";
 import grepSearchTool from "./tools/grepSearch";
 import runTerminalCommandTool from "./tools/runTerminalCommand";
-import executeCommandTool from "./tools/executeCommand";
 import deleteFileTool from "./tools/deleteFile";
 import createDirectoryTool from "./tools/createDirectory";
 import renameFileTool from "./tools/renameFile";
@@ -44,7 +43,6 @@ import getWorkspaceInfoTool from "./tools/getWorkspaceInfo";
 import getSymbolsTool from "./tools/getSymbols";
 import applyDiffTool from "./tools/applyDiff";
 import findFileContentTool from "./tools/fileContent";
-import regexSearchTool from "./tools/regexSearch";
 import queryKnowledgeGraphTool from "./tools/queryKnowledgeGraph";
 // LSP-based tools for code intelligence
 import getTypeInfoTool from "./tools/getTypeInfo";
@@ -78,7 +76,12 @@ import { resolveModelInputTokenLimit } from "../../helpers/promptBudget";
 // Browser-backed fallback for providers without native web search.
 import { webSearchTool as browserWebSearchTool } from "./tools/webSearch";
 //for skills to be called by the workspace
-import { Workspace, LocalFilesystem } from "@mastra/core/workspace";
+import {
+  Workspace,
+  LocalFilesystem,
+  WORKSPACE_TOOLS,
+  type WorkspaceToolHooks,
+} from "@mastra/core/workspace";
 import { RequestContext } from "@mastra/core/request-context";
 import type { McpServerConfig } from "../library/mcpSettings";
 import type { TerminalAutoApproveRules } from "../library/terminalAutoApproveSettings";
@@ -89,11 +92,29 @@ import {
 } from "./utils/toolCallBudget";
 import { resolveOpenRouterModelSettings } from "./utils/openRouterModelSettings";
 import { ToolResultSafetyProcessor } from "./utils/toolResultSafetyProcessor";
+import { WorkspaceMutationBridge } from "./utils/workspaceMutationBridge";
+
+export const createIrisWorkspaceToolsConfig = (hooks?: WorkspaceToolHooks) => ({
+  ...(hooks ? { hooks } : {}),
+  [WORKSPACE_TOOLS.FILESYSTEM.READ_FILE]: { name: "readFile" },
+  [WORKSPACE_TOOLS.FILESYSTEM.LIST_FILES]: { name: "listDirectory" },
+  [WORKSPACE_TOOLS.FILESYSTEM.GREP]: { name: "grepSearch" },
+  [WORKSPACE_TOOLS.FILESYSTEM.WRITE_FILE]: { name: "writeFile" },
+  [WORKSPACE_TOOLS.FILESYSTEM.EDIT_FILE]: {
+    name: "editFile",
+    requireReadBeforeWrite: true,
+  },
+  [WORKSPACE_TOOLS.FILESYSTEM.DELETE]: { name: "deleteFile" },
+  [WORKSPACE_TOOLS.FILESYSTEM.MKDIR]: { name: "createDirectory" },
+  [WORKSPACE_TOOLS.FILESYSTEM.AST_EDIT]: { enabled: false },
+});
 
 type AgentFactoryOptions = {
   id?: string;
   name?: string;
   enableMemory?: boolean;
+  goalJudgeModelId?: string;
+  goalMaxRuns?: number;
   useMastraObservationalMemory?: boolean;
   observationalMemorySettings?: {
     model?: string;
@@ -868,6 +889,12 @@ export const createCodingAgent = async (
     options.useMastraObservationalMemory,
     options.observationalMemorySettings,
   );
+  const goalJudgeModelId =
+    options.goalJudgeModelId || process.env.IRIS_AGENT_GOAL_JUDGE_MODEL || modelId;
+  const workspaceMutationBridge = new WorkspaceMutationBridge(
+    basePath,
+    () => runPostEditValidation(basePath),
+  );
 
   let workspace: Workspace | undefined;
 
@@ -881,6 +908,7 @@ export const createCodingAgent = async (
           instructions: "Access workspace files using search, grep, file search, and file reading tools. Use these to understand the codebase structure and locate relevant code.",
         }),
         bm25: true,
+        tools: createIrisWorkspaceToolsConfig(workspaceMutationBridge.hooks),
       });
       await workspace.init();
       console.log("Workspace initialized");
@@ -1024,9 +1052,6 @@ export const createCodingAgent = async (
       rootFolder: workspacePath || process.cwd(),
     }),
   );
-  const wrappedRegexSearch = wrapTool(regexSearchTool, async (p: Parameters<typeof regexSearchTool.execute>[0]) =>
-    regexSearchTool.execute({ ...p, cwd: workspacePath || process.cwd() }),
-  );
 
   const wrappedQueryKnowledgeGraph = wrapTool(
     queryKnowledgeGraphTool,
@@ -1165,27 +1190,6 @@ export const createCodingAgent = async (
     },
   };
 
-  // Wrap enhanced execute command tool to use workspace path as cwd
-  const wrappedExecuteCommand = {
-    ...executeCommandTool,
-    execute: async (
-      params: Parameters<typeof executeCommandTool.execute>[0],
-    ) => {
-      const actualParams = {
-        ...params,
-        cwd: params.cwd || workspacePath || process.cwd(),
-        workspaceRoot: params.workspaceRoot || workspacePath || process.cwd(),
-      };
-
-      // Use error recovery for execute commands
-      return executeToolWithRecovery(executeCommandTool, actualParams, {
-        maxRetries: 1,
-        workspacePath: workspacePath || process.cwd(),
-        timeout: params.timeout || 30000,
-      });
-    },
-  };
-
   return createMastraCodingAgent({
     id: options.id || "custom-coding-agent",
     name: options.name || "Coding Agent",
@@ -1301,8 +1305,6 @@ You have access to a complete development toolkit:
 • \`grepSearch\` - Search for text, code patterns, function names, imports
   - Use for finding code/text across many files
   - More efficient than reading every file
-• \`regexSearch\` - Advanced regex search with intelligent pattern suggestions
-  - Use for complex patterns or when grepSearch isn't precise enough
 • \`getSymbols\` - Extract functions, classes, methods, variables from code (regex-based)
   - Use AFTER finding file, before reading entire file
   - Good for quick structure overview
@@ -1424,7 +1426,7 @@ mcp_Database_query({ "sql": "SELECT * FROM users" })
 • \`editFile\` - Make precise, targeted changes to existing files
   - Use for SMALL, targeted modifications
   - More efficient than writeFile for minor changes
-  - Requires exact oldContent/newContent matching
+  - Requires exact old/new text matching; follow the exposed tool schema
 • \`deleteFile\` - Remove files and clean up artifacts
 • \`renameFile\` - Rename or move files within project
 • \`createDirectory\` - Set up new folders for organization
@@ -1434,19 +1436,6 @@ mcp_Database_query({ "sql": "SELECT * FROM users" })
 • \`runTerminalCommand\` - Execute shell commands (npm, git, build scripts, tests)
   - Batch multiple commands with && when possible: \`npm install && npm run build\`
   - Use for operations that affect multiple files (install, build, test)
-• \`executeCommand\` - Advanced command execution with special actions 🚀 NEW
-  - **open**: Open file/directory in system default application
-    - Example: {"action": "open", "target": "src/index.js"} or {"action": "open", "target": "."}
-  - **edit**: Open file in code editor (VS Code, nano, vim, etc.)
-    - Example: {"action": "edit", "target": "src/components/Button.js"}
-  - **run**: Execute an application or script
-    - Example: {"action": "run", "target": "build.sh", "detached": true}
-  - **browse**: Open URL in default browser
-    - Example: {"action": "browse", "target": "localhost:3000"}
-  - **command**: Execute regular shell commands (like runTerminalCommand)
-    - Example: {"command": "npm run build"}
-  - Use \`detached: true\` for long-running processes (servers, builds) to not block the agent
-  - Supports all standard params: cwd, timeout, env, etc.
 • \`applyDiff\` - Apply unified diff patches for complex changes
   - Use for complex multi-line changes across files
   - More efficient than multiple editFile calls
@@ -1534,9 +1523,9 @@ User mentions ANY filename, directory, or code term (index, api, config, etc.)?
 
 **FOR CREATE/EDIT FILE REQUESTS:**
 1. If asked to create a file: IMMEDIATELY use \`writeFile\` with complete content
-2. If asked to edit a file: 
+2. If asked to edit a file:
    - FIRST use \`readFile\` to understand current content
-   - THEN use \`editFile\` with precise oldContent/newContent matching
+   - THEN use \`editFile\` with precise old/new text matching from its current schema
 3. If asked to add functionality: Create the files/functions immediately
 4. NEVER just explain or suggest - ACTUALLY DO THE WORK
 5. After creating/editing, confirm what was done with file paths
@@ -1666,7 +1655,7 @@ So the quality setting directly controls which compression level is used."
 
 **User:** "Add error handling to the login function"
 **You:** [Calls readFile on the file containing login]
-[Then calls editFile with exact oldContent/newContent to add try-catch]
+[Then calls editFile with exact old/new text to add try-catch]
 **System:** [Returns: success]
 **You:** "Added error handling with try-catch block and user-friendly error messages to the login function in \`src/auth/login.js\`."
 
@@ -1852,7 +1841,7 @@ Need to create a NEW file?
 Need to MODIFY existing file?
   → First \`searchFiles\` or \`grepSearch\` to find it
   → Then \`readFile\` to see current content
-  → Then \`editFile\` with exact oldContent/newContent
+  → Then \`editFile\` with exact old/new text using its current schema
 
 Need to run a command?
   → \`runTerminalCommand\` with the shell command
@@ -1897,9 +1886,9 @@ If a tool fails:
 4. TRY ALTERNATIVE APPROACH if first attempt fails
 5. DON'T give up after one error - iterate until success
 
-Example: If \`editFile\` fails because oldContent doesn't match:
+Example: If \`editFile\` fails because the old text doesn't match:
 → Use \`readFile\` again to see current content
-→ Adjust oldContent to match exactly
+→ Adjust the old text to match exactly
 → Retry \`editFile\` with corrected content
 </error_recovery>
 
@@ -2050,21 +2039,25 @@ User: "Fix the error in server.js"
     model: getModel(modelId),
     workspace,
     tools: enforceToolCallBudgetForTools({
-      readFile: wrappedReadFile,
+      // Local workspaces provide these through Mastra Workspace under the
+      // established Iris names. Virtual workspaces retain the client-aware tools.
+      ...(workspace
+        ? {}
+        : {
+          readFile: wrappedReadFile,
+          listDirectory: wrappedListDirectory,
+          grepSearch: wrappedGrepSearch,
+          writeFile: wrappedWriteFile,
+          editFile: wrappedEditFile,
+          deleteFile: wrappedDeleteFile,
+          createDirectory: wrappedCreateDirectory,
+        }),
       searchFiles: wrappedSearchFiles,
-      writeFile: wrappedWriteFile,
-      editFile: wrappedEditFile,
-      deleteFile: wrappedDeleteFile,
       renameFile: wrappedRenameFile,
-      createDirectory: wrappedCreateDirectory,
       getWorkspaceInfo: wrappedGetWorkspaceInfo,
       findFileContent: wrappedFindFileContent,
-      listDirectory: wrappedListDirectory,
-      grepSearch: wrappedGrepSearch,
-      regexSearch: wrappedRegexSearch,
       getSymbols: wrappedGetSymbols,
       runTerminalCommand: wrappedRunTerminalCommand,
-      executeCommand: wrappedExecuteCommand,
       applyDiff: wrappedApplyDiff,
       queryKnowledgeGraph: wrappedQueryKnowledgeGraph,
       // LSP-based code intelligence tools
@@ -2118,10 +2111,20 @@ User: "Fix the error in server.js"
       })
       : undefined,
 
+    goal: isMemoryEnabled(options.enableMemory)
+      ? {
+        judge: getModel(goalJudgeModelId),
+        maxRuns: options.goalMaxRuns ?? 12,
+        maxSteps: 1,
+        prompt:
+          "Mark the objective complete only when the requested implementation is complete and applicable validation has passed. Do not accept a plan, partial implementation, or an unsupported completion claim.",
+      }
+      : undefined,
+
     // Token-aware budgeting: enforce model-specific input token limits.
     // TokenLimiterProcessor limits input tokens; outputProcessors can compress output if needed.
     inputProcessors: [new TokenLimiterProcessor(modelInputTokenLimit)],
-    outputProcessors: [new ToolResultSafetyProcessor()],
+    outputProcessors: [workspaceMutationBridge, new ToolResultSafetyProcessor()],
     // Keep helper defaults unless explicit retry overrides are provided.
     ...errorProcessorOverrides,
 

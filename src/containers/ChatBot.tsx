@@ -350,7 +350,7 @@ export const toolDetailFromArgs = (
   if (filePath) {
     const base = filePath.split("/").pop() || filePath;
     if (
-      (name === "readFile" || name === "read_file") &&
+      (name === "readFile" || name === "read_file" || name === "mastra_workspace_read_file") &&
       typeof args?.startLine === "number" &&
       typeof args?.endLine === "number"
     ) {

@@ -3,6 +3,7 @@ import http from "http";
 
 const mockCreateCodingAgent = jest.fn();
 const mockGenerate = jest.fn();
+const mockSetObjective = jest.fn();
 
 jest.mock("../api/core/agent/index", () => ({
   createCodingAgent: (...args: unknown[]) => mockCreateCodingAgent(...args),
@@ -100,6 +101,7 @@ describe("agent bounded reflection loop", () => {
   beforeEach(() => {
     process.env.IRIS_AGENT_REFLECTION_MAX = "2";
     mockGenerate.mockReset();
+    mockSetObjective.mockReset();
     mockCreateCodingAgent.mockReset();
 
     mockGenerate
@@ -136,6 +138,7 @@ describe("agent bounded reflection loop", () => {
 
     mockCreateCodingAgent.mockResolvedValue({
       generate: mockGenerate,
+      setObjective: mockSetObjective,
     });
   });
 
@@ -167,6 +170,10 @@ describe("agent bounded reflection loop", () => {
       expect(response.body.autoFixAttempted).toBe(true);
       expect(response.body.autoFixFailureCount).toBe(1);
       expect(mockGenerate).toHaveBeenCalledTimes(2);
+      expect(mockSetObjective).toHaveBeenCalledWith(
+        "please update file",
+        expect.objectContaining({ maxRuns: 12 }),
+      );
     } finally {
       await stopServer(server);
     }

@@ -169,7 +169,6 @@ You CANNOT modify files or execute commands. Focus on analysis and recommendatio
       runTerminalCommand: false,
       getSymbols: true,
       queryKnowledgeGraph: true,
-      regexSearch: true,
     },
     permission: {
       edit: "deny",
