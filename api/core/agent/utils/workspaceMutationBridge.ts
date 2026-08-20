@@ -42,9 +42,42 @@ const getInputPath = (input: unknown): string | undefined => {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 };
 
-const isFailedOutput = (output: unknown): boolean =>
-  typeof output === "string" &&
-  /^(error:|cannot edit|could not find|found \d+ occurrences)/i.test(output.trim());
+const isFailedOutput = (output: unknown): boolean => {
+  if (typeof output === "string") {
+    return /^(error:|cannot edit|could not find|found \d+ occurrences)/i.test(
+      output.trim(),
+    );
+  }
+  if (!output || typeof output !== "object") return false;
+
+  const structured = output as {
+    success?: unknown;
+    error?: unknown;
+    value?: unknown;
+  };
+  return (
+    structured.success === false ||
+    typeof structured.error === "string" ||
+    ("value" in structured && isFailedOutput(structured.value))
+  );
+};
+
+const getOutputText = (output: unknown): string => {
+  if (typeof output === "string") return output;
+  if (output && typeof output === "object") {
+    const structured = output as { error?: unknown; value?: unknown };
+    if (typeof structured.error === "string") return structured.error;
+    if ("value" in structured && isFailedOutput(structured.value)) {
+      return getOutputText(structured.value);
+    }
+    try {
+      return JSON.stringify(output);
+    } catch {
+      return String(output);
+    }
+  }
+  return String(output ?? "");
+};
 
 const readTextIfPresent = async (
   absolutePath: string,
@@ -111,8 +144,8 @@ export class WorkspaceMutationBridge implements Processor {
     if (!snapshot) return messageList;
     this.snapshots.delete(toolCallId);
 
-    const output = typeof result === "string" ? result : String(result ?? "");
-    const failed = isFailedOutput(output);
+    const output = getOutputText(result);
+    const failed = isFailedOutput(result);
     const normalizedResult: Record<string, unknown> = {
       success: !failed,
       output,

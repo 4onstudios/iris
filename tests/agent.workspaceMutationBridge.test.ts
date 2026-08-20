@@ -115,4 +115,59 @@ describe("WorkspaceMutationBridge", () => {
       }),
     );
   });
+
+  it.each([
+    ["direct", { success: false, error: "write failed" }],
+    ["value-wrapped", { value: { success: false, error: "write failed" } }],
+  ])(
+    "marks %s structured Workspace failures without running validation",
+    async (_shape, failedResult) => {
+      const basePath = await fs.mkdtemp(
+        path.join(os.tmpdir(), "iris-workspace-bridge-failure-"),
+      );
+      const validate = jest.fn(async () => null);
+      const bridge = new WorkspaceMutationBridge(basePath, validate);
+      const context = { toolCallId: `call-${_shape}` };
+      const input = { path: "example.ts" };
+
+      try {
+        await bridge.hooks.beforeToolCall?.({
+          toolName: "writeFile",
+          workspaceToolName: WORKSPACE_TOOLS.FILESYSTEM.WRITE_FILE,
+          input,
+          context,
+        });
+        await bridge.hooks.afterToolCall?.({
+          toolName: "writeFile",
+          workspaceToolName: WORKSPACE_TOOLS.FILESYSTEM.WRITE_FILE,
+          input,
+          context,
+          output: failedResult,
+        });
+
+        const updateToolInvocation = jest.fn();
+        await bridge.processToolResult({
+          toolName: "writeFile",
+          toolCallId: context.toolCallId,
+          args: input,
+          result: failedResult,
+          messageList: { updateToolInvocation },
+        } as never);
+
+        expect(validate).not.toHaveBeenCalled();
+        expect(updateToolInvocation).toHaveBeenCalledWith(
+          expect.objectContaining({
+            toolInvocation: expect.objectContaining({
+              result: expect.objectContaining({
+                success: false,
+                error: "write failed",
+              }),
+            }),
+          }),
+        );
+      } finally {
+        await fs.rm(basePath, { recursive: true, force: true });
+      }
+    },
+  );
 });
