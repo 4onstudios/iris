@@ -36,7 +36,6 @@ import editFileTool from "./tools/editFile";
 import listDirectoryTool from "./tools/listDirectory";
 import grepSearchTool from "./tools/grepSearch";
 import runTerminalCommandTool from "./tools/runTerminalCommand";
-import executeCommandTool from "./tools/executeCommand";
 import deleteFileTool from "./tools/deleteFile";
 import createDirectoryTool from "./tools/createDirectory";
 import renameFileTool from "./tools/renameFile";
@@ -44,7 +43,6 @@ import getWorkspaceInfoTool from "./tools/getWorkspaceInfo";
 import getSymbolsTool from "./tools/getSymbols";
 import applyDiffTool from "./tools/applyDiff";
 import findFileContentTool from "./tools/fileContent";
-import regexSearchTool from "./tools/regexSearch";
 import queryKnowledgeGraphTool from "./tools/queryKnowledgeGraph";
 // LSP-based tools for code intelligence
 import getTypeInfoTool from "./tools/getTypeInfo";
@@ -1054,9 +1052,6 @@ export const createCodingAgent = async (
       rootFolder: workspacePath || process.cwd(),
     }),
   );
-  const wrappedRegexSearch = wrapTool(regexSearchTool, async (p: Parameters<typeof regexSearchTool.execute>[0]) =>
-    regexSearchTool.execute({ ...p, cwd: workspacePath || process.cwd() }),
-  );
 
   const wrappedQueryKnowledgeGraph = wrapTool(
     queryKnowledgeGraphTool,
@@ -1195,27 +1190,6 @@ export const createCodingAgent = async (
     },
   };
 
-  // Wrap enhanced execute command tool to use workspace path as cwd
-  const wrappedExecuteCommand = {
-    ...executeCommandTool,
-    execute: async (
-      params: Parameters<typeof executeCommandTool.execute>[0],
-    ) => {
-      const actualParams = {
-        ...params,
-        cwd: params.cwd || workspacePath || process.cwd(),
-        workspaceRoot: params.workspaceRoot || workspacePath || process.cwd(),
-      };
-
-      // Use error recovery for execute commands
-      return executeToolWithRecovery(executeCommandTool, actualParams, {
-        maxRetries: 1,
-        workspacePath: workspacePath || process.cwd(),
-        timeout: params.timeout || 30000,
-      });
-    },
-  };
-
   return createMastraCodingAgent({
     id: options.id || "custom-coding-agent",
     name: options.name || "Coding Agent",
@@ -1331,8 +1305,6 @@ You have access to a complete development toolkit:
 • \`grepSearch\` - Search for text, code patterns, function names, imports
   - Use for finding code/text across many files
   - More efficient than reading every file
-• \`regexSearch\` - Advanced regex search with intelligent pattern suggestions
-  - Use for complex patterns or when grepSearch isn't precise enough
 • \`getSymbols\` - Extract functions, classes, methods, variables from code (regex-based)
   - Use AFTER finding file, before reading entire file
   - Good for quick structure overview
@@ -1464,19 +1436,6 @@ mcp_Database_query({ "sql": "SELECT * FROM users" })
 • \`runTerminalCommand\` - Execute shell commands (npm, git, build scripts, tests)
   - Batch multiple commands with && when possible: \`npm install && npm run build\`
   - Use for operations that affect multiple files (install, build, test)
-• \`executeCommand\` - Advanced command execution with special actions 🚀 NEW
-  - **open**: Open file/directory in system default application
-    - Example: {"action": "open", "target": "src/index.js"} or {"action": "open", "target": "."}
-  - **edit**: Open file in code editor (VS Code, nano, vim, etc.)
-    - Example: {"action": "edit", "target": "src/components/Button.js"}
-  - **run**: Execute an application or script
-    - Example: {"action": "run", "target": "build.sh", "detached": true}
-  - **browse**: Open URL in default browser
-    - Example: {"action": "browse", "target": "localhost:3000"}
-  - **command**: Execute regular shell commands (like runTerminalCommand)
-    - Example: {"command": "npm run build"}
-  - Use \`detached: true\` for long-running processes (servers, builds) to not block the agent
-  - Supports all standard params: cwd, timeout, env, etc.
 • \`applyDiff\` - Apply unified diff patches for complex changes
   - Use for complex multi-line changes across files
   - More efficient than multiple editFile calls
@@ -2097,10 +2056,8 @@ User: "Fix the error in server.js"
       renameFile: wrappedRenameFile,
       getWorkspaceInfo: wrappedGetWorkspaceInfo,
       findFileContent: wrappedFindFileContent,
-      regexSearch: wrappedRegexSearch,
       getSymbols: wrappedGetSymbols,
       runTerminalCommand: wrappedRunTerminalCommand,
-      executeCommand: wrappedExecuteCommand,
       applyDiff: wrappedApplyDiff,
       queryKnowledgeGraph: wrappedQueryKnowledgeGraph,
       // LSP-based code intelligence tools
