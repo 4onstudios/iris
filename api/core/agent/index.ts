@@ -78,7 +78,12 @@ import { resolveModelInputTokenLimit } from "../../helpers/promptBudget";
 // Browser-backed fallback for providers without native web search.
 import { webSearchTool as browserWebSearchTool } from "./tools/webSearch";
 //for skills to be called by the workspace
-import { Workspace, LocalFilesystem, WORKSPACE_TOOLS } from "@mastra/core/workspace";
+import {
+  Workspace,
+  LocalFilesystem,
+  WORKSPACE_TOOLS,
+  type WorkspaceToolHooks,
+} from "@mastra/core/workspace";
 import { RequestContext } from "@mastra/core/request-context";
 import type { McpServerConfig } from "../library/mcpSettings";
 import type { TerminalAutoApproveRules } from "../library/terminalAutoApproveSettings";
@@ -89,15 +94,20 @@ import {
 } from "./utils/toolCallBudget";
 import { resolveOpenRouterModelSettings } from "./utils/openRouterModelSettings";
 import { ToolResultSafetyProcessor } from "./utils/toolResultSafetyProcessor";
+import { WorkspaceMutationBridge } from "./utils/workspaceMutationBridge";
 
-export const createIrisWorkspaceToolsConfig = () => ({
+export const createIrisWorkspaceToolsConfig = (hooks?: WorkspaceToolHooks) => ({
+  ...(hooks ? { hooks } : {}),
   [WORKSPACE_TOOLS.FILESYSTEM.READ_FILE]: { name: "readFile" },
   [WORKSPACE_TOOLS.FILESYSTEM.LIST_FILES]: { name: "listDirectory" },
   [WORKSPACE_TOOLS.FILESYSTEM.GREP]: { name: "grepSearch" },
-  [WORKSPACE_TOOLS.FILESYSTEM.WRITE_FILE]: { enabled: false },
-  [WORKSPACE_TOOLS.FILESYSTEM.EDIT_FILE]: { enabled: false },
-  [WORKSPACE_TOOLS.FILESYSTEM.DELETE]: { enabled: false },
-  [WORKSPACE_TOOLS.FILESYSTEM.MKDIR]: { enabled: false },
+  [WORKSPACE_TOOLS.FILESYSTEM.WRITE_FILE]: { name: "writeFile" },
+  [WORKSPACE_TOOLS.FILESYSTEM.EDIT_FILE]: {
+    name: "editFile",
+    requireReadBeforeWrite: true,
+  },
+  [WORKSPACE_TOOLS.FILESYSTEM.DELETE]: { name: "deleteFile" },
+  [WORKSPACE_TOOLS.FILESYSTEM.MKDIR]: { name: "createDirectory" },
   [WORKSPACE_TOOLS.FILESYSTEM.AST_EDIT]: { enabled: false },
 });
 
@@ -883,6 +893,10 @@ export const createCodingAgent = async (
   );
   const goalJudgeModelId =
     options.goalJudgeModelId || process.env.IRIS_AGENT_GOAL_JUDGE_MODEL || modelId;
+  const workspaceMutationBridge = new WorkspaceMutationBridge(
+    basePath,
+    () => runPostEditValidation(basePath),
+  );
 
   let workspace: Workspace | undefined;
 
@@ -896,7 +910,7 @@ export const createCodingAgent = async (
           instructions: "Access workspace files using search, grep, file search, and file reading tools. Use these to understand the codebase structure and locate relevant code.",
         }),
         bm25: true,
-        tools: createIrisWorkspaceToolsConfig(),
+        tools: createIrisWorkspaceToolsConfig(workspaceMutationBridge.hooks),
       });
       await workspace.init();
       console.log("Workspace initialized");
@@ -1440,7 +1454,7 @@ mcp_Database_query({ "sql": "SELECT * FROM users" })
 • \`editFile\` - Make precise, targeted changes to existing files
   - Use for SMALL, targeted modifications
   - More efficient than writeFile for minor changes
-  - Requires exact oldContent/newContent matching
+  - Requires exact old/new text matching; follow the exposed tool schema
 • \`deleteFile\` - Remove files and clean up artifacts
 • \`renameFile\` - Rename or move files within project
 • \`createDirectory\` - Set up new folders for organization
@@ -1550,9 +1564,9 @@ User mentions ANY filename, directory, or code term (index, api, config, etc.)?
 
 **FOR CREATE/EDIT FILE REQUESTS:**
 1. If asked to create a file: IMMEDIATELY use \`writeFile\` with complete content
-2. If asked to edit a file: 
+2. If asked to edit a file:
    - FIRST use \`readFile\` to understand current content
-   - THEN use \`editFile\` with precise oldContent/newContent matching
+   - THEN use \`editFile\` with precise old/new text matching from its current schema
 3. If asked to add functionality: Create the files/functions immediately
 4. NEVER just explain or suggest - ACTUALLY DO THE WORK
 5. After creating/editing, confirm what was done with file paths
@@ -1682,7 +1696,7 @@ So the quality setting directly controls which compression level is used."
 
 **User:** "Add error handling to the login function"
 **You:** [Calls readFile on the file containing login]
-[Then calls editFile with exact oldContent/newContent to add try-catch]
+[Then calls editFile with exact old/new text to add try-catch]
 **System:** [Returns: success]
 **You:** "Added error handling with try-catch block and user-friendly error messages to the login function in \`src/auth/login.js\`."
 
@@ -1868,7 +1882,7 @@ Need to create a NEW file?
 Need to MODIFY existing file?
   → First \`searchFiles\` or \`grepSearch\` to find it
   → Then \`readFile\` to see current content
-  → Then \`editFile\` with exact oldContent/newContent
+  → Then \`editFile\` with exact old/new text using its current schema
 
 Need to run a command?
   → \`runTerminalCommand\` with the shell command
@@ -1913,9 +1927,9 @@ If a tool fails:
 4. TRY ALTERNATIVE APPROACH if first attempt fails
 5. DON'T give up after one error - iterate until success
 
-Example: If \`editFile\` fails because oldContent doesn't match:
+Example: If \`editFile\` fails because the old text doesn't match:
 → Use \`readFile\` again to see current content
-→ Adjust oldContent to match exactly
+→ Adjust the old text to match exactly
 → Retry \`editFile\` with corrected content
 </error_recovery>
 
@@ -2074,13 +2088,13 @@ User: "Fix the error in server.js"
           readFile: wrappedReadFile,
           listDirectory: wrappedListDirectory,
           grepSearch: wrappedGrepSearch,
+          writeFile: wrappedWriteFile,
+          editFile: wrappedEditFile,
+          deleteFile: wrappedDeleteFile,
+          createDirectory: wrappedCreateDirectory,
         }),
       searchFiles: wrappedSearchFiles,
-      writeFile: wrappedWriteFile,
-      editFile: wrappedEditFile,
-      deleteFile: wrappedDeleteFile,
       renameFile: wrappedRenameFile,
-      createDirectory: wrappedCreateDirectory,
       getWorkspaceInfo: wrappedGetWorkspaceInfo,
       findFileContent: wrappedFindFileContent,
       regexSearch: wrappedRegexSearch,
@@ -2153,7 +2167,7 @@ User: "Fix the error in server.js"
     // Token-aware budgeting: enforce model-specific input token limits.
     // TokenLimiterProcessor limits input tokens; outputProcessors can compress output if needed.
     inputProcessors: [new TokenLimiterProcessor(modelInputTokenLimit)],
-    outputProcessors: [new ToolResultSafetyProcessor()],
+    outputProcessors: [workspaceMutationBridge, new ToolResultSafetyProcessor()],
     // Keep helper defaults unless explicit retry overrides are provided.
     ...errorProcessorOverrides,
 

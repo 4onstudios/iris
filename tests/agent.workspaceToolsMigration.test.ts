@@ -6,7 +6,7 @@ import {
 import { createIrisWorkspaceToolsConfig } from "../api/core/agent/index";
 
 describe("Iris Mastra Workspace tool migration", () => {
-  it("exposes one canonical read/list/grep surface and keeps mutations disabled", async () => {
+  it("exposes one canonical filesystem tool surface", async () => {
     const workspace = new Workspace({
       filesystem: new LocalFilesystem({ basePath: process.cwd() }),
       tools: createIrisWorkspaceToolsConfig(),
@@ -15,7 +15,17 @@ describe("Iris Mastra Workspace tool migration", () => {
     const tools = await createWorkspaceTools(workspace);
     const names = Object.keys(tools);
 
-    expect(names).toEqual(expect.arrayContaining(["readFile", "listDirectory", "grepSearch"]));
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "readFile",
+        "listDirectory",
+        "grepSearch",
+        "writeFile",
+        "editFile",
+        "deleteFile",
+        "createDirectory",
+      ]),
+    );
     expect(names).not.toEqual(
       expect.arrayContaining([
         "mastra_workspace_read_file",
