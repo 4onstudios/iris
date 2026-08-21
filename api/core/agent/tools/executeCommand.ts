@@ -83,6 +83,46 @@ function requestConfirmation(commandInfo: CommandInfo): CommandResult {
   };
 }
 
+async function resolveLegacyPythonCommand(
+  command: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): Promise<string> {
+  if (!/^python(?=\s|$)/.test(command)) {
+    return command;
+  }
+
+  const options = {
+    cwd,
+    timeout: 3000,
+    env: { ...process.env, ...env },
+  };
+
+  try {
+    const current = await execFileAsync(
+      "python",
+      ["-c", "import sys; print(sys.version_info[0])"],
+      options,
+    );
+    if (current.stdout.trim() !== "2") {
+      return command;
+    }
+
+    const replacement = await execFileAsync(
+      "python3",
+      ["-c", "import sys; print(sys.version_info[0])"],
+      options,
+    );
+    if (replacement.stdout.trim() === "3") {
+      return command.replace(/^python(?=\s|$)/, "python3");
+    }
+  } catch {
+    // Preserve the original command so normal execution reports the useful error.
+  }
+
+  return command;
+}
+
 export async function executeCommand({
   command,
   cwd = process.cwd(),
@@ -178,9 +218,15 @@ export async function executeCommand({
       };
     }
 
+    const resolvedCommand = await resolveLegacyPythonCommand(
+      command,
+      absoluteCwd,
+      env,
+    );
+
     if (runInBackground) {
       return startBackgroundTask({
-        command,
+        command: resolvedCommand,
         cwd: absoluteCwd,
         env,
         description,
@@ -188,11 +234,13 @@ export async function executeCommand({
     }
 
     const startTime = Date.now();
-    const parts = command.trim().split(/\s+/);
+    const parts = resolvedCommand.trim().split(/\s+/);
     const execCommand = parts[0];
     const args = parts.slice(1);
     // Package managers commonly use >= / <= version specs; those are not shell operators.
-    const needsShell = /[`$();|&<>]/.test(command.replace(/[<>]=/g, ""));
+    const needsShell = /[`$();|&<>]/.test(
+      resolvedCommand.replace(/[<>]=/g, ""),
+    );
 
     try {
       let stdout = "";
@@ -208,7 +256,7 @@ export async function executeCommand({
         stdout = result.stdout;
         stderr = result.stderr;
       } else {
-        const result = await execAsync(command, {
+        const result = await execAsync(resolvedCommand, {
           cwd: absoluteCwd,
           timeout,
           maxBuffer: 1024 * 1024 * 10,
@@ -223,6 +271,7 @@ export async function executeCommand({
       return {
         success: true,
         command,
+        ...(resolvedCommand !== command ? { resolvedCommand } : {}),
         cwd: absoluteCwd,
         stdout: stdout.trim(),
         stderr: stderr.trim(),
@@ -236,6 +285,7 @@ export async function executeCommand({
       return {
         success: false,
         command,
+        ...(resolvedCommand !== command ? { resolvedCommand } : {}),
         cwd: absoluteCwd,
         error: error.message,
         stdout: error.stdout ? error.stdout.trim() : "",
