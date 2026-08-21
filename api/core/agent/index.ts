@@ -92,7 +92,7 @@ import {
 } from "./utils/toolCallBudget";
 import { resolveOpenRouterModelSettings } from "./utils/openRouterModelSettings";
 import { ToolResultSafetyProcessor } from "./utils/toolResultSafetyProcessor";
-import { WorkspaceMutationBridge } from "./utils/workspaceMutationBridge";
+import { CapturedWorkspaceMutationBridge } from "./utils/capturedWorkspaceMutationBridge";
 
 export const createIrisWorkspaceToolsConfig = (hooks?: WorkspaceToolHooks) => ({
   ...(hooks ? { hooks } : {}),
@@ -893,7 +893,7 @@ export const createCodingAgent = async (
   );
   const goalJudgeModelId =
     options.goalJudgeModelId || process.env.IRIS_AGENT_GOAL_JUDGE_MODEL || modelId;
-  const workspaceMutationBridge = new WorkspaceMutationBridge(
+  const workspaceMutationBridge = new CapturedWorkspaceMutationBridge(
     basePath,
     () => runPostEditValidation(basePath),
   );
@@ -1193,7 +1193,7 @@ export const createCodingAgent = async (
     },
   };
 
-  return createMastraCodingAgent({
+  const agent = createMastraCodingAgent({
     id: options.id || "custom-coding-agent",
     name: options.name || "Coding Agent",
     skills: async ({ requestContext }) => {
@@ -2137,6 +2137,11 @@ User: "Fix the error in server.js"
       toolChoice: options.toolChoice ?? "auto",
       ...options.defaultOptions,
     } as never,
+  });
+
+  return Object.assign(agent, {
+    takeProcessedWorkspaceResults: (toolCallIds: string[]) =>
+      workspaceMutationBridge.takeProcessedResults(toolCallIds),
   });
 };
 

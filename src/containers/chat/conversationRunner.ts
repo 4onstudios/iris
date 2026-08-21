@@ -461,7 +461,6 @@ export async function runConversationLoop<T extends AnyRecord>({
 }: RunConversationLoopParams<T>): Promise<AnyRecord> {
   let continueLoop = true;
   let iterationCount = 0;
-  const maxIterations = 10;
   let toolResultIterations = 0;
   let emptyPostToolResponseRetries = 0;
   let streamRecoveryContinuationAttempts = 0;
@@ -472,7 +471,7 @@ export async function runConversationLoop<T extends AnyRecord>({
   let activeRunId: string | null = null;
   let replayAfterSequenceCursor = 0;
 
-  while (continueLoop && iterationCount < maxIterations) {
+  while (continueLoop) {
     iterationCount++;
     const iterationStatus = completionTracker.incrementIteration();
     console.log(
@@ -1163,14 +1162,14 @@ export async function runConversationLoop<T extends AnyRecord>({
         );
       }
 
-      if (maxStepsReached && normalizedExecutedToolResults.length > 0) {
+      if (maxStepsReached) {
         console.log("⚠️ Agent exploration budget reached");
 
         if (aiResponse && aiResponse.trim().length > 0) {
           lastAIResponse = aiResponse;
         }
 
-        if (maxStepsSynthesisAttempts < 1 && allExecutedToolResults.length > 0) {
+        if (maxStepsSynthesisAttempts < 1) {
           maxStepsSynthesisAttempts += 1;
           conversationMessages.push({
             role: "assistant",
@@ -1502,10 +1501,6 @@ export async function runConversationLoop<T extends AnyRecord>({
         error: err.message,
       };
     }
-  }
-
-  if (iterationCount >= maxIterations) {
-    console.warn("⚠️ Max iterations reached - stopping conversation");
   }
 
   console.groupEnd();

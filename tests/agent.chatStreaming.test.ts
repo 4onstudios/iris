@@ -430,6 +430,9 @@ describe("agent chat streaming", () => {
     };
     mockCreateCodingAgent.mockResolvedValueOnce({
       generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      takeProcessedWorkspaceResults: jest.fn(() => [
+        { toolCallId: "call_edit", result: diffResult },
+      ]),
       stream: jest.fn(async () => ({
         fullStream: createMockFullStream([
           {
@@ -466,7 +469,7 @@ describe("agent chat streaming", () => {
                 type: "tool-result",
                 toolName: "editFile",
                 toolCallId: "call_edit",
-                result: diffResult,
+                result: "File edited successfully",
               },
             ],
           },

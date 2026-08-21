@@ -208,6 +208,10 @@ type GeneratedAgent = {
       maxRuns?: number;
     },
   ) => Promise<unknown>;
+  takeProcessedWorkspaceResults?: (toolCallIds: string[]) => Array<{
+    toolCallId: string;
+    result: Record<string, unknown>;
+  }>;
 };
 
 const IMAGE_EXT_TO_MIME: Record<string, string> = {
@@ -359,6 +363,21 @@ type StreamStep = {
   toolCalls?: unknown[];
 };
 
+const unwrapProcessedToolResult = (result: unknown): unknown => {
+  let current = result;
+
+  while (
+    current &&
+    typeof current === "object" &&
+    "value" in current &&
+    typeof (current as { type?: unknown }).type === "string"
+  ) {
+    current = (current as { value: unknown }).value;
+  }
+
+  return current;
+};
+
 const extractProcessedToolResults = (steps: StreamStep[]): ExecutedToolResult[] => {
   const argsByCallId = new Map<string, Record<string, unknown>>();
   const results: ExecutedToolResult[] = [];
@@ -373,8 +392,9 @@ const extractProcessedToolResults = (steps: StreamStep[]): ExecutedToolResult[] 
     for (const item of step.content || []) {
       if (item.type !== "tool-result" || !item.toolName) continue;
 
-      const result =
-        item.result ?? item.output ?? item.content ?? item.data;
+      const result = unwrapProcessedToolResult(
+        item.result ?? item.output ?? item.content ?? item.data,
+      );
       results.push({
         name: item.toolName,
         args:
@@ -2317,6 +2337,16 @@ _You have discovered the following in earlier interactions. Use this to avoid re
               chunk.payload?.content ??
               chunk.payload?.data;
 
+            console.log("[DIFF-TRACE] API raw tool result", {
+              toolName,
+              toolCallId: chunk.payload?.toolCallId,
+              resultType: typeof toolResult,
+              resultKeys:
+                toolResult && typeof toolResult === "object"
+                  ? Object.keys(toolResult as Record<string, unknown>)
+                  : [],
+            });
+
             streamedExecutedToolResults.push({
               name: toolName,
               args: (chunk.payload?.args as Record<string, unknown>) || {},
@@ -2455,10 +2485,36 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         const processedStreamToolResults = Array.isArray(streamSteps)
           ? extractProcessedToolResults(streamSteps)
           : [];
+        const toolResultMetadata = new Map(
+          [...streamedExecutedToolResults, ...processedStreamToolResults]
+            .filter((entry) => entry.toolCallId)
+            .map((entry) => [entry.toolCallId as string, entry]),
+        );
+        const bridgedStreamToolResults = agent.takeProcessedWorkspaceResults?.(
+          Array.from(toolResultMetadata.keys()),
+        ).map(({ toolCallId, result }) => {
+          const metadata = toolResultMetadata.get(toolCallId);
+          return {
+            name: metadata?.name || "workspaceMutation",
+            args: metadata?.args || {},
+            toolCallId,
+            result,
+          };
+        }) || [];
         const reconciledStreamToolResults = reconcileProcessedToolResults(
           streamedExecutedToolResults,
-          processedStreamToolResults,
+          [...processedStreamToolResults, ...bridgedStreamToolResults],
         );
+        console.log("[DIFF-TRACE] API reconciled tool results", {
+          rawCount: streamedExecutedToolResults.length,
+          processedCount: processedStreamToolResults.length,
+          bridgedCount: bridgedStreamToolResults.length,
+          resultKeys: reconciledStreamToolResults.map((entry) =>
+            entry.result && typeof entry.result === "object"
+              ? Object.keys(entry.result as Record<string, unknown>)
+              : [],
+          ),
+        });
         const normalizedStreamLifecycle = normalizeToolLifecycle(
           [...streamedPendingToolCalls, ...mappedToolCalls],
           reconciledStreamToolResults,

@@ -924,6 +924,11 @@ const IrisDiffEditor = ({
     editor: MonacoType.editor.IStandaloneDiffEditor,
     monacoNs: Monaco,
   ) => {
+    console.log("[DIFF-TRACE] DiffEditor Monaco diff mounted", {
+      filePath,
+      originalLength: originalContent.length,
+      modifiedLength: displayedModifiedContent.length,
+    });
     diffEditorRef.current = editor;
     monacoRef.current = monacoNs;
 
@@ -949,6 +954,10 @@ const IrisDiffEditor = ({
     editor: MonacoType.editor.IStandaloneCodeEditor,
     monacoNs: Monaco,
   ) => {
+    console.log("[DIFF-TRACE] DiffEditor Monaco file mounted", {
+      filePath,
+      contentLength: displayedModifiedContent.length,
+    });
     fileEditorRef.current = editor;
     monacoRef.current = monacoNs;
 

@@ -118,6 +118,10 @@ const expirePendingOpenDiffTabs = (): void => {
 
 export const setOpenDiffTabHandler = (handler: OpenDiffTabHandler | null): void => {
   openDiffTabHandler = handler;
+  console.log("[DIFF-TRACE] openDiffTab handler", {
+    registered: Boolean(handler),
+    queued: pendingOpenDiffTabs.length,
+  });
 
   if (!handler) {
     return;
@@ -137,6 +141,13 @@ export const setOpenDiffTabHandler = (handler: OpenDiffTabHandler | null): void 
 };
 
 export const openDiffTab = (payload: OpenDiffTabBridgePayload): void => {
+  console.log("[DIFF-TRACE] openDiffTab called", {
+    filePath: payload.filePath,
+    hasOriginal: typeof payload.originalContent === "string",
+    hasModified: typeof payload.modifiedContent === "string",
+    diffLength: typeof payload.diffContent === "string" ? payload.diffContent.length : 0,
+    hasHandler: Boolean(openDiffTabHandler),
+  });
   if (!openDiffTabHandler) {
     const retainedTextSize = getRetainedTextSize(payload);
     if (retainedTextSize > MAX_PENDING_OPEN_DIFF_TEXT_SIZE) {

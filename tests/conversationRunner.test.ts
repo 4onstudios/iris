@@ -612,4 +612,43 @@ describe("runConversationLoop", () => {
       "Do not plan more searches, promise to continue, or describe tool calls you would make.",
     );
   });
+
+  it("requests synthesis when the tool budget is reached without streamed results", async () => {
+    (global.fetch as jest.Mock)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: { get: jest.fn(() => "application/json") },
+        json: jest.fn().mockResolvedValue({
+          success: true,
+          response: "",
+          toolCalls: [],
+          executedToolResults: [],
+          maxStepsReached: true,
+          stepsUsed: 10,
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: { get: jest.fn(() => "application/json") },
+        json: jest.fn().mockResolvedValue({
+          success: true,
+          response: "Final answer after the tool budget was reached.",
+          toolCalls: [],
+          executedToolResults: [],
+          maxStepsReached: false,
+          stepsUsed: 1,
+        }),
+      });
+
+    const { params } = createParams();
+    const result = await runConversationLoop(params as any);
+
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({
+      success: true,
+      response: "Final answer after the tool budget was reached.",
+    });
+  });
 });
