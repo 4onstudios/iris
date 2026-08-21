@@ -1,11 +1,4 @@
 import {
-  ACTION_CLARIFICATION_RESPONSE,
-  INFO_FALLBACK_RESPONSE,
-} from "../src/containers/chat/core";
-import {
-  buildForcedLoopStopResponse,
-  getMaxIterationsAfterToolResults,
-  getToolResultLoopState,
   isAssistantAskingForChoice,
   shouldOverrideEmptyToolResponseToClarification,
   shouldRetryEmptyPostToolResponse,
@@ -30,33 +23,6 @@ describe("conversationDecisions", () => {
     ).toBe(false);
   });
 
-  it("uses stricter tool-result loop limit for action requests", () => {
-    expect(getMaxIterationsAfterToolResults(true)).toBe(1);
-    expect(getMaxIterationsAfterToolResults(false)).toBe(2);
-
-    expect(
-      getToolResultLoopState({
-        previousHadToolResults: true,
-        toolResultIterations: 0,
-        userWantsToAct: true,
-      }),
-    ).toEqual({
-      nextToolResultIterations: 1,
-      shouldForceStop: true,
-    });
-
-    expect(
-      getToolResultLoopState({
-        previousHadToolResults: true,
-        toolResultIterations: 0,
-        userWantsToAct: false,
-      }),
-    ).toEqual({
-      nextToolResultIterations: 1,
-      shouldForceStop: false,
-    });
-  });
-
   it("detects clarification-needed tool responses", () => {
     expect(
       shouldOverrideEmptyToolResponseToClarification({
@@ -79,24 +45,4 @@ describe("conversationDecisions", () => {
     ).toBe(true);
   });
 
-  it("builds forced loop stop responses for info and action requests", () => {
-    const infoResult = buildForcedLoopStopResponse({
-      aiResponse: "",
-      userWantsToAct: false,
-      conversationMessages: [],
-      extractToolResults: () => [],
-    });
-    expect(infoResult.finalResponse).toBe(INFO_FALLBACK_RESPONSE);
-    expect(infoResult.shouldWaitForInput).toBe(false);
-
-    const actionResult = buildForcedLoopStopResponse({
-      aiResponse: "",
-      userWantsToAct: true,
-      conversationMessages: [],
-      extractToolResults: () => [{ name: "readFile", result: { success: true } }],
-    });
-    expect(actionResult.finalResponse).toBe(ACTION_CLARIFICATION_RESPONSE);
-    expect(actionResult.shouldWaitForInput).toBe(true);
-    expect(actionResult.toolResults).toHaveLength(1);
-  });
 });

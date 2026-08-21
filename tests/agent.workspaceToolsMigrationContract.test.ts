@@ -6,7 +6,7 @@ import {
 import { createIrisWorkspaceToolsConfig } from "../api/core/agent/index";
 
 describe("Iris Mastra Workspace tool migration", () => {
-  it("exposes one canonical filesystem tool surface", async () => {
+  it("reserves rich mutations for the AIRIS agent tool surface", async () => {
     const workspace = new Workspace({
       filesystem: new LocalFilesystem({ basePath: process.cwd() }),
       tools: createIrisWorkspaceToolsConfig(),
@@ -20,14 +20,14 @@ describe("Iris Mastra Workspace tool migration", () => {
         "readFile",
         "listDirectory",
         "grepSearch",
-        "writeFile",
-        "editFile",
         "deleteFile",
         "createDirectory",
       ]),
     );
     expect(names).not.toEqual(
       expect.arrayContaining([
+        "writeFile",
+        "editFile",
         "mastra_workspace_read_file",
         "mastra_workspace_list_files",
         "mastra_workspace_grep",

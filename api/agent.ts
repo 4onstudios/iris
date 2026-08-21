@@ -474,7 +474,6 @@ type ModelExecutionProfile = {
   reflectionRetryAttempts: number;
   reflectionMaxSteps: number;
   maxStepsCapDesktop: number;
-  maxStepsCapWeb: number;
   // Upper bound on completion tokens per model call. Leaving this unset makes
   // providers (e.g. OpenRouter) default to the model's maximum context, which
   // can exceed a low credit budget and trigger 402 errors.
@@ -827,7 +826,10 @@ async function getOrCreateAgent(
       createCodingAgent(modelId, workspacePath, {
         mcpServers,
         terminalAutoApproveRules,
-        enableMemory: true,
+        // Non-observational requests already include the bounded conversation
+        // history in the prompt. Enabling Mastra memory there would replay it
+        // a second time and can exceed provider context windows.
+        enableMemory: useMastraObservationalMemory === true,
         goalMaxRuns: 12,
         useMastraObservationalMemory,
         observationalMemorySettings,
@@ -1154,7 +1156,6 @@ const getModelExecutionProfile = (modelId: string): ModelExecutionProfile => {
     reflectionRetryAttempts: 2,
     reflectionMaxSteps: 8,
     maxStepsCapDesktop: 50,
-    maxStepsCapWeb: 3,
     maxOutputTokens: 8192,
   };
 

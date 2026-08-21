@@ -24,8 +24,6 @@ import {
   extractToolResultsFromConversation,
 } from "./conversationHelpers";
 import {
-  buildForcedLoopStopResponse,
-  getToolResultLoopState,
   isAssistantAskingForChoice,
   shouldOverrideEmptyToolResponseToClarification,
   shouldRetryEmptyPostToolResponse,
@@ -460,8 +458,6 @@ export async function runConversationLoop<T extends AnyRecord>({
   clearPendingFromKeys,
 }: RunConversationLoopParams<T>): Promise<AnyRecord> {
   let continueLoop = true;
-  let iterationCount = 0;
-  let toolResultIterations = 0;
   let emptyPostToolResponseRetries = 0;
   let streamRecoveryContinuationAttempts = 0;
   let maxStepsSynthesisAttempts = 0;
@@ -472,7 +468,6 @@ export async function runConversationLoop<T extends AnyRecord>({
   let replayAfterSequenceCursor = 0;
 
   while (continueLoop) {
-    iterationCount++;
     const iterationStatus = completionTracker.incrementIteration();
     console.log(
       `\n🔄 Iteration ${iterationStatus.current}/${iterationStatus.max} (${iterationStatus.remaining} remaining)`,
@@ -1404,52 +1399,6 @@ export async function runConversationLoop<T extends AnyRecord>({
           toolResults: extractToolResultsFromConversation(conversationMessages),
           ...(streamRecovery ? { streamRecovery } : {}),
         };
-      }
-
-      if (previousHadToolResults) {
-        const toolResultLoopState = getToolResultLoopState({
-          previousHadToolResults,
-          toolResultIterations,
-          userWantsToAct,
-        });
-        toolResultIterations = toolResultLoopState.nextToolResultIterations;
-        console.warn(
-          `⚠️ AI requested more tools after seeing results (iteration ${toolResultIterations} after results)`,
-        );
-
-        if (toolResultLoopState.shouldForceStop) {
-          console.warn(
-            "🛑 FORCING STOP - AI tried to loop after tool results. Returning current response.",
-          );
-
-          conversationMessages.push({
-            role: "assistant",
-            content: aiResponse,
-            toolCalls: [],
-          });
-
-          continueLoop = false;
-          console.groupEnd();
-
-          const { finalResponse, shouldWaitForInput, toolResults } =
-            buildForcedLoopStopResponse({
-              aiResponse,
-              userWantsToAct,
-              conversationMessages,
-              extractToolResults: extractToolResultsFromConversation,
-            });
-
-          return {
-            success: true,
-            response: finalResponse,
-            conversationHistory: conversationMessages,
-            usage: latestUsage,
-            waitingForUserInput: shouldWaitForInput,
-            toolResults,
-          };
-        }
-      } else {
-        toolResultIterations = 0;
       }
 
       conversationMessages.push({

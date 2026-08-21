@@ -7,7 +7,9 @@ const MODEL_INPUT_TOKEN_LIMITS: Record<string, number> = {
   "openrouter/deepseek/deepseek-v4-flash": 128_000,
   "openrouter/openai/gpt-5.5": 1_000_000,
   "openrouter/openai/gpt-5.5-pro": 1_000_000,
-  "openrouter/openai/gpt-5.3-codex": 400_000,
+  // OpenRouter's Codex route includes tool schemas in the provider context;
+  // keep a conservative effective budget instead of using the raw model limit.
+  "openrouter/openai/gpt-5.3-codex": 64_000,
   "openrouter/anthropic/claude-haiku-4.5": 200_000,
   "openrouter/anthropic/claude-opus-4.1": 1_000_000,
   "openrouter/anthropic/claude-fable-5": 1_000_000,
@@ -26,7 +28,7 @@ const MODEL_INPUT_TOKEN_LIMITS: Record<string, number> = {
   "gpt-5-mini": 192_000,
   "gpt-5.2": 192_000,
   "gpt-5.2-codex": 400_000,
-  "gpt-5.3-codex": 400_000,
+  "gpt-5.3-codex": 64_000,
   "gpt-5.4": 1_000_000,
   "gpt-5.4-mini": 400_000,
   "raptor-mini-preview": 264_000,
@@ -62,7 +64,8 @@ const inferModelLimitByPattern = (modelId: string): number | null => {
   if (normalized.includes("claude") && normalized.includes("haiku")) return 200_000;
   if (normalized.includes("claude") && normalized.includes("sonnet")) return 1_000_000;
   if (normalized.includes("claude") && normalized.includes("opus")) return 1_000_000;
-  if (normalized.includes("gpt-5.3-codex") || normalized.includes("gpt-5.2-codex")) return 400_000;
+  if (normalized.includes("gpt-5.3-codex")) return 64_000;
+  if (normalized.includes("gpt-5.2-codex")) return 400_000;
   if (normalized.includes("gpt-5")) return 192_000;
   if (normalized.includes("gpt-4o")) return 128_000;
   if (normalized.includes("deepseek") || normalized.includes("qwen") || normalized.includes("mistral")) return 128_000;
