@@ -100,10 +100,11 @@ export const createIrisWorkspaceToolsConfig = (hooks?: WorkspaceToolHooks) => ({
   [WORKSPACE_TOOLS.FILESYSTEM.LIST_FILES]: { name: "listDirectory" },
   [WORKSPACE_TOOLS.FILESYSTEM.FILE_STAT]: { name: "fileStat" },
   [WORKSPACE_TOOLS.FILESYSTEM.GREP]: { name: "grepSearch" },
-  [WORKSPACE_TOOLS.FILESYSTEM.WRITE_FILE]: { name: "writeFile" },
+  // Keep native mutations disabled: their string results omit the rich diff
+  // contract. AIRIS writeFile/editFile are registered on the agent below.
+  [WORKSPACE_TOOLS.FILESYSTEM.WRITE_FILE]: { enabled: false },
   [WORKSPACE_TOOLS.FILESYSTEM.EDIT_FILE]: {
-    name: "editFile",
-    requireReadBeforeWrite: true,
+    enabled: false,
   },
   [WORKSPACE_TOOLS.FILESYSTEM.DELETE]: { name: "deleteFile" },
   [WORKSPACE_TOOLS.FILESYSTEM.MKDIR]: { name: "createDirectory" },
