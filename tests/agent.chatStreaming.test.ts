@@ -429,11 +429,16 @@ describe("agent chat streaming", () => {
       linesAdded: 1,
       linesRemoved: 1,
     };
+    const takeProcessedWorkspaceResults = jest.fn(
+      (_generationId: string, _toolCallIds: string[]) => [
+        { toolCallId: "call_edit", result: diffResult },
+      ],
+    );
+    const clearProcessedWorkspaceResults = jest.fn();
     mockCreateCodingAgent.mockResolvedValueOnce({
       generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
-      takeProcessedWorkspaceResults: jest.fn(() => [
-        { toolCallId: "call_edit", result: diffResult },
-      ]),
+      takeProcessedWorkspaceResults,
+      clearProcessedWorkspaceResults,
       stream: jest.fn(async () => ({
         fullStream: createMockFullStream([
           {
@@ -503,6 +508,70 @@ describe("agent chat streaming", () => {
           result: diffResult,
         }),
       ]);
+      expect(takeProcessedWorkspaceResults).toHaveBeenCalledWith(
+        expect.any(String),
+        ["call_edit"],
+      );
+      const generationId = takeProcessedWorkspaceResults.mock.calls[0][0];
+      expect(clearProcessedWorkspaceResults).toHaveBeenCalledWith(generationId);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
+  it("clears captured workspace results when streaming fails before reconciliation", async () => {
+    const takeProcessedWorkspaceResults = jest.fn();
+    const clearProcessedWorkspaceResults = jest.fn();
+    let readCount = 0;
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      takeProcessedWorkspaceResults,
+      clearProcessedWorkspaceResults,
+      stream: jest.fn(async () => ({
+        fullStream: {
+          getReader: () => ({
+            read: async () => {
+              if (readCount === 0) {
+                readCount += 1;
+                return {
+                  done: false,
+                  value: {
+                    type: "tool-result",
+                    payload: {
+                      toolName: "editFile",
+                      args: { path: "example.ts" },
+                      toolCallId: "call_failed_edit",
+                      result: "File edited successfully",
+                    },
+                  },
+                };
+              }
+
+              throw new Error("stream interrupted");
+            },
+          }),
+        },
+        text: Promise.resolve(""),
+        toolCalls: Promise.resolve([]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "edit the file",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-failed-diff",
+        isTauri: false,
+        stream: true,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toContain("event: tool_result");
+      expect(response.body).toContain("event: error");
+      expect(takeProcessedWorkspaceResults).not.toHaveBeenCalled();
+      expect(clearProcessedWorkspaceResults).toHaveBeenCalledTimes(1);
     } finally {
       await stopServer(server);
     }

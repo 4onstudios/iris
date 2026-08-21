@@ -464,6 +464,7 @@ export async function runConversationLoop<T extends AnyRecord>({
   let lastAIResponse = "";
   let latestUsage: AnyRecord | undefined;
   const allExecutedToolResults: ChatToolResult[] = [];
+  let totalToolCallsUsed = 0;
   let activeRunId: string | null = null;
   let replayAfterSequenceCursor = 0;
 
@@ -690,6 +691,10 @@ export async function runConversationLoop<T extends AnyRecord>({
       } catch (err) {
         console.warn("Could not load agentMaxSteps setting:", err);
       }
+
+      const maxToolCalls = Math.max(1, Math.min(100, Math.floor(maxSteps)));
+      const remainingToolCalls = Math.max(0, maxToolCalls - totalToolCallsUsed);
+      maxSteps = maxStepsSynthesisAttempts > 0 ? 1 : Math.max(1, remainingToolCalls);
 
       const requestPayload = {
         message: conversationMessages[conversationMessages.length - 1].content,
@@ -990,8 +995,17 @@ export async function runConversationLoop<T extends AnyRecord>({
         maxStepsReached,
         stepsUsed,
         maxStepsLimit,
+        toolCallsUsed,
       } = normalizeAgentResponsePayload(response.data, maxSteps);
       const normalizedExecutedToolResults = normalizeAndDedupeToolResults(executedToolResults);
+      const currentTurnToolCallsUsed =
+        toolCallsUsed ?? normalizedExecutedToolResults.length;
+      totalToolCallsUsed = Math.min(
+        maxToolCalls,
+        totalToolCallsUsed + currentTurnToolCallsUsed,
+      );
+      const aggregateToolBudgetReached =
+        maxStepsSynthesisAttempts === 0 && totalToolCallsUsed >= maxToolCalls;
       emitWorkspaceMutations(
         getSuccessfulWorkspaceMutations(normalizedExecutedToolResults),
         workspaceRoot,
@@ -1025,6 +1039,7 @@ export async function runConversationLoop<T extends AnyRecord>({
       console.log("⏸️ Suspended tools:", suspendedTools?.length || 0);
       console.log("🔧 Executed Tool Results:", executedToolResults?.length || 0);
       console.log(`📊 Steps: ${stepsUsed}/${maxStepsLimit} - Max reached: ${maxStepsReached}`);
+      console.log(`🔧 Tool calls: ${totalToolCallsUsed}/${maxToolCalls}`);
 
       if (usedLiveSseRendering) {
         setMessages((prev) => {
@@ -1157,7 +1172,7 @@ export async function runConversationLoop<T extends AnyRecord>({
         );
       }
 
-      if (maxStepsReached) {
+      if (maxStepsReached || aggregateToolBudgetReached) {
         console.log("⚠️ Agent exploration budget reached");
 
         if (aiResponse && aiResponse.trim().length > 0) {

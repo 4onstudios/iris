@@ -148,6 +148,7 @@ type AgentFactoryOptions = {
 
 type AgentRequestContextValues = {
   enabledSkills?: string[];
+  workspaceMutationGenerationId?: string;
   toolCallBudget?: ToolCallBudget;
   workspaceRoot?: string;
   isWebWorkspace?: boolean;
@@ -1418,9 +1419,10 @@ export const createCodingAgent = async (
   });
 
   return Object.assign(agent, {
-    takeProcessedWorkspaceResults: (toolCallIds: string[]) =>
-      workspaceMutationBridge.takeProcessedResults(toolCallIds),
-    clearProcessedWorkspaceResults: () => workspaceMutationBridge.clearProcessedResults(),
+    takeProcessedWorkspaceResults: (generationId: string, toolCallIds: string[]) =>
+      workspaceMutationBridge.takeProcessedResults(generationId, toolCallIds),
+    clearProcessedWorkspaceResults: (generationId: string) =>
+      workspaceMutationBridge.clearProcessedResults(generationId),
   });
 };
 

@@ -208,11 +208,11 @@ type GeneratedAgent = {
       maxRuns?: number;
     },
   ) => Promise<unknown>;
-  takeProcessedWorkspaceResults?: (toolCallIds: string[]) => Array<{
+  takeProcessedWorkspaceResults?: (generationId: string, toolCallIds: string[]) => Array<{
     toolCallId: string;
     result: Record<string, unknown>;
   }>;
-  clearProcessedWorkspaceResults?: () => void;
+  clearProcessedWorkspaceResults?: (generationId: string) => void;
 };
 
 const IMAGE_EXT_TO_MIME: Record<string, string> = {
@@ -1464,6 +1464,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       typeof runId === "string" && runId.trim().length > 0
         ? runId.trim()
         : `run_${randomUUID()}`;
+    const workspaceMutationGenerationId = randomUUID();
     activeRunId = resolvedRunId;
     const mastraThreadId = chatSessionId || resolvedRunId;
     const mastraMemoryScope =
@@ -2094,6 +2095,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       requestContext: createAgentRequestContext(
         enabledSkills,
         {
+          workspaceMutationGenerationId,
           toolCallBudget: { limit: maxToolCalls, admitted: 0 },
           workspaceRoot: workspacePath,
           isWebWorkspace,
@@ -2496,6 +2498,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             .map((entry) => [entry.toolCallId as string, entry]),
         );
         const bridgedStreamToolResults = agent.takeProcessedWorkspaceResults?.(
+          workspaceMutationGenerationId,
           Array.from(toolResultMetadata.keys()),
         ).map(({ toolCallId, result }) => {
           const metadata = toolResultMetadata.get(toolCallId);
@@ -2642,6 +2645,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         stopKeepAlive();
         res.end();
         return;
+      } finally {
+        agent.clearProcessedWorkspaceResults?.(workspaceMutationGenerationId);
       }
     }
 
@@ -2671,7 +2676,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         modelProfile.generateRetryAttempts,
       );
     } finally {
-      agent.clearProcessedWorkspaceResults?.();
+      agent.clearProcessedWorkspaceResults?.(workspaceMutationGenerationId);
     }
 
     if (await isCancelled()) {
@@ -3035,7 +3040,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             modelProfile.reflectionRetryAttempts,
           );
         } finally {
-          agent.clearProcessedWorkspaceResults?.();
+          agent.clearProcessedWorkspaceResults?.(workspaceMutationGenerationId);
         }
 
         if (await isCancelled()) {

@@ -16,6 +16,7 @@ export type NormalizedAgentResponsePayload = {
   maxStepsReached: boolean;
   stepsUsed: number;
   maxStepsLimit: number;
+  toolCallsUsed: number | undefined;
 };
 
 const WORKSPACE_MUTATION_TOOLS = new Set([
@@ -283,5 +284,8 @@ export const normalizeAgentResponsePayload = (
     maxStepsLimit: Number.isFinite(responseData?.maxSteps)
       ? Number(responseData.maxSteps)
       : maxStepsFallback,
+    toolCallsUsed: Number.isFinite(responseData?.toolCallsUsed)
+      ? Math.max(0, Math.floor(Number(responseData.toolCallsUsed)))
+      : undefined,
   };
 };

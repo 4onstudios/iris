@@ -1,4 +1,5 @@
 import { WorkspaceMutationBridge } from "./workspaceMutationBridge";
+import { redactToolResult } from "./toolResultSafetyProcessor";
 
 type CapturedResult = {
   toolCallId: string;
@@ -13,45 +14,78 @@ type ToolInvocationUpdate = {
   };
 };
 
-export class CapturedWorkspaceMutationBridge extends WorkspaceMutationBridge {
-  private readonly processedResults = new Map<string, Record<string, unknown>>();
+const getGenerationId = (requestContext: unknown): string | undefined => {
+  if (!requestContext || typeof requestContext !== "object") return undefined;
+  const get = (requestContext as { get?: (key: string) => unknown }).get;
+  if (typeof get !== "function") return undefined;
+  const value = get.call(requestContext, "workspaceMutationGenerationId");
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+};
 
-  takeProcessedResults(toolCallIds: string[]): CapturedResult[] {
+export class CapturedWorkspaceMutationBridge extends WorkspaceMutationBridge {
+  private readonly processedResults = new Map<
+    string,
+    Map<string, Record<string, unknown>>
+  >();
+
+  takeProcessedResults(generationId: string, toolCallIds: string[]): CapturedResult[] {
     const results: CapturedResult[] = [];
+    const generationResults = this.processedResults.get(generationId);
+    if (!generationResults) return results;
 
     for (const toolCallId of toolCallIds) {
-      const result = this.processedResults.get(toolCallId);
+      const result = generationResults.get(toolCallId);
       if (!result) continue;
-      this.processedResults.delete(toolCallId);
+      generationResults.delete(toolCallId);
       results.push({ toolCallId, result });
+    }
+
+    if (generationResults.size === 0) {
+      this.processedResults.delete(generationId);
     }
 
     return results;
   }
 
-  clearProcessedResults(): void {
-    this.processedResults.clear();
+  clearProcessedResults(generationId: string): void {
+    this.processedResults.delete(generationId);
   }
 
   override async processToolResult(
     args: Parameters<WorkspaceMutationBridge["processToolResult"]>[0],
   ) {
     const messageList = args.messageList;
+    const generationId = getGenerationId(args.requestContext);
     const originalUpdateToolInvocation = messageList.updateToolInvocation;
     messageList.updateToolInvocation = (update: ToolInvocationUpdate) => {
       const invocation = update.toolInvocation;
+      const sanitizedResult = redactToolResult(invocation?.result).result;
       if (
         invocation?.state === "result" &&
         typeof invocation.toolCallId === "string" &&
-        invocation.result &&
-        typeof invocation.result === "object"
+        sanitizedResult &&
+        typeof sanitizedResult === "object" &&
+        generationId
       ) {
-        this.processedResults.set(
+        let generationResults = this.processedResults.get(generationId);
+        if (!generationResults) {
+          generationResults = new Map();
+          this.processedResults.set(generationId, generationResults);
+        }
+        generationResults.set(
           invocation.toolCallId,
-          invocation.result as Record<string, unknown>,
+          sanitizedResult as Record<string, unknown>,
         );
       }
-      return originalUpdateToolInvocation.call(messageList, update as never);
+      return originalUpdateToolInvocation.call(
+        messageList,
+        {
+          ...update,
+          toolInvocation: invocation
+            ? { ...invocation, result: sanitizedResult }
+            : invocation,
+        } as never,
+      );
     };
 
     try {

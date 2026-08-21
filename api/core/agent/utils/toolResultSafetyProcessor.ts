@@ -7,7 +7,7 @@ type RedactionSummary = {
   redactionTypes: Set<string>;
 };
 
-const redactToolResult = (
+export const redactToolResult = (
   value: unknown,
   seen = new WeakMap<object, unknown>(),
 ): RedactionSummary => {
