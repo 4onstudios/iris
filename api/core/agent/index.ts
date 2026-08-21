@@ -908,7 +908,7 @@ export const createCodingAgent = async (
         filesystem: new LocalFilesystem({
           basePath,
           instructions:
-            "Use workspaceSearch for conceptual discovery, grepSearch for exact text, and readFile before editing. Prefer editFile for small exact replacements and applyDiff for multi-hunk patches. File mutations return reversible diff metadata for user review; validate focused changes before finishing.",
+            "Use workspaceSearch for conceptual discovery, grepSearch for exact text, and readFile before editing. Use editFile with filePath plus oldContent/newContent for small exact replacements, writeFile for full-file changes, and applyDiff for multi-hunk patches. File mutations return reversible diff metadata for user review; validate focused changes before finishing.",
         }),
         bm25: true,
         tools: createIrisWorkspaceToolsConfig(workspaceMutationBridge.hooks),
@@ -2045,7 +2045,10 @@ User: "Fix the error in server.js"
       // Local workspaces provide these through Mastra Workspace under the
       // established Iris names. Virtual workspaces retain the client-aware tools.
       ...(workspace
-        ? {}
+        ? {
+          writeFile: wrappedWriteFile,
+          editFile: wrappedEditFile,
+        }
         : {
           readFile: wrappedReadFile,
           listDirectory: wrappedListDirectory,
