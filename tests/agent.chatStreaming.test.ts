@@ -419,13 +419,15 @@ describe("agent chat streaming", () => {
   }, 30000);
 
   it("returns processed AIRIS diff metadata instead of the raw streamed edit result", async () => {
+    const oldSecret = "sk-abcdefghijklmnopqrstuvwxyz123456";
+    const newSecret = "sk-zyxwvutsrqponmlkjihgfedcba654321";
     const diffResult = {
       success: true,
       filePath: "/tmp/stream-diff/example.ts",
       fileExisted: true,
-      oldContent: "export const value = 1;\n",
-      newContent: "export const value = 2;\n",
-      diff: "--- a/example.ts\n+++ b/example.ts\n@@ -1 +1 @@\n-export const value = 1;\n+export const value = 2;\n",
+      oldContent: "export const token = \"[REDACTED:openai_key]\";\n",
+      newContent: "export const token = \"[REDACTED:openai_key]\";\n",
+      diff: "--- a/example.ts\n+++ b/example.ts\n@@ -1 +1 @@\n-export const token = \"[REDACTED:openai_key]\";\n+export const token = \"[REDACTED:openai_key]\";\n",
       linesAdded: 1,
       linesRemoved: 1,
     };
@@ -455,7 +457,12 @@ describe("agent chat streaming", () => {
               toolName: "editFile",
               args: { path: "example.ts" },
               toolCallId: "call_edit",
-              result: "File edited successfully",
+              result: {
+                success: true,
+                oldContent: `export const token = "${oldSecret}";\n`,
+                newContent: `export const token = "${newSecret}";\n`,
+                diff: `-${oldSecret}\n+${newSecret}\n`,
+              },
             },
           },
         ]),
@@ -493,6 +500,24 @@ describe("agent chat streaming", () => {
         isTauri: false,
         stream: true,
       });
+      expect(response.body).not.toContain(oldSecret);
+      expect(response.body).not.toContain(newSecret);
+      const toolResultChunk = response.body
+        .split("\n\n")
+        .find((chunk) => chunk.includes("event: tool_result"));
+      const toolResultDataLine = (toolResultChunk || "")
+        .split("\n")
+        .find((line) => line.startsWith("data:"));
+      const toolResultPayload = JSON.parse(
+        String(toolResultDataLine).replace(/^data:\s*/, ""),
+      );
+      expect(toolResultPayload.result).toEqual(
+        expect.objectContaining({
+          oldContent: expect.stringContaining("[REDACTED:openai_key]"),
+          newContent: expect.stringContaining("[REDACTED:openai_key]"),
+          diff: expect.stringContaining("[REDACTED:openai_key]"),
+        }),
+      );
       const doneChunk = response.body
         .split("\n\n")
         .find((chunk) => chunk.includes("event: done"));

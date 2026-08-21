@@ -36,4 +36,25 @@ describe("workspace mutation path guard", () => {
     expect(await isWorkspaceMutationPathAllowed(workspacePath, path.join(linkPath, "secret.txt"))).toBe(false);
     expect(await isWorkspaceMutationPathAllowed(workspacePath, path.join(linkPath, "new.txt"))).toBe(false);
   });
+
+  it("rejects a dangling final symlink that points outside the workspace", async () => {
+    const outsideFile = path.join(outsidePath, "new.txt");
+    const linkPath = path.join(workspacePath, "link.txt");
+    await fs.symlink(outsideFile, linkPath, "file");
+
+    expect(await isWorkspaceMutationPathAllowed(workspacePath, linkPath)).toBe(false);
+  });
+
+  it("rejects a new file beneath a dangling intermediate symlink", async () => {
+    const missingOutsideDirectory = path.join(outsidePath, "missing");
+    const linkPath = path.join(workspacePath, "link");
+    await fs.symlink(missingOutsideDirectory, linkPath, "dir");
+
+    expect(
+      await isWorkspaceMutationPathAllowed(
+        workspacePath,
+        path.join(linkPath, "new.txt"),
+      ),
+    ).toBe(false);
+  });
 });

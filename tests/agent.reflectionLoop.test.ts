@@ -4,10 +4,17 @@ import http from "http";
 const mockCreateCodingAgent = jest.fn();
 const mockGenerate = jest.fn();
 const mockSetObjective = jest.fn();
+const mockCreateAgentRequestContext = jest.fn(
+  (enabledSkills?: string[], requestValues?: Record<string, unknown>) => ({
+    enabledSkills,
+    ...requestValues,
+  }),
+);
 
 jest.mock("../api/core/agent/index", () => ({
   createCodingAgent: (...args: unknown[]) => mockCreateCodingAgent(...args),
-  createAgentRequestContext: jest.fn((enabledSkills?: string[]) => ({ enabledSkills })),
+  createAgentRequestContext: (...args: Parameters<typeof mockCreateAgentRequestContext>) =>
+    mockCreateAgentRequestContext(...args),
   getSkillsList: jest.fn(async () => []),
 }));
 
@@ -103,6 +110,7 @@ describe("agent bounded reflection loop", () => {
     mockGenerate.mockReset();
     mockSetObjective.mockReset();
     mockCreateCodingAgent.mockReset();
+    mockCreateAgentRequestContext.mockClear();
 
     mockGenerate
       .mockResolvedValueOnce({
@@ -170,10 +178,62 @@ describe("agent bounded reflection loop", () => {
       expect(response.body.autoFixAttempted).toBe(true);
       expect(response.body.autoFixFailureCount).toBe(1);
       expect(mockGenerate).toHaveBeenCalledTimes(2);
+      const initialOptions = mockGenerate.mock.calls[0][1];
+      const reflectionOptions = mockGenerate.mock.calls[1][1];
+      expect(reflectionOptions.requestContext).toBe(initialOptions.requestContext);
+      expect(reflectionOptions.stopWhen).toBe(initialOptions.stopWhen);
       expect(mockSetObjective).toHaveBeenCalledWith(
         "please update file",
         expect.objectContaining({ maxRuns: 12 }),
       );
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("does not start reflection after the shared tool budget is exhausted", async () => {
+    mockGenerate.mockReset();
+    mockGenerate.mockImplementationOnce(async (_prompt, options) => {
+      options.requestContext.toolCallBudget.admitted = 1;
+      return {
+        text: "initial failed mutation",
+        steps: [
+          {
+            toolCalls: [{ toolName: "writeFile" }],
+            content: [
+              {
+                type: "tool-result",
+                toolName: "writeFile",
+                result: {
+                  success: true,
+                  validation: {
+                    lint: { enabled: true, success: false, error: "lint failed" },
+                  },
+                },
+              },
+            ],
+          },
+        ],
+        toolCalls: [],
+      };
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "please update file",
+        modelId: "gpt-4o",
+        workspaceRoot: "/tmp/reflection-budget-exhausted",
+        isTauri: false,
+        maxSteps: 1,
+      });
+
+      expect(response.status).toBe(200);
+      expect(mockGenerate).toHaveBeenCalledTimes(1);
+      expect(response.body.autoFixAttempted).toBe(false);
+      expect(response.body.toolCallsUsed).toBe(1);
+      expect(response.body.maxStepsReached).toBe(true);
     } finally {
       await stopServer(server);
     }

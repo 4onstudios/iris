@@ -10,6 +10,22 @@ const isPathWithin = (basePath: string, targetPath: string): boolean => {
   );
 };
 
+const isMissingPathError = (error: unknown): boolean =>
+  (error as NodeJS.ErrnoException)?.code === "ENOENT";
+
+const resolveExistingPath = async (targetPath: string): Promise<string | null> => {
+  try {
+    await fs.lstat(targetPath);
+  } catch (error) {
+    if (isMissingPathError(error)) {
+      return null;
+    }
+    throw error;
+  }
+
+  return fs.realpath(targetPath);
+};
+
 export const isWorkspaceMutationPathAllowed = async (
   workspaceBasePath: string,
   filePath: string,
@@ -21,27 +37,38 @@ export const isWorkspaceMutationPathAllowed = async (
     return false;
   }
 
-  let realWorkspace = resolvedWorkspace;
+  let realWorkspace: string;
   try {
     realWorkspace = await fs.realpath(resolvedWorkspace);
   } catch {
-    // The workspace is normally initialized before mutations are exposed.
+    return false;
   }
 
   try {
-    return isPathWithin(realWorkspace, await fs.realpath(resolvedTarget));
-  } catch {
-    // New files do not have a realpath yet. Validate the nearest existing
-    // parent so a symlinked directory cannot escape the workspace.
-    let ancestor = path.dirname(resolvedTarget);
-    while (ancestor !== path.dirname(ancestor)) {
-      try {
-        return isPathWithin(realWorkspace, await fs.realpath(ancestor));
-      } catch {
-        ancestor = path.dirname(ancestor);
-      }
+    const realTarget = await resolveExistingPath(resolvedTarget);
+    if (realTarget) {
+      return isPathWithin(realWorkspace, realTarget);
     }
-
+  } catch {
     return false;
   }
+
+  // New files do not have a realpath yet. Validate the nearest existing
+  // ancestor, rejecting dangling symlinks and non-ENOENT filesystem errors.
+  let ancestor = path.dirname(resolvedTarget);
+  while (isPathWithin(resolvedWorkspace, ancestor)) {
+    try {
+      const realAncestor = await resolveExistingPath(ancestor);
+      if (realAncestor) {
+        return isPathWithin(realWorkspace, realAncestor);
+      }
+    } catch {
+      return false;
+    }
+    const parent = path.dirname(ancestor);
+    if (parent === ancestor) break;
+    ancestor = parent;
+  }
+
+  return false;
 };

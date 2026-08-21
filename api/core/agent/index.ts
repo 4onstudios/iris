@@ -1072,12 +1072,17 @@ export const createCodingAgent = async (
   // Wrap tools to ensure they use the correct workspace path
   const workspaceBasePath = workspacePath || process.cwd();
 
-  const rejectOutsideWorkspaceMutation = async (filePath: string) => {
+  const rejectOutsideWorkspaceMutation = async (...filePaths: string[]) => {
     if (isVirtualPath) {
       return null;
     }
 
-    if (await isWorkspaceMutationPathAllowed(workspaceBasePath, filePath)) {
+    const allowed = await Promise.all(
+      filePaths.map((filePath) =>
+        isWorkspaceMutationPathAllowed(workspaceBasePath, filePath),
+      ),
+    );
+    if (allowed.every(Boolean)) {
       return null;
     }
 
@@ -1129,28 +1134,43 @@ export const createCodingAgent = async (
     },
   );
   const wrappedDeleteFile = wrapTool(deleteFileTool, async (p: Parameters<typeof deleteFileTool.execute>[0]) =>
-    deleteFileTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
+    {
+      const filePath = resolvePath(p.filePath);
+      const rejection = await rejectOutsideWorkspaceMutation(filePath);
+      if (rejection) return rejection;
+      return deleteFileTool.execute({ ...p, filePath });
+    },
   );
   const wrappedRenameFile = wrapTool(renameFileTool, async (p: Parameters<typeof renameFileTool.execute>[0]) =>
-    renameFileTool.execute({
-      ...p,
-      oldPath: resolvePath(p.oldPath),
-      newPath: resolvePath(p.newPath),
-    }),
+    {
+      const oldPath = resolvePath(p.oldPath);
+      const newPath = resolvePath(p.newPath);
+      const rejection = await rejectOutsideWorkspaceMutation(oldPath, newPath);
+      if (rejection) return rejection;
+      return renameFileTool.execute({ ...p, oldPath, newPath });
+    },
   );
   const wrappedListDirectory = wrapTool(listDirectoryTool, async (p: Parameters<typeof listDirectoryTool.execute>[0]) =>
     listDirectoryTool.execute({ ...p, dirPath: resolvePath(p.dirPath) }),
   );
   const wrappedCreateDirectory = wrapTool(createDirectoryTool, async (p: Parameters<typeof createDirectoryTool.execute>[0]) =>
-    createDirectoryTool.execute({ ...p, dirPath: resolvePath(p.dirPath) }),
+    {
+      const dirPath = resolvePath(p.dirPath);
+      const rejection = await rejectOutsideWorkspaceMutation(dirPath);
+      if (rejection) return rejection;
+      return createDirectoryTool.execute({ ...p, dirPath });
+    },
   );
   const wrappedGetSymbols = wrapTool(getSymbolsTool, async (p: Parameters<typeof getSymbolsTool.execute>[0]) =>
     getSymbolsTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
   );
   const wrappedApplyDiff = wrapTool(applyDiffTool, async (p: Parameters<typeof applyDiffTool.execute>[0]) =>
-    withPostEditValidation(
-      await applyDiffTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
-    ),
+    {
+      const filePath = resolvePath(p.filePath);
+      const rejection = await rejectOutsideWorkspaceMutation(filePath);
+      if (rejection) return rejection;
+      return withPostEditValidation(await applyDiffTool.execute({ ...p, filePath }));
+    },
   );
 
   const wrappedSearchFiles = wrapTool(searchFilesTool, async (p: Parameters<typeof searchFilesTool.execute>[0]) =>
