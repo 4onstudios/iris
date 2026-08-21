@@ -268,6 +268,77 @@ describe("agent chat streaming", () => {
     }
   }, 30000);
 
+  it("excludes tool-phase narration from the final response payload", async () => {
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "text-delta",
+            payload: {
+              text: 'I am checking the file. {"recipient_name":"functions.readFile"}',
+            },
+          },
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "call_1",
+            },
+          },
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "call_1",
+              result: { success: true },
+            },
+          },
+          {
+            type: "text-delta",
+            payload: { text: "The file is valid." },
+          },
+        ]),
+        text: Promise.resolve(
+          'I am checking the file. {"recipient_name":"functions.readFile"}The file is valid.',
+        ),
+        toolCalls: Promise.resolve([]),
+        steps: Promise.resolve([
+          { toolCalls: [{ toolName: "read_file" }] },
+          { toolCalls: [] },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "inspect the file",
+        modelId: "openrouter/openai/gpt-5.3-codex",
+        workspaceRoot: "/tmp/stream-final-response",
+        isTauri: false,
+        stream: true,
+      });
+
+      const doneChunk = response.body
+        .split("\n\n")
+        .find((chunk) => chunk.includes("event: done"));
+      const doneDataLine = (doneChunk || "")
+        .split("\n")
+        .find((line) => line.startsWith("data:"));
+      const donePayload = JSON.parse(String(doneDataLine).replace(/^data:\s*/, ""));
+
+      expect(donePayload.response).toBe("The file is valid.");
+      expect(donePayload.response).not.toContain("recipient_name");
+      expect(donePayload.response).not.toContain("I am checking");
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
   it("disables tools for final synthesis continuations", async () => {
     const stream = jest.fn(async () => ({
       fullStream: createMockFullStream([

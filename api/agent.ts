@@ -2112,6 +2112,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         const streamedExecutedToolResults: ExecutedToolResult[] = [];
         const streamedSuspendedTools: SuspendedToolCall[] = [];
         const emittedPendingKeys = new Set<string>();
+        const textSinceLastToolEvent: string[] = [];
+        let sawToolEvent = false;
         let streamTokenUsage: TokenUsageSummary | undefined;
         let streamUsageSeenInChunks = false;
 
@@ -2180,6 +2182,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           if (chunk.type === "text-delta") {
             const delta = String(chunk.payload?.text || "");
             if (delta) {
+              textSinceLastToolEvent.push(delta);
               writeEvent("text_delta", { text: delta });
             }
             continue;
@@ -2190,6 +2193,9 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             if (typeof toolName !== "string" || toolName.length === 0) {
               continue;
             }
+
+            sawToolEvent = true;
+            textSinceLastToolEvent.length = 0;
 
             const pendingCall: PendingToolCall = {
               name: toolName,
@@ -2237,6 +2243,9 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             if (typeof toolName !== "string" || toolName.length === 0) {
               continue;
             }
+
+            sawToolEvent = true;
+            textSinceLastToolEvent.length = 0;
 
             const toolResult =
               chunk.payload?.result ??
@@ -2324,6 +2333,9 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         }
 
         const finalText = await streamResult.text;
+        const finalResponseText = sawToolEvent
+          ? textSinceLastToolEvent.join("")
+          : finalText;
         const streamedToolCalls = await streamResult.toolCalls;
         const streamSteps = await Promise.resolve(
           (streamResult as unknown as {
@@ -2464,7 +2476,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           runId: resolvedRunId,
           lifecycleState,
           stopReason,
-          response: finalText,
+          response: finalResponseText,
           toolCalls: streamToolCallsForClient,
           executedToolResults: normalizedStreamExecutedResults,
           suspendedTools: streamedSuspendedTools,
