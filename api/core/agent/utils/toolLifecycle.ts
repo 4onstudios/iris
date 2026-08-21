@@ -66,8 +66,11 @@ const getResultRank = (result: unknown): number => {
 
 const buildDedupKey = (name: string, args: ToolArgs, toolCallId?: string): string => {
   if (toolCallId) return `id:${toolCallId}`;
-  return `sig:${name}:${stableStringify(args)}`;
+  return buildSignatureKey(name, args);
 };
+
+const buildSignatureKey = (name: string, args: ToolArgs): string =>
+  `sig:${name}:${stableStringify(args)}`;
 
 export const normalizeToolLifecycle = (
   pendingToolCalls: PendingToolCall[],
@@ -106,6 +109,20 @@ export const normalizeToolLifecycle = (
     // If we already observed a tool-result for this key, don't ask client
     // to execute it again.
     if (executedKeys.has(key)) {
+      continue;
+    }
+
+    const signatureKey = buildSignatureKey(item.name, item.args || {});
+    const matchingResultWithoutId = normalizedExecuted.filter(
+      (result) =>
+        !result.toolCallId &&
+        buildSignatureKey(result.name, result.args || {}) === signatureKey,
+    );
+
+    // Some provider stream adapters omit the ID on a tool-result even when the
+    // matching tool-call has one. Match only a single unambiguous result so
+    // separate, repeated calls with their own IDs remain distinct.
+    if (item.toolCallId && matchingResultWithoutId.length === 1) {
       continue;
     }
 
