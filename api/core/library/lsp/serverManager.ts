@@ -5,7 +5,7 @@ import path from "path";
 import { createHash } from "crypto";
 import { execFile } from "child_process";
 import { promisify } from "util";
-import { eventBus } from "../eventBus";
+import { runtimeEventBus } from "../runtimeEventBus";
 import { extensionManager } from "../extensionManager";
 
 const execFileAsync = promisify(execFile);
@@ -541,7 +541,7 @@ export class ServerManager {
 
     await ensureDirectory(this.serverCacheRoot);
     await fs.appendFile(this.auditLogPath, `${JSON.stringify(event)}\n`, "utf8");
-    eventBus.emit(AUDIT_EVENT_BUS_TOPIC, event);
+    runtimeEventBus.emit(AUDIT_EVENT_BUS_TOPIC, event);
   }
 }
 
