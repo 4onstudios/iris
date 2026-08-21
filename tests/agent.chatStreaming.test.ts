@@ -532,6 +532,83 @@ describe("agent chat streaming", () => {
     }
   }, 30000);
 
+  it("does not return a final pending tool call when the step budget is exhausted", async () => {
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "call_1",
+            },
+          },
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "call_1",
+              result: { success: true },
+            },
+          },
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "update_working_memory",
+              args: { content: "done" },
+              toolCallId: "call_2",
+            },
+          },
+        ]),
+        text: Promise.resolve(""),
+        toolCalls: Promise.resolve([
+          {
+            toolName: "update_working_memory",
+            args: { content: "done" },
+            toolCallId: "call_2",
+          },
+        ]),
+        steps: Promise.resolve([
+          { toolCalls: [] },
+          { toolCalls: [{ toolName: "read_file" }] },
+          { toolCalls: [{ toolName: "update_working_memory" }] },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "inspect and update memory",
+        modelId: "openrouter/openai/gpt-5.3-codex",
+        workspaceRoot: "/tmp/stream-step-budget",
+        isTauri: false,
+        stream: true,
+        maxSteps: 3,
+      });
+
+      const doneChunk = response.body
+        .split("\n\n")
+        .find((chunk) => chunk.includes("event: done"));
+      const doneDataLine = (doneChunk || "")
+        .split("\n")
+        .find((line) => line.startsWith("data:"));
+      const donePayload = JSON.parse(String(doneDataLine).replace(/^data:\s*/, ""));
+
+      expect(donePayload.lifecycleState).toBe("paused");
+      expect(donePayload.stopReason).toBe("max_steps_reached");
+      expect(donePayload.maxStepsReached).toBe(true);
+      expect(donePayload.toolCalls).toEqual([]);
+      expect(donePayload.executedToolResults).toHaveLength(1);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
   it("emits tool_suspended events and includes suspendedTools in done payload", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
       generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),

@@ -2402,10 +2402,19 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           typeof streamToolCallsFromSteps === "number"
             ? streamToolCallsFromSteps
             : normalizedStreamToolCalls.length + normalizedStreamExecutedResults.length;
-        const streamBudgetReached =
+        const streamToolCallBudgetReached =
           streamToolCallsUsed >= maxToolCalls &&
           (streamLastStepHadToolCalls ||
             (!Array.isArray(streamSteps) && normalizedStreamToolCalls.length > 0));
+        const streamStepBudgetReached =
+          streamStepsUsed >= maxSteps &&
+          streamLastStepHadToolCalls &&
+          normalizedStreamToolCalls.length > 0;
+        const streamBudgetReached =
+          streamToolCallBudgetReached || streamStepBudgetReached;
+        const streamToolCallsForClient = streamBudgetReached
+          ? []
+          : normalizedStreamToolCalls;
 
         const streamPendingConfirmations = normalizedStreamExecutedResults.filter(
           (toolResult) =>
@@ -2420,12 +2429,12 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         } else if (streamPendingConfirmations.length > 0) {
           streamLifecycleState = "waiting_confirmation";
           streamStopReason = "awaiting_approval";
-        } else if (normalizedStreamToolCalls.length > 0) {
-          streamLifecycleState = "waiting_tool";
-          streamStopReason = "none";
         } else if (streamBudgetReached) {
           streamLifecycleState = "paused";
           streamStopReason = "max_steps_reached";
+        } else if (normalizedStreamToolCalls.length > 0) {
+          streamLifecycleState = "waiting_tool";
+          streamStopReason = "none";
         }
 
         await persistLifecycle(
@@ -2433,7 +2442,10 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           streamStopReason,
           "stream_completed",
           {
-            pendingToolCalls: normalizedStreamToolCalls.length,
+            pendingToolCalls: streamToolCallsForClient.length,
+            truncatedToolCalls: streamBudgetReached
+              ? normalizedStreamToolCalls.length
+              : 0,
             suspendedTools: streamedSuspendedTools.length,
             pendingConfirmations: streamPendingConfirmations.length,
             stepsUsed: streamStepsUsed,
@@ -2453,7 +2465,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           lifecycleState,
           stopReason,
           response: finalText,
-          toolCalls: normalizedStreamToolCalls,
+          toolCalls: streamToolCallsForClient,
           executedToolResults: normalizedStreamExecutedResults,
           suspendedTools: streamedSuspendedTools,
           thoughtSteps: thoughtBuffer.length > 0 ? [thoughtBuffer.join("")] : [],
