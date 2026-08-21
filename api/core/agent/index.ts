@@ -98,6 +98,7 @@ export const createIrisWorkspaceToolsConfig = (hooks?: WorkspaceToolHooks) => ({
   ...(hooks ? { hooks } : {}),
   [WORKSPACE_TOOLS.FILESYSTEM.READ_FILE]: { name: "readFile" },
   [WORKSPACE_TOOLS.FILESYSTEM.LIST_FILES]: { name: "listDirectory" },
+  [WORKSPACE_TOOLS.FILESYSTEM.FILE_STAT]: { name: "fileStat" },
   [WORKSPACE_TOOLS.FILESYSTEM.GREP]: { name: "grepSearch" },
   [WORKSPACE_TOOLS.FILESYSTEM.WRITE_FILE]: { name: "writeFile" },
   [WORKSPACE_TOOLS.FILESYSTEM.EDIT_FILE]: {
@@ -107,6 +108,7 @@ export const createIrisWorkspaceToolsConfig = (hooks?: WorkspaceToolHooks) => ({
   [WORKSPACE_TOOLS.FILESYSTEM.DELETE]: { name: "deleteFile" },
   [WORKSPACE_TOOLS.FILESYSTEM.MKDIR]: { name: "createDirectory" },
   [WORKSPACE_TOOLS.FILESYSTEM.AST_EDIT]: { enabled: false },
+  [WORKSPACE_TOOLS.SEARCH.SEARCH]: { name: "workspaceSearch" },
 });
 
 type AgentFactoryOptions = {
@@ -905,7 +907,8 @@ export const createCodingAgent = async (
         // Keep filesystem guidance focused on the available capabilities.
         filesystem: new LocalFilesystem({
           basePath,
-          instructions: "Access workspace files using search, grep, file search, and file reading tools. Use these to understand the codebase structure and locate relevant code.",
+          instructions:
+            "Use workspaceSearch for conceptual discovery, grepSearch for exact text, and readFile before editing. Prefer editFile for small exact replacements and applyDiff for multi-hunk patches. File mutations return reversible diff metadata for user review; validate focused changes before finishing.",
         }),
         bm25: true,
         tools: createIrisWorkspaceToolsConfig(workspaceMutationBridge.hooks),

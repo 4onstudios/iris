@@ -344,6 +344,79 @@ type ExecutedToolResult = {
   toolCallId?: string;
 };
 
+type StreamStep = {
+  content?: Array<{
+    type?: string;
+    toolName?: string;
+    toolCallId?: string;
+    args?: Record<string, unknown>;
+    input?: Record<string, unknown>;
+    result?: unknown;
+    output?: unknown;
+    content?: unknown;
+    data?: unknown;
+  }>;
+  toolCalls?: unknown[];
+};
+
+const extractProcessedToolResults = (steps: StreamStep[]): ExecutedToolResult[] => {
+  const argsByCallId = new Map<string, Record<string, unknown>>();
+  const results: ExecutedToolResult[] = [];
+
+  for (const step of steps) {
+    for (const item of step.content || []) {
+      if (item.type === "tool-call" && item.toolCallId) {
+        argsByCallId.set(item.toolCallId, item.args || item.input || {});
+      }
+    }
+
+    for (const item of step.content || []) {
+      if (item.type !== "tool-result" || !item.toolName) continue;
+
+      const result =
+        item.result ?? item.output ?? item.content ?? item.data;
+      results.push({
+        name: item.toolName,
+        args:
+          (item.toolCallId ? argsByCallId.get(item.toolCallId) : undefined) ||
+          item.args ||
+          {},
+        result,
+        toolCallId: item.toolCallId,
+      });
+    }
+  }
+
+  return results;
+};
+
+const reconcileProcessedToolResults = (
+  streamed: ExecutedToolResult[],
+  processed: ExecutedToolResult[],
+): ExecutedToolResult[] => {
+  if (processed.length === 0) return streamed;
+
+  const processedByCallId = new Map(
+    processed
+      .filter((entry) => entry.toolCallId)
+      .map((entry) => [entry.toolCallId as string, entry]),
+  );
+  const merged = streamed.map((entry) =>
+    entry.toolCallId && processedByCallId.has(entry.toolCallId)
+      ? { ...entry, ...processedByCallId.get(entry.toolCallId)! }
+      : entry,
+  );
+  const streamedCallIds = new Set(streamed.map((entry) => entry.toolCallId).filter(Boolean));
+
+  for (const entry of processed) {
+    if (!entry.toolCallId || !streamedCallIds.has(entry.toolCallId)) {
+      merged.push(entry);
+    }
+  }
+
+  return merged;
+};
+
 type SuspendedToolCall = {
   name: string;
   toolCallId?: string;
@@ -2327,7 +2400,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         const streamedToolCalls = await streamResult.toolCalls;
         const streamSteps = await Promise.resolve(
           (streamResult as unknown as {
-            steps?: Promise<Array<{ toolCalls?: unknown[] }>>;
+            steps?: Promise<StreamStep[]>;
           }).steps,
         ).catch(() => undefined);
         const streamStepsUsed = Array.isArray(streamSteps) ? streamSteps.length : 0;
@@ -2379,9 +2452,16 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           return calls;
         }, []);
 
+        const processedStreamToolResults = Array.isArray(streamSteps)
+          ? extractProcessedToolResults(streamSteps)
+          : [];
+        const reconciledStreamToolResults = reconcileProcessedToolResults(
+          streamedExecutedToolResults,
+          processedStreamToolResults,
+        );
         const normalizedStreamLifecycle = normalizeToolLifecycle(
           [...streamedPendingToolCalls, ...mappedToolCalls],
-          streamedExecutedToolResults,
+          reconciledStreamToolResults,
         );
         const normalizedStreamToolCalls =
           normalizedStreamLifecycle.pendingToolCalls.map((call) => ({

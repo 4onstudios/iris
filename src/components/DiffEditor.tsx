@@ -1103,6 +1103,7 @@ const IrisDiffEditor = ({
                   language={mapLanguageFromPath(filePath)}
                   theme={monacoThemeName}
                   value={displayedModifiedContent}
+                  height="100%"
                   beforeMount={handleBeforeMount}
                   onMount={handleFileMount}
                   options={{
@@ -1120,6 +1121,7 @@ const IrisDiffEditor = ({
               ) : (
                 <MonacoReact.DiffEditor
                   key={`diff-editor-${filePath}-${viewMode}-${contentVersionRef.current}`}
+                  height="100%"
                   original={originalContent || ""}
                   modified={displayedModifiedContent}
                   language={mapLanguageFromPath(filePath)}

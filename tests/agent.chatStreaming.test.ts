@@ -417,6 +417,93 @@ describe("agent chat streaming", () => {
     }
   }, 30000);
 
+  it("returns processed AIRIS diff metadata instead of the raw streamed edit result", async () => {
+    const diffResult = {
+      success: true,
+      filePath: "/tmp/stream-diff/example.ts",
+      fileExisted: true,
+      oldContent: "export const value = 1;\n",
+      newContent: "export const value = 2;\n",
+      diff: "--- a/example.ts\n+++ b/example.ts\n@@ -1 +1 @@\n-export const value = 1;\n+export const value = 2;\n",
+      linesAdded: 1,
+      linesRemoved: 1,
+    };
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "editFile",
+              args: { path: "example.ts" },
+              toolCallId: "call_edit",
+            },
+          },
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "editFile",
+              args: { path: "example.ts" },
+              toolCallId: "call_edit",
+              result: "File edited successfully",
+            },
+          },
+        ]),
+        text: Promise.resolve("Updated the file."),
+        toolCalls: Promise.resolve([]),
+        steps: Promise.resolve([
+          {
+            toolCalls: [{ toolName: "editFile" }],
+            content: [
+              {
+                type: "tool-call",
+                toolName: "editFile",
+                toolCallId: "call_edit",
+                args: { path: "example.ts" },
+              },
+              {
+                type: "tool-result",
+                toolName: "editFile",
+                toolCallId: "call_edit",
+                result: diffResult,
+              },
+            ],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "edit the file",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-diff",
+        isTauri: false,
+        stream: true,
+      });
+      const doneChunk = response.body
+        .split("\n\n")
+        .find((chunk) => chunk.includes("event: done"));
+      const doneDataLine = (doneChunk || "")
+        .split("\n")
+        .find((line) => line.startsWith("data:"));
+      const donePayload = JSON.parse(String(doneDataLine).replace(/^data:\s*/, ""));
+
+      expect(donePayload.executedToolResults).toEqual([
+        expect.objectContaining({
+          name: "editFile",
+          toolCallId: "call_edit",
+          result: diffResult,
+        }),
+      ]);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
   it("does not mark maxStepsReached when only a final text step exceeds step count", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
       generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
