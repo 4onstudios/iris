@@ -49,7 +49,7 @@ export const handleAIConversationWithTools = async (
     };
   }
 
-  const completionTracker = new CompletionTracker(10);
+  const completionTracker = new CompletionTracker();
 
   const { conversationMessages, previousWasWaitingForInput } =
     buildConversationFromMessages(newMessages);

@@ -275,15 +275,6 @@ export class CompletionTracker {
    * @returns {object} {shouldForce, reason}
    */
   shouldForceCompletion(): ForceCompletionStatus {
-    // Force if max iterations reached
-    if (this.currentIteration >= this.maxIterations) {
-      return {
-        shouldForce: true,
-        reason: "max_iterations_reached",
-        message: `Maximum iterations (${this.maxIterations}) reached.`,
-      };
-    }
-
     // Force if too many consecutive errors
     if (this.consecutiveErrorsWithoutAction >= 3) {
       return {

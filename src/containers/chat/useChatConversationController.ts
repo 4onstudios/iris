@@ -841,7 +841,7 @@ export const useChatConversationController = ({
           buildQuestionKnowledgeContext,
           enabledSkillIds,
           contextStore: contextStoreRef.current,
-          completionTracker: new CompletionTracker(10),
+          completionTracker: new CompletionTracker(),
           onSendMessage,
           newMessages,
           pendingKeepUndoResumeRef,
