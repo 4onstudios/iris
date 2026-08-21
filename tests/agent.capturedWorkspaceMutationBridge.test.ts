@@ -59,4 +59,26 @@ describe("CapturedWorkspaceMutationBridge", () => {
       await fs.rm(basePath, { recursive: true, force: true });
     }
   });
+
+  it("clears captured results that have no stream tool id to drain", async () => {
+    const basePath = await fs.mkdtemp(path.join(os.tmpdir(), "iris-captured-bridge-"));
+    const bridge = new CapturedWorkspaceMutationBridge(basePath, async () => null);
+    const messageList = { updateToolInvocation: jest.fn() };
+
+    try {
+      await bridge.processToolResult({
+        toolName: "createDirectory",
+        toolCallId: "call-non-stream",
+        args: {},
+        result: { success: true },
+        messageList,
+      } as never);
+
+      bridge.clearProcessedResults();
+
+      expect(bridge.takeProcessedResults(["call-non-stream"])).toEqual([]);
+    } finally {
+      await fs.rm(basePath, { recursive: true, force: true });
+    }
+  });
 });

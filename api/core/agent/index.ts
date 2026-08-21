@@ -93,6 +93,7 @@ import {
 import { resolveOpenRouterModelSettings } from "./utils/openRouterModelSettings";
 import { ToolResultSafetyProcessor } from "./utils/toolResultSafetyProcessor";
 import { CapturedWorkspaceMutationBridge } from "./utils/capturedWorkspaceMutationBridge";
+import { isWorkspaceMutationPathAllowed } from "./utils/workspacePathGuard";
 
 export const createIrisWorkspaceToolsConfig = (hooks?: WorkspaceToolHooks) => ({
   ...(hooks ? { hooks } : {}),
@@ -1070,6 +1071,21 @@ export const createCodingAgent = async (
   // Wrap tools to ensure they use the correct workspace path
   const workspaceBasePath = workspacePath || process.cwd();
 
+  const rejectOutsideWorkspaceMutation = async (filePath: string) => {
+    if (isVirtualPath) {
+      return null;
+    }
+
+    if (await isWorkspaceMutationPathAllowed(workspaceBasePath, filePath)) {
+      return null;
+    }
+
+    return {
+      success: false as const,
+      error: "File path is outside the workspace boundary",
+    };
+  };
+
   const withPostEditValidation = async <TResult extends Record<string, unknown>>(
     result: TResult,
   ): Promise<TResult> => {
@@ -1096,14 +1112,20 @@ export const createCodingAgent = async (
     }),
   );
   const wrappedWriteFile = wrapTool(writeFileTool, async (p: Parameters<typeof writeFileTool.execute>[0]) =>
-    withPostEditValidation(
-      await writeFileTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
-    ),
+    {
+      const filePath = resolvePath(p.filePath);
+      const rejection = await rejectOutsideWorkspaceMutation(filePath);
+      if (rejection) return rejection;
+      return withPostEditValidation(await writeFileTool.execute({ ...p, filePath }));
+    },
   );
   const wrappedEditFile = wrapTool(editFileTool, async (p: Parameters<typeof editFileTool.execute>[0]) =>
-    withPostEditValidation(
-      await editFileTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
-    ),
+    {
+      const filePath = resolvePath(p.filePath);
+      const rejection = await rejectOutsideWorkspaceMutation(filePath);
+      if (rejection) return rejection;
+      return withPostEditValidation(await editFileTool.execute({ ...p, filePath }));
+    },
   );
   const wrappedDeleteFile = wrapTool(deleteFileTool, async (p: Parameters<typeof deleteFileTool.execute>[0]) =>
     deleteFileTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
@@ -1398,6 +1420,7 @@ export const createCodingAgent = async (
   return Object.assign(agent, {
     takeProcessedWorkspaceResults: (toolCallIds: string[]) =>
       workspaceMutationBridge.takeProcessedResults(toolCallIds),
+    clearProcessedWorkspaceResults: () => workspaceMutationBridge.clearProcessedResults(),
   });
 };
 

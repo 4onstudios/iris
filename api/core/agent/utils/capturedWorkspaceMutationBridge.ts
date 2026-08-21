@@ -29,6 +29,10 @@ export class CapturedWorkspaceMutationBridge extends WorkspaceMutationBridge {
     return results;
   }
 
+  clearProcessedResults(): void {
+    this.processedResults.clear();
+  }
+
   override async processToolResult(
     args: Parameters<WorkspaceMutationBridge["processToolResult"]>[0],
   ) {

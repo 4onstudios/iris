@@ -217,6 +217,7 @@ describe("agent chat streaming", () => {
         modelId: "gpt-4o-mini",
         workspaceRoot: "/tmp/stream-test-memory-scope",
         isTauri: false,
+        useMastraObservationalMemory: true,
         stream: true,
       });
 

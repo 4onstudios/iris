@@ -212,6 +212,7 @@ type GeneratedAgent = {
     toolCallId: string;
     result: Record<string, unknown>;
   }>;
+  clearProcessedWorkspaceResults?: () => void;
 };
 
 const IMAGE_EXT_TO_MIME: Record<string, string> = {
@@ -1465,10 +1466,13 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
         : `run_${randomUUID()}`;
     activeRunId = resolvedRunId;
     const mastraThreadId = chatSessionId || resolvedRunId;
-    const mastraMemoryScope = {
-      thread: mastraThreadId,
-      resource: `iris-chat:${mastraThreadId}`,
-    };
+    const mastraMemoryScope =
+      rawUseMastraObservationalMemory === true
+        ? {
+            thread: mastraThreadId,
+            resource: `iris-chat:${mastraThreadId}`,
+          }
+        : undefined;
     let lifecycleState: RunLifecycleState = "queued";
     let stopReason: RunStopReason = "none";
 
@@ -2658,12 +2662,17 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       });
     }
 
-    const result = await generateWithRetry(
-      agent,
-      modelInput,
-      generateOptions,
-      modelProfile.generateRetryAttempts,
-    );
+    let result: AgentGenerateResult;
+    try {
+      result = await generateWithRetry(
+        agent,
+        modelInput,
+        generateOptions,
+        modelProfile.generateRetryAttempts,
+      );
+    } finally {
+      agent.clearProcessedWorkspaceResults?.();
+    }
 
     if (await isCancelled()) {
       await transitionToCancelled("after_model_response");
@@ -3017,12 +3026,17 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           ...(mastraMemoryScope ? { memory: mastraMemoryScope } : {}),
         };
 
-        const autoFixResult = await generateWithRetry(
-          agent,
-          autoFixPrompt,
-          autoFixOptions,
-          modelProfile.reflectionRetryAttempts,
-        );
+        let autoFixResult: AgentGenerateResult;
+        try {
+          autoFixResult = await generateWithRetry(
+            agent,
+            autoFixPrompt,
+            autoFixOptions,
+            modelProfile.reflectionRetryAttempts,
+          );
+        } finally {
+          agent.clearProcessedWorkspaceResults?.();
+        }
 
         if (await isCancelled()) {
           await transitionToCancelled("after_reflection_response");
