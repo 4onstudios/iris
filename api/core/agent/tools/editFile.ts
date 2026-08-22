@@ -33,6 +33,18 @@ type EditFileErrorResult = {
 
 type EditFileResult = EditFileSuccessResult | EditFileErrorResult;
 
+const countOccurrences = (source: string, token: string): number => {
+  if (!token) return 0;
+  let count = 0;
+  let from = 0;
+  while (true) {
+    const index = source.indexOf(token, from);
+    if (index === -1) return count;
+    count += 1;
+    from = index + token.length;
+  }
+};
+
 /**
  * Tool for editing files by replacing content or specific lines
  * @param {Object} params - The parameters for editing a file
@@ -83,10 +95,19 @@ export async function editFile({
 
     // Mode 1: Replace by content matching
     if (oldContent !== undefined && newContent !== undefined) {
-      if (!currentContent.includes(oldContent)) {
+      const matches = countOccurrences(currentContent, oldContent);
+      if (matches === 0) {
         return {
           success: false,
           error: "Old content not found in file. Content must match exactly.",
+        };
+      }
+
+      if (matches > 1) {
+        return {
+          success: false,
+          error:
+            "Old content appears multiple times. Provide a unique anchor (for example line-based edit with matching oldContent).",
         };
       }
 
@@ -110,6 +131,25 @@ export async function editFile({
         return {
           success: false,
           error: `End line ${end} is invalid`,
+        };
+      }
+
+      const selectedLines = lines.slice(startLine - 1, end);
+      const selectedContent = selectedLines.join("\n");
+
+      if (oldContent === undefined) {
+        return {
+          success: false,
+          error:
+            "Line-based edits require oldContent to match the current line range exactly.",
+        };
+      }
+
+      if (selectedContent !== oldContent) {
+        return {
+          success: false,
+          error:
+            "Line range content does not match oldContent. Re-read the file and retry with current content.",
         };
       }
 
@@ -162,13 +202,16 @@ export async function editFile({
  * Tool metadata for agent system
  */
 export const editFileTool = {
-  description: "Edit a file by replacing content or specific line ranges",
+  description:
+    "Edit a file by replacing uniquely matched content or a line range anchored by exact oldContent",
   parameters: z.object({
     filePath: z.string().describe("The path to the file to edit"),
     oldContent: z
       .string()
       .optional()
-      .describe("The old content to replace (must match exactly)"),
+      .describe(
+        "The current file content to replace or the exact current content of the target line range",
+      ),
     newContent: z
       .string()
       .optional()
@@ -184,7 +227,9 @@ export const editFileTool = {
     lineContent: z
       .string()
       .optional()
-      .describe("New content for the line range"),
+      .describe(
+        "New content for the line range (requires oldContent to match the current range)",
+      ),
     encoding: z
       .enum(["utf8", "ascii", "base64", "binary", "hex"])
       .default("utf8")

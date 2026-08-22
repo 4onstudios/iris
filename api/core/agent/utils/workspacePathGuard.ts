@@ -1,6 +1,11 @@
 import fs from "fs/promises";
 import path from "path";
 
+type WorkspaceMutationRejection = {
+  success: false;
+  error: string;
+};
+
 const isPathWithin = (basePath: string, targetPath: string): boolean => {
   const relative = path.relative(basePath, targetPath);
   return !(
@@ -71,4 +76,32 @@ export const isWorkspaceMutationPathAllowed = async (
   }
 
   return false;
+};
+
+export const rejectUnsafeWorkspaceMutation = async (
+  workspaceBasePath: string,
+  isVirtualWorkspace: boolean,
+  filePaths: string[],
+): Promise<WorkspaceMutationRejection | null> => {
+  if (isVirtualWorkspace) {
+    return {
+      success: false,
+      error:
+        "Server-side filesystem mutations are disabled for virtual workspaces",
+    };
+  }
+
+  const allowed = await Promise.all(
+    filePaths.map((filePath) =>
+      isWorkspaceMutationPathAllowed(workspaceBasePath, filePath),
+    ),
+  );
+  if (allowed.every(Boolean)) {
+    return null;
+  }
+
+  return {
+    success: false,
+    error: "File path is outside the workspace boundary",
+  };
 };

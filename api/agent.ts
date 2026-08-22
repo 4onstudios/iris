@@ -2785,10 +2785,11 @@ _You have discovered the following in earlier interactions. Use this to avoid re
               );
               console.log("  Tool result value:", toolResult);
               console.log("  Tool args:", args);
+              const safeToolResult = redactToolResult(toolResult).result;
               executedToolResults.push({
                 name: item.toolName,
                 args: args,
-                result: toolResult,
+                result: safeToolResult,
                 toolCallId: item.toolCallId,
               });
             }
@@ -3149,10 +3150,12 @@ _You have discovered the following in earlier interactions. Use this to avoid re
                   toolResult = item.data;
                 }
 
+                const safeToolResult = redactToolResult(toolResult).result;
+
                 autoFixExecutedToolResults.push({
                   name: item.toolName,
                   args,
-                  result: toolResult,
+                  result: safeToolResult,
                   toolCallId: item.toolCallId,
                 });
               }

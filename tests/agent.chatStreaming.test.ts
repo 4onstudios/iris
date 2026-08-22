@@ -831,6 +831,66 @@ describe("agent chat streaming", () => {
     }
   });
 
+  it("redacts rich mutation results in non-stream responses", async () => {
+    const oldSecret = "sk-abcdefghijklmnopqrstuvwxyz123456";
+    const newSecret = "sk-zyxwvutsrqponmlkjihgfedcba654321";
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({
+        text: "Updated the file",
+        steps: [
+          {
+            content: [
+              {
+                type: "tool-call",
+                toolName: "editFile",
+                toolCallId: "call_non_stream_edit",
+                args: { filePath: "src/config.ts" },
+              },
+              {
+                type: "tool-result",
+                toolName: "editFile",
+                toolCallId: "call_non_stream_edit",
+                result: {
+                  success: true,
+                  oldContent: `export const token = "${oldSecret}";\n`,
+                  newContent: `export const token = "${newSecret}";\n`,
+                  diff: `-${oldSecret}\n+${newSecret}`,
+                },
+              },
+            ],
+            toolCalls: [{ toolName: "editFile" }],
+          },
+        ],
+        toolCalls: [],
+      })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([]),
+        text: Promise.resolve(""),
+        toolCalls: Promise.resolve([]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "update config",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/non-stream-redaction",
+        isTauri: false,
+        stream: false,
+      });
+
+      expect(response.status).toBe(200);
+      const serialized = JSON.stringify(response.body);
+      expect(serialized).not.toContain(oldSecret);
+      expect(serialized).not.toContain(newSecret);
+      expect(serialized).toContain("[REDACTED:openai_key]");
+    } finally {
+      await stopServer(server);
+    }
+  });
+
   it("sends multimodal input when image context is provided", async () => {
     const generateMock = jest.fn<
       Promise<{ text: string; steps: []; toolCalls: [] }>,

@@ -1,7 +1,10 @@
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
-import { isWorkspaceMutationPathAllowed } from "../api/core/agent/utils/workspacePathGuard";
+import {
+  isWorkspaceMutationPathAllowed,
+  rejectUnsafeWorkspaceMutation,
+} from "../api/core/agent/utils/workspacePathGuard";
 
 describe("workspace mutation path guard", () => {
   let workspacePath: string;
@@ -57,4 +60,17 @@ describe("workspace mutation path guard", () => {
       ),
     ).toBe(false);
   });
+
+  it.each(["/etc/iris-test", "../../outside.txt"])(
+    "rejects server-side mutation %s for virtual workspaces",
+    async (filePath) => {
+      await expect(
+        rejectUnsafeWorkspaceMutation("/workspace/project", true, [filePath]),
+      ).resolves.toEqual({
+        success: false,
+        error:
+          "Server-side filesystem mutations are disabled for virtual workspaces",
+      });
+    },
+  );
 });

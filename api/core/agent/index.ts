@@ -93,7 +93,7 @@ import {
 import { resolveOpenRouterModelSettings } from "./utils/openRouterModelSettings";
 import { ToolResultSafetyProcessor } from "./utils/toolResultSafetyProcessor";
 import { CapturedWorkspaceMutationBridge } from "./utils/capturedWorkspaceMutationBridge";
-import { isWorkspaceMutationPathAllowed } from "./utils/workspacePathGuard";
+import { rejectUnsafeWorkspaceMutation } from "./utils/workspacePathGuard";
 
 export const createIrisWorkspaceToolsConfig = (hooks?: WorkspaceToolHooks) => ({
   ...(hooks ? { hooks } : {}),
@@ -1072,25 +1072,12 @@ export const createCodingAgent = async (
   // Wrap tools to ensure they use the correct workspace path
   const workspaceBasePath = workspacePath || process.cwd();
 
-  const rejectOutsideWorkspaceMutation = async (...filePaths: string[]) => {
-    if (isVirtualPath) {
-      return null;
-    }
-
-    const allowed = await Promise.all(
-      filePaths.map((filePath) =>
-        isWorkspaceMutationPathAllowed(workspaceBasePath, filePath),
-      ),
+  const rejectOutsideWorkspaceMutation = (...filePaths: string[]) =>
+    rejectUnsafeWorkspaceMutation(
+      workspaceBasePath,
+      Boolean(isVirtualPath),
+      filePaths,
     );
-    if (allowed.every(Boolean)) {
-      return null;
-    }
-
-    return {
-      success: false as const,
-      error: "File path is outside the workspace boundary",
-    };
-  };
 
   const withPostEditValidation = async <TResult extends Record<string, unknown>>(
     result: TResult,
