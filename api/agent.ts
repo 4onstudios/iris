@@ -31,6 +31,7 @@ import {
   normalizeToolLifecycle,
   type PendingToolCall,
 } from "./core/agent/utils/toolLifecycle";
+import { redactToolResult } from "./core/agent/utils/toolResultSafetyProcessor";
 import { serializeToolResultsForContinuation } from "./core/containers/chat/toolResultSerialization";
 import {
   createDefaultAgentRegistry,
@@ -208,6 +209,11 @@ type GeneratedAgent = {
       maxRuns?: number;
     },
   ) => Promise<unknown>;
+  takeProcessedWorkspaceResults?: (generationId: string, toolCallIds: string[]) => Array<{
+    toolCallId: string;
+    result: Record<string, unknown>;
+  }>;
+  clearProcessedWorkspaceResults?: (generationId: string) => void;
 };
 
 const IMAGE_EXT_TO_MIME: Record<string, string> = {
@@ -344,6 +350,95 @@ type ExecutedToolResult = {
   toolCallId?: string;
 };
 
+type StreamStep = {
+  content?: Array<{
+    type?: string;
+    toolName?: string;
+    toolCallId?: string;
+    args?: Record<string, unknown>;
+    input?: Record<string, unknown>;
+    result?: unknown;
+    output?: unknown;
+    content?: unknown;
+    data?: unknown;
+  }>;
+  toolCalls?: unknown[];
+};
+
+const unwrapProcessedToolResult = (result: unknown): unknown => {
+  let current = result;
+
+  while (
+    current &&
+    typeof current === "object" &&
+    "value" in current &&
+    typeof (current as { type?: unknown }).type === "string"
+  ) {
+    current = (current as { value: unknown }).value;
+  }
+
+  return current;
+};
+
+const extractProcessedToolResults = (steps: StreamStep[]): ExecutedToolResult[] => {
+  const argsByCallId = new Map<string, Record<string, unknown>>();
+  const results: ExecutedToolResult[] = [];
+
+  for (const step of steps) {
+    for (const item of step.content || []) {
+      if (item.type === "tool-call" && item.toolCallId) {
+        argsByCallId.set(item.toolCallId, item.args || item.input || {});
+      }
+    }
+
+    for (const item of step.content || []) {
+      if (item.type !== "tool-result" || !item.toolName) continue;
+
+      const result = unwrapProcessedToolResult(
+        item.result ?? item.output ?? item.content ?? item.data,
+      );
+      results.push({
+        name: item.toolName,
+        args:
+          (item.toolCallId ? argsByCallId.get(item.toolCallId) : undefined) ||
+          item.args ||
+          {},
+        result: redactToolResult(result).result,
+        toolCallId: item.toolCallId,
+      });
+    }
+  }
+
+  return results;
+};
+
+const reconcileProcessedToolResults = (
+  streamed: ExecutedToolResult[],
+  processed: ExecutedToolResult[],
+): ExecutedToolResult[] => {
+  if (processed.length === 0) return streamed;
+
+  const processedByCallId = new Map(
+    processed
+      .filter((entry) => entry.toolCallId)
+      .map((entry) => [entry.toolCallId as string, entry]),
+  );
+  const merged = streamed.map((entry) =>
+    entry.toolCallId && processedByCallId.has(entry.toolCallId)
+      ? { ...entry, ...processedByCallId.get(entry.toolCallId)! }
+      : entry,
+  );
+  const streamedCallIds = new Set(streamed.map((entry) => entry.toolCallId).filter(Boolean));
+
+  for (const entry of processed) {
+    if (!entry.toolCallId || !streamedCallIds.has(entry.toolCallId)) {
+      merged.push(entry);
+    }
+  }
+
+  return merged;
+};
+
 type SuspendedToolCall = {
   name: string;
   toolCallId?: string;
@@ -381,7 +476,6 @@ type ModelExecutionProfile = {
   reflectionRetryAttempts: number;
   reflectionMaxSteps: number;
   maxStepsCapDesktop: number;
-  maxStepsCapWeb: number;
   // Upper bound on completion tokens per model call. Leaving this unset makes
   // providers (e.g. OpenRouter) default to the model's maximum context, which
   // can exceed a low credit budget and trigger 402 errors.
@@ -734,7 +828,10 @@ async function getOrCreateAgent(
       createCodingAgent(modelId, workspacePath, {
         mcpServers,
         terminalAutoApproveRules,
-        enableMemory: true,
+        // Non-observational requests already include the bounded conversation
+        // history in the prompt. Enabling Mastra memory there would replay it
+        // a second time and can exceed provider context windows.
+        enableMemory: useMastraObservationalMemory === true,
         goalMaxRuns: 12,
         useMastraObservationalMemory,
         observationalMemorySettings,
@@ -1061,7 +1158,6 @@ const getModelExecutionProfile = (modelId: string): ModelExecutionProfile => {
     reflectionRetryAttempts: 2,
     reflectionMaxSteps: 8,
     maxStepsCapDesktop: 50,
-    maxStepsCapWeb: 3,
     maxOutputTokens: 8192,
   };
 
@@ -1369,12 +1465,16 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       typeof runId === "string" && runId.trim().length > 0
         ? runId.trim()
         : `run_${randomUUID()}`;
+    const workspaceMutationGenerationId = randomUUID();
     activeRunId = resolvedRunId;
     const mastraThreadId = chatSessionId || resolvedRunId;
-    const mastraMemoryScope = {
-      thread: mastraThreadId,
-      resource: `iris-chat:${mastraThreadId}`,
-    };
+    const mastraMemoryScope =
+      rawUseMastraObservationalMemory === true
+        ? {
+            thread: mastraThreadId,
+            resource: `iris-chat:${mastraThreadId}`,
+          }
+        : undefined;
     let lifecycleState: RunLifecycleState = "queued";
     let stopReason: RunStopReason = "none";
 
@@ -1982,35 +2082,44 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       ),
     );
 
+    const toolCallBudget = { limit: maxToolCalls, admitted: 0 };
+    const stopWhenToolBudgetReached = ({
+      steps,
+    }: {
+      steps: Array<{ toolCalls?: unknown[] }>;
+    }) =>
+      toolCallBudget.admitted >= maxToolCalls ||
+      steps.reduce(
+        (total, step) => total + (Array.isArray(step.toolCalls) ? step.toolCalls.length : 0),
+        0,
+      ) >= maxToolCalls;
+    const agentRequestContext = createAgentRequestContext(
+      enabledSkills,
+      {
+        workspaceMutationGenerationId,
+        toolCallBudget,
+        workspaceRoot: workspacePath,
+        isWebWorkspace,
+        gitDetected,
+        modelId,
+        contextFilesMeta: safeFilesInContext.map((file) => ({
+          name: typeof file?.name === "string" ? file.name : undefined,
+          path: typeof file?.path === "string" ? file.path : undefined,
+          type: typeof file?.type === "string" ? file.type : undefined,
+          size: typeof file?.size === "number" ? file.size : undefined,
+          isImage: isLikelyImageFile(file),
+        })),
+        multimodalImageCount: multimodalImageParts.length,
+      },
+    );
     const generateOptions = {
       maxSteps: maxSteps,
       maxOutputTokens,
       ...(mastraMemoryScope ? { memory: mastraMemoryScope } : {}),
       toolChoice: "auto" as "auto" | "none" | "required",
       toolCallConcurrency: 1,
-      stopWhen: ({ steps }: { steps: Array<{ toolCalls?: unknown[] }> }) =>
-        steps.reduce(
-          (total, step) => total + (Array.isArray(step.toolCalls) ? step.toolCalls.length : 0),
-          0,
-        ) >= maxToolCalls,
-      requestContext: createAgentRequestContext(
-        enabledSkills,
-        {
-          toolCallBudget: { limit: maxToolCalls, admitted: 0 },
-          workspaceRoot: workspacePath,
-          isWebWorkspace,
-          gitDetected,
-          modelId,
-          contextFilesMeta: safeFilesInContext.map((file) => ({
-            name: typeof file?.name === "string" ? file.name : undefined,
-            path: typeof file?.path === "string" ? file.path : undefined,
-            type: typeof file?.type === "string" ? file.type : undefined,
-            size: typeof file?.size === "number" ? file.size : undefined,
-            isImage: isLikelyImageFile(file),
-          })),
-          multimodalImageCount: multimodalImageParts.length,
-        },
-      ),
+      stopWhen: stopWhenToolBudgetReached,
+      requestContext: agentRequestContext,
     };
 
     if (isSynthesisOnlyContinuation) {
@@ -2243,11 +2352,22 @@ _You have discovered the following in earlier interactions. Use this to avoid re
               chunk.payload?.output ??
               chunk.payload?.content ??
               chunk.payload?.data;
+            const safeToolResult = redactToolResult(toolResult).result;
+
+            console.log("[DIFF-TRACE] API raw tool result", {
+              toolName,
+              toolCallId: chunk.payload?.toolCallId,
+              resultType: typeof toolResult,
+              resultKeys:
+                toolResult && typeof toolResult === "object"
+                  ? Object.keys(toolResult as Record<string, unknown>)
+                  : [],
+            });
 
             streamedExecutedToolResults.push({
               name: toolName,
               args: (chunk.payload?.args as Record<string, unknown>) || {},
-              result: toolResult,
+              result: safeToolResult,
               toolCallId:
                 typeof chunk.payload?.toolCallId === "string"
                   ? (chunk.payload.toolCallId as string)
@@ -2257,12 +2377,12 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             writeEvent("tool_result", {
               name: toolName,
               args: (chunk.payload?.args as Record<string, unknown>) || {},
-              result: toolResult,
+              result: safeToolResult,
               toolCallId:
                 typeof chunk.payload?.toolCallId === "string"
                   ? (chunk.payload.toolCallId as string)
                   : undefined,
-              status: resolveToolExecutionStatus(toolResult),
+              status: resolveToolExecutionStatus(safeToolResult),
             });
 
             void safePersistRunLifecycleEvent({
@@ -2276,7 +2396,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
                   typeof chunk.payload?.toolCallId === "string"
                     ? (chunk.payload.toolCallId as string)
                     : undefined,
-                status: resolveToolExecutionStatus(toolResult),
+                status: resolveToolExecutionStatus(safeToolResult),
               },
             });
 
@@ -2327,7 +2447,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         const streamedToolCalls = await streamResult.toolCalls;
         const streamSteps = await Promise.resolve(
           (streamResult as unknown as {
-            steps?: Promise<Array<{ toolCalls?: unknown[] }>>;
+            steps?: Promise<StreamStep[]>;
           }).steps,
         ).catch(() => undefined);
         const streamStepsUsed = Array.isArray(streamSteps) ? streamSteps.length : 0;
@@ -2379,9 +2499,43 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           return calls;
         }, []);
 
+        const processedStreamToolResults = Array.isArray(streamSteps)
+          ? extractProcessedToolResults(streamSteps)
+          : [];
+        const toolResultMetadata = new Map(
+          [...streamedExecutedToolResults, ...processedStreamToolResults]
+            .filter((entry) => entry.toolCallId)
+            .map((entry) => [entry.toolCallId as string, entry]),
+        );
+        const bridgedStreamToolResults = agent.takeProcessedWorkspaceResults?.(
+          workspaceMutationGenerationId,
+          Array.from(toolResultMetadata.keys()),
+        ).map(({ toolCallId, result }) => {
+          const metadata = toolResultMetadata.get(toolCallId);
+          return {
+            name: metadata?.name || "workspaceMutation",
+            args: metadata?.args || {},
+            toolCallId,
+            result,
+          };
+        }) || [];
+        const reconciledStreamToolResults = reconcileProcessedToolResults(
+          streamedExecutedToolResults,
+          [...processedStreamToolResults, ...bridgedStreamToolResults],
+        );
+        console.log("[DIFF-TRACE] API reconciled tool results", {
+          rawCount: streamedExecutedToolResults.length,
+          processedCount: processedStreamToolResults.length,
+          bridgedCount: bridgedStreamToolResults.length,
+          resultKeys: reconciledStreamToolResults.map((entry) =>
+            entry.result && typeof entry.result === "object"
+              ? Object.keys(entry.result as Record<string, unknown>)
+              : [],
+          ),
+        });
         const normalizedStreamLifecycle = normalizeToolLifecycle(
           [...streamedPendingToolCalls, ...mappedToolCalls],
-          streamedExecutedToolResults,
+          reconciledStreamToolResults,
         );
         const normalizedStreamToolCalls =
           normalizedStreamLifecycle.pendingToolCalls.map((call) => ({
@@ -2501,6 +2655,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         stopKeepAlive();
         res.end();
         return;
+      } finally {
+        agent.clearProcessedWorkspaceResults?.(workspaceMutationGenerationId);
       }
     }
 
@@ -2521,12 +2677,17 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       });
     }
 
-    const result = await generateWithRetry(
-      agent,
-      modelInput,
-      generateOptions,
-      modelProfile.generateRetryAttempts,
-    );
+    let result: AgentGenerateResult;
+    try {
+      result = await generateWithRetry(
+        agent,
+        modelInput,
+        generateOptions,
+        modelProfile.generateRetryAttempts,
+      );
+    } finally {
+      agent.clearProcessedWorkspaceResults?.(workspaceMutationGenerationId);
+    }
 
     if (await isCancelled()) {
       await transitionToCancelled("after_model_response");
@@ -2624,10 +2785,11 @@ _You have discovered the following in earlier interactions. Use this to avoid re
               );
               console.log("  Tool result value:", toolResult);
               console.log("  Tool args:", args);
+              const safeToolResult = redactToolResult(toolResult).result;
               executedToolResults.push({
                 name: item.toolName,
                 args: args,
-                result: toolResult,
+                result: safeToolResult,
                 toolCallId: item.toolCallId,
               });
             }
@@ -2783,6 +2945,15 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     let autoFixFailureCount = 0;
     let reflectionAttemptCount = 0;
     let reflectionStopReason: ReflectionStopReason = "none";
+    const countResultToolCalls = (generationResult: AgentGenerateResult): number =>
+      generationResult.steps?.reduce(
+        (total, step) => total + (Array.isArray(step.toolCalls) ? step.toolCalls.length : 0),
+        0,
+      ) ?? generationResult.toolCalls?.length ?? 0;
+    let cumulativeToolCallsUsed = Math.max(
+      toolCallBudget.admitted,
+      countResultToolCalls(result),
+    );
 
     // Bounded reflection loop: target failed validation/tool execution with explicit retry context.
     if (
@@ -2815,6 +2986,12 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
         if (detectedFailureCount === 0) {
           reflectionStopReason = "resolved";
+          break;
+        }
+
+        const remainingToolCalls = maxToolCalls - cumulativeToolCallsUsed;
+        if (remainingToolCalls <= 0) {
+          reflectionStopReason = "max_attempts";
           break;
         }
 
@@ -2875,16 +3052,33 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         }Requirements:\n- Focus only on the listed failures.\n- If patch/tool matching failed, retry with tighter file targeting and explicit paths.\n- Keep edits minimal and reversible.\n- Stop after this repair pass.`;
 
         const autoFixOptions = {
-          maxSteps: Math.max(1, Math.min(modelProfile.reflectionMaxSteps, maxSteps)),
+          maxSteps: Math.min(modelProfile.reflectionMaxSteps, remainingToolCalls),
           maxOutputTokens,
           ...(mastraMemoryScope ? { memory: mastraMemoryScope } : {}),
+          toolChoice: "auto" as const,
+          toolCallConcurrency: 1,
+          stopWhen: stopWhenToolBudgetReached,
+          requestContext: agentRequestContext,
         };
 
-        const autoFixResult = await generateWithRetry(
-          agent,
-          autoFixPrompt,
-          autoFixOptions,
-          modelProfile.reflectionRetryAttempts,
+        let autoFixResult: AgentGenerateResult;
+        const admittedBeforeReflection = toolCallBudget.admitted;
+        try {
+          autoFixResult = await generateWithRetry(
+            agent,
+            autoFixPrompt,
+            autoFixOptions,
+            modelProfile.reflectionRetryAttempts,
+          );
+        } finally {
+          agent.clearProcessedWorkspaceResults?.(workspaceMutationGenerationId);
+        }
+        cumulativeToolCallsUsed = Math.max(
+          cumulativeToolCallsUsed,
+          toolCallBudget.admitted,
+          admittedBeforeReflection === toolCallBudget.admitted
+            ? cumulativeToolCallsUsed + countResultToolCalls(autoFixResult)
+            : 0,
         );
 
         if (await isCancelled()) {
@@ -2956,10 +3150,16 @@ _You have discovered the following in earlier interactions. Use this to avoid re
                   toolResult = item.data;
                 }
 
+                const safeToolResult = redactToolResult(toolResult).result;
+                const safeArgs = redactToolResult(args).result as Record<
+                  string,
+                  unknown
+                >;
+
                 autoFixExecutedToolResults.push({
                   name: item.toolName,
-                  args,
-                  result: toolResult,
+                  args: safeArgs,
+                  result: safeToolResult,
                   toolCallId: item.toolCallId,
                 });
               }
@@ -3191,15 +3391,12 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       });
     }
 
-    const toolCallsUsed = result.steps?.reduce(
-      (total, step) => total + (Array.isArray(step.toolCalls) ? step.toolCalls.length : 0),
-      0,
-    ) ?? normalizedToolCalls.length + normalizedExecutedToolResults.length;
+    const toolCallsUsed = Math.max(
+      cumulativeToolCallsUsed,
+      normalizedToolCalls.length + normalizedExecutedToolResults.length,
+    );
 
-    // Tool-call budget should only be considered exhausted when we still
-    // have pending tool calls to execute.
-    const maxStepsReached =
-      toolCallsUsed >= maxToolCalls && normalizedToolCalls.length > 0;
+    const maxStepsReached = toolCallsUsed >= maxToolCalls;
 
     let completionState: RunLifecycleState = "succeeded";
     let completionStopReason: RunStopReason = "completed";

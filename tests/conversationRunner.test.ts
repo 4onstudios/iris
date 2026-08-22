@@ -612,4 +612,113 @@ describe("runConversationLoop", () => {
       "Do not plan more searches, promise to continue, or describe tool calls you would make.",
     );
   });
+
+  it("requests synthesis when the tool budget is reached without streamed results", async () => {
+    (global.fetch as jest.Mock)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: { get: jest.fn(() => "application/json") },
+        json: jest.fn().mockResolvedValue({
+          success: true,
+          response: "",
+          toolCalls: [],
+          executedToolResults: [],
+          maxStepsReached: true,
+          stepsUsed: 10,
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: { get: jest.fn(() => "application/json") },
+        json: jest.fn().mockResolvedValue({
+          success: true,
+          response: "Final answer after the tool budget was reached.",
+          toolCalls: [],
+          executedToolResults: [],
+          maxStepsReached: false,
+          stepsUsed: 1,
+        }),
+      });
+
+    const { params } = createParams();
+    const result = await runConversationLoop(params as any);
+
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({
+      success: true,
+      response: "Final answer after the tool budget was reached.",
+    });
+  });
+
+  it("shares the max tool-call budget across continuation requests", async () => {
+    localStorage.setItem("settings.agentMaxSteps", "3");
+    (global.fetch as jest.Mock)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: { get: jest.fn(() => "application/json") },
+        json: jest.fn().mockResolvedValue({
+          success: true,
+          response: "",
+          toolCalls: [],
+          executedToolResults: [
+            { name: "readFile", result: { success: true } },
+            { name: "grepSearch", result: { success: true } },
+          ],
+          toolCallsUsed: 2,
+          maxStepsReached: false,
+          streamRecovery: "partial-recovered",
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: { get: jest.fn(() => "application/json") },
+        json: jest.fn().mockResolvedValue({
+          success: true,
+          response: "",
+          toolCalls: [],
+          executedToolResults: [
+            { name: "readFile", result: { success: true } },
+          ],
+          toolCallsUsed: 1,
+          maxStepsReached: false,
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: { get: jest.fn(() => "application/json") },
+        json: jest.fn().mockResolvedValue({
+          success: true,
+          response: "Final answer within the shared budget.",
+          toolCalls: [],
+          executedToolResults: [],
+          toolCallsUsed: 0,
+          maxStepsReached: false,
+        }),
+      });
+
+    try {
+      const { params } = createParams();
+      const result = await runConversationLoop(params as any);
+
+      expect(global.fetch).toHaveBeenCalledTimes(3);
+      const requestBodies = (global.fetch as jest.Mock).mock.calls.map((call) =>
+        JSON.parse(String(call?.[1]?.body || "{}")),
+      );
+      expect(requestBodies.map((body) => body.maxSteps)).toEqual([3, 1, 1]);
+      expect(requestBodies[2].conversationHistory.at(-1)).toMatchObject({
+        continuationType: "final_synthesis",
+      });
+      expect(result).toMatchObject({
+        success: true,
+        response: "Final answer within the shared budget.",
+      });
+    } finally {
+      localStorage.removeItem("settings.agentMaxSteps");
+    }
+  });
 });

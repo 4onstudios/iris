@@ -1605,10 +1605,24 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       lastMessage.isUserSubmitted === false &&
       lastMessage?.toolResults
     ) {
+      console.log("[DIFF-TRACE] assistant tool results received", {
+        messageId: lastMessage.id,
+        count: lastMessage.toolResults.length,
+      });
       const fileChangesMap = new Map<string, FileChange>();
-      lastMessage.toolResults.forEach(({ result }: AnyRecord) => {
+      lastMessage.toolResults.forEach(({ result, name, tool }: AnyRecord) => {
         const resolvedResult = getToolResultValue(result);
         if (!isFileMutationDiffPayload(resolvedResult)) {
+          console.warn("[DIFF-TRACE] tool result rejected as diff payload", {
+            tool: name || tool,
+            keys: Object.keys(resolvedResult),
+            hasSuccess: resolvedResult.success === true,
+            filePath: typeof resolvedResult.filePath === "string",
+            hasContents:
+              typeof resolvedResult.oldContent === "string" &&
+              typeof resolvedResult.newContent === "string",
+            hasDiff: typeof resolvedResult.diff === "string" && resolvedResult.diff.length > 0,
+          });
           return;
         }
 
@@ -1637,6 +1651,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
       const changes = Array.from(fileChangesMap.values());
       if (changes.length > 0) {
+        console.log("[DIFF-TRACE] mutation payload accepted", {
+          files: changes.map((change) => change.filePath),
+          count: changes.length,
+        });
         setFileEntryStates((prev) => {
           const next = { ...prev };
           changes.forEach((change) => {
@@ -1663,6 +1681,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         changes.forEach((change) => {
           const diffKey = `${change.filePath}-${hashString(change.diff || "")}`;
           if (!globalOpenedDiffs.has(diffKey)) {
+            console.log("[DIFF-TRACE] dispatching openDiffTab", {
+              filePath: change.filePath,
+              diffLength: change.diff.length,
+              diffKey,
+            });
             openDiffTab({
               filePath: change.filePath,
               diffContent: change.diff,
@@ -1676,6 +1699,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   ? currentFile.content
                   : undefined,
               fileExisted: change.fileExisted !== false,
+              diffKey,
+            });
+          } else {
+            console.warn("[DIFF-TRACE] openDiffTab skipped as duplicate", {
+              filePath: change.filePath,
               diffKey,
             });
           }

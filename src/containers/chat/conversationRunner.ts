@@ -24,8 +24,6 @@ import {
   extractToolResultsFromConversation,
 } from "./conversationHelpers";
 import {
-  buildForcedLoopStopResponse,
-  getToolResultLoopState,
   isAssistantAskingForChoice,
   shouldOverrideEmptyToolResponseToClarification,
   shouldRetryEmptyPostToolResponse,
@@ -460,20 +458,17 @@ export async function runConversationLoop<T extends AnyRecord>({
   clearPendingFromKeys,
 }: RunConversationLoopParams<T>): Promise<AnyRecord> {
   let continueLoop = true;
-  let iterationCount = 0;
-  const maxIterations = 10;
-  let toolResultIterations = 0;
   let emptyPostToolResponseRetries = 0;
   let streamRecoveryContinuationAttempts = 0;
   let maxStepsSynthesisAttempts = 0;
   let lastAIResponse = "";
   let latestUsage: AnyRecord | undefined;
   const allExecutedToolResults: ChatToolResult[] = [];
+  let totalToolCallsUsed = 0;
   let activeRunId: string | null = null;
   let replayAfterSequenceCursor = 0;
 
-  while (continueLoop && iterationCount < maxIterations) {
-    iterationCount++;
+  while (continueLoop) {
     const iterationStatus = completionTracker.incrementIteration();
     console.log(
       `\n🔄 Iteration ${iterationStatus.current}/${iterationStatus.max} (${iterationStatus.remaining} remaining)`,
@@ -696,6 +691,10 @@ export async function runConversationLoop<T extends AnyRecord>({
       } catch (err) {
         console.warn("Could not load agentMaxSteps setting:", err);
       }
+
+      const maxToolCalls = Math.max(1, Math.min(100, Math.floor(maxSteps)));
+      const remainingToolCalls = Math.max(0, maxToolCalls - totalToolCallsUsed);
+      maxSteps = maxStepsSynthesisAttempts > 0 ? 1 : Math.max(1, remainingToolCalls);
 
       const requestPayload = {
         message: conversationMessages[conversationMessages.length - 1].content,
@@ -996,8 +995,17 @@ export async function runConversationLoop<T extends AnyRecord>({
         maxStepsReached,
         stepsUsed,
         maxStepsLimit,
+        toolCallsUsed,
       } = normalizeAgentResponsePayload(response.data, maxSteps);
       const normalizedExecutedToolResults = normalizeAndDedupeToolResults(executedToolResults);
+      const currentTurnToolCallsUsed =
+        toolCallsUsed ?? normalizedExecutedToolResults.length;
+      totalToolCallsUsed = Math.min(
+        maxToolCalls,
+        totalToolCallsUsed + currentTurnToolCallsUsed,
+      );
+      const aggregateToolBudgetReached =
+        maxStepsSynthesisAttempts === 0 && totalToolCallsUsed >= maxToolCalls;
       emitWorkspaceMutations(
         getSuccessfulWorkspaceMutations(normalizedExecutedToolResults),
         workspaceRoot,
@@ -1031,6 +1039,7 @@ export async function runConversationLoop<T extends AnyRecord>({
       console.log("⏸️ Suspended tools:", suspendedTools?.length || 0);
       console.log("🔧 Executed Tool Results:", executedToolResults?.length || 0);
       console.log(`📊 Steps: ${stepsUsed}/${maxStepsLimit} - Max reached: ${maxStepsReached}`);
+      console.log(`🔧 Tool calls: ${totalToolCallsUsed}/${maxToolCalls}`);
 
       if (usedLiveSseRendering) {
         setMessages((prev) => {
@@ -1163,14 +1172,14 @@ export async function runConversationLoop<T extends AnyRecord>({
         );
       }
 
-      if (maxStepsReached && normalizedExecutedToolResults.length > 0) {
+      if (maxStepsReached || aggregateToolBudgetReached) {
         console.log("⚠️ Agent exploration budget reached");
 
         if (aiResponse && aiResponse.trim().length > 0) {
           lastAIResponse = aiResponse;
         }
 
-        if (maxStepsSynthesisAttempts < 1 && allExecutedToolResults.length > 0) {
+        if (maxStepsSynthesisAttempts < 1) {
           maxStepsSynthesisAttempts += 1;
           conversationMessages.push({
             role: "assistant",
@@ -1407,52 +1416,6 @@ export async function runConversationLoop<T extends AnyRecord>({
         };
       }
 
-      if (previousHadToolResults) {
-        const toolResultLoopState = getToolResultLoopState({
-          previousHadToolResults,
-          toolResultIterations,
-          userWantsToAct,
-        });
-        toolResultIterations = toolResultLoopState.nextToolResultIterations;
-        console.warn(
-          `⚠️ AI requested more tools after seeing results (iteration ${toolResultIterations} after results)`,
-        );
-
-        if (toolResultLoopState.shouldForceStop) {
-          console.warn(
-            "🛑 FORCING STOP - AI tried to loop after tool results. Returning current response.",
-          );
-
-          conversationMessages.push({
-            role: "assistant",
-            content: aiResponse,
-            toolCalls: [],
-          });
-
-          continueLoop = false;
-          console.groupEnd();
-
-          const { finalResponse, shouldWaitForInput, toolResults } =
-            buildForcedLoopStopResponse({
-              aiResponse,
-              userWantsToAct,
-              conversationMessages,
-              extractToolResults: extractToolResultsFromConversation,
-            });
-
-          return {
-            success: true,
-            response: finalResponse,
-            conversationHistory: conversationMessages,
-            usage: latestUsage,
-            waitingForUserInput: shouldWaitForInput,
-            toolResults,
-          };
-        }
-      } else {
-        toolResultIterations = 0;
-      }
-
       conversationMessages.push({
         role: "assistant",
         content: aiResponse,
@@ -1502,10 +1465,6 @@ export async function runConversationLoop<T extends AnyRecord>({
         error: err.message,
       };
     }
-  }
-
-  if (iterationCount >= maxIterations) {
-    console.warn("⚠️ Max iterations reached - stopping conversation");
   }
 
   console.groupEnd();
