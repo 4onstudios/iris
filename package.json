@@ -50,7 +50,7 @@
     "remark-breaks": "^4.0.0",
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
-    "shiki": "^1.5.0",
+    "shiki": "^4.4.3",
     "sqlite": "^5.1.1",
     "sqlite3": "^6.0.1",
     "turndown": "^7.2.4",
