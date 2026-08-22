@@ -403,7 +403,7 @@ const extractProcessedToolResults = (steps: StreamStep[]): ExecutedToolResult[] 
           (item.toolCallId ? argsByCallId.get(item.toolCallId) : undefined) ||
           item.args ||
           {},
-        result,
+        result: redactToolResult(result).result,
         toolCallId: item.toolCallId,
       });
     }
@@ -3151,10 +3151,14 @@ _You have discovered the following in earlier interactions. Use this to avoid re
                 }
 
                 const safeToolResult = redactToolResult(toolResult).result;
+                const safeArgs = redactToolResult(args).result as Record<
+                  string,
+                  unknown
+                >;
 
                 autoFixExecutedToolResults.push({
                   name: item.toolName,
-                  args,
+                  args: safeArgs,
                   result: safeToolResult,
                   toolCallId: item.toolCallId,
                 });

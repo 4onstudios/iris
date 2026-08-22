@@ -191,6 +191,87 @@ describe("agent bounded reflection loop", () => {
     }
   });
 
+  it("redacts secret-bearing mutation args from auto-fix results", async () => {
+    const oldSecret = "sk-abcdefghijklmnopqrstuvwxyz123456";
+    const newSecret = "sk-zyxwvutsrqponmlkjihgfedcba654321";
+    mockGenerate.mockReset();
+    mockGenerate
+      .mockResolvedValueOnce({
+        text: "initial response",
+        steps: [
+          {
+            content: [
+              {
+                type: "tool-result",
+                toolName: "writeFile",
+                result: {
+                  success: true,
+                  validation: {
+                    lint: { enabled: true, success: false, error: "lint failed" },
+                  },
+                },
+              },
+            ],
+            toolCalls: [],
+          },
+        ],
+        toolCalls: [],
+      })
+      .mockResolvedValueOnce({
+        text: "repair response",
+        steps: [
+          {
+            content: [
+              {
+                type: "tool-call",
+                toolName: "editFile",
+                toolCallId: "repair_edit",
+                args: {
+                  filePath: "src/config.ts",
+                  oldContent: oldSecret,
+                  newContent: newSecret,
+                },
+              },
+              {
+                type: "tool-result",
+                toolName: "editFile",
+                toolCallId: "repair_edit",
+                result: { success: true },
+              },
+            ],
+            toolCalls: [{ toolName: "editFile" }],
+          },
+        ],
+        toolCalls: [],
+      });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "please update file",
+        modelId: "gpt-4o",
+        workspaceRoot: "/tmp/reflection-redaction",
+        isTauri: false,
+      });
+
+      expect(response.status).toBe(200);
+      const serialized = JSON.stringify(response.body);
+      expect(serialized).not.toContain(oldSecret);
+      expect(serialized).not.toContain(newSecret);
+      expect(serialized).toContain("[REDACTED:openai_key]");
+      expect(response.body.executedToolResults).toEqual([
+        expect.objectContaining({
+          name: "editFile",
+          args: expect.objectContaining({ filePath: "src/config.ts" }),
+          result: { success: true },
+        }),
+      ]);
+    } finally {
+      await stopServer(server);
+    }
+  });
+
   it("does not start reflection after the shared tool budget is exhausted", async () => {
     mockGenerate.mockReset();
     mockGenerate.mockImplementationOnce(async (_prompt, options) => {

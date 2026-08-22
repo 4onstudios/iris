@@ -482,7 +482,12 @@ describe("agent chat streaming", () => {
                 type: "tool-result",
                 toolName: "editFile",
                 toolCallId: "call_edit",
-                result: "File edited successfully",
+                result: {
+                  success: true,
+                  oldContent: `export const token = "${oldSecret}";\n`,
+                  newContent: `export const token = "${newSecret}";\n`,
+                  diff: `-${oldSecret}\n+${newSecret}\n`,
+                },
               },
             ],
           },
