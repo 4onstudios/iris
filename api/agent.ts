@@ -256,6 +256,23 @@ const isLikelyImageFile = (file: Record<string, any>): boolean => {
 const toDataUrlFromBuffer = (bytes: Buffer, mediaType: string): string =>
   `data:${mediaType};base64,${bytes.toString("base64")}`;
 
+/**
+ * Safely extract error message from any thrown value.
+ * Handles Error objects, strings, null/undefined, and other values.
+ */
+const getErrorMessage = (err: unknown): string => {
+  if (err instanceof Error) {
+    return err.message;
+  }
+  if (typeof err === "string") {
+    return err;
+  }
+  if (err === null || err === undefined) {
+    return String(err);
+  }
+  return String(err);
+};
+
 export const resolveImageMessageParts = async (
   filesInContext: Array<Record<string, any>>,
   workspacePath: string,
@@ -352,7 +369,7 @@ export const resolveImageMessageParts = async (
       imagesIncluded++;
     } catch (err) {
       // Skip unreadable image paths and continue with other context files.
-      console.warn("Failed to read image:", filePathValue, (err as Error).message);
+      console.warn("Failed to read image:", filePathValue, getErrorMessage(err));
     }
   }
 
@@ -1958,7 +1975,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             const inlineContent = truncateText(content, MAX_INLINE_FILE_CONTENT_CHARS);
             contextInfo += `\`\`\`\n${inlineContent}\n\`\`\`\n`;
           } catch (err) {
-            contextInfo += `*Error reading file: ${(err as Error).message}*\n`;
+            contextInfo += `*Error reading file: ${getErrorMessage(err)}*\n`;
           }
         }
       } else {
