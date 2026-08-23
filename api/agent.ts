@@ -228,6 +228,7 @@ const IMAGE_EXT_TO_MIME: Record<string, string> = {
 };
 
 const MAX_IMAGE_FILE_SIZE_BYTES = 5 * 1024 * 1024;
+const MAX_IMAGES_PER_REQUEST = 1;
 
 const resolveImageMediaType = (file: Record<string, any>): string | undefined => {
   const rawType = typeof file?.type === "string" ? file.type.trim().toLowerCase() : "";
@@ -263,9 +264,16 @@ export const resolveImageMessageParts = async (
 ): Promise<MultimodalContentPart[]> => {
   const parts: MultimodalContentPart[] = [];
   const resolvedWorkspace = path.resolve(workspacePath);
+  let imagesIncluded = 0;
 
   for (const file of filesInContext) {
     if (!isLikelyImageFile(file)) {
+      continue;
+    }
+
+    // Limit to 1 image per request to prevent token budget exhaustion
+    if (imagesIncluded >= MAX_IMAGES_PER_REQUEST) {
+      console.warn("Skipping image: reached maximum images per request limit");
       continue;
     }
 
@@ -278,6 +286,7 @@ export const resolveImageMessageParts = async (
         image: encodedFromClient,
         mediaType,
       });
+      imagesIncluded++;
       continue;
     }
 
@@ -291,6 +300,7 @@ export const resolveImageMessageParts = async (
         image: httpsUrl,
         mediaType,
       });
+      imagesIncluded++;
       continue;
     }
 
@@ -326,7 +336,11 @@ export const resolveImageMessageParts = async (
         continue;
       }
       if (stats.size > MAX_IMAGE_FILE_SIZE_BYTES) {
-        console.warn("Skipping oversized image:", filePathValue, stats.size);
+        console.warn(
+          "Skipping oversized image:",
+          filePathValue,
+          `${stats.size} bytes exceeds limit of ${MAX_IMAGE_FILE_SIZE_BYTES} bytes`,
+        );
         continue;
       }
       const bytes = await fs.readFile(absolutePath);
@@ -335,8 +349,10 @@ export const resolveImageMessageParts = async (
         image: toDataUrlFromBuffer(bytes, mediaType),
         mediaType,
       });
-    } catch {
+      imagesIncluded++;
+    } catch (err) {
       // Skip unreadable image paths and continue with other context files.
+      console.warn("Failed to read image:", filePathValue, (err as Error).message);
     }
   }
 
@@ -2019,8 +2035,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
     console.log("📏 Prompt budget", {
       modelInputTokenLimit,
-      promptTokenBudget,
       promptBudgetRatio,
+      promptTokenBudget,
       contextInfoChars: budgetedContextInfo.length,
       promptChars: prompt.length,
       promptEstimatedTokens: promptBuild.promptEstimatedTokens,
