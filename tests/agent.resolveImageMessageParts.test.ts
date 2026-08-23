@@ -136,4 +136,23 @@ describe("resolveImageMessageParts", () => {
 
     expect(parts).toHaveLength(0);
   });
+
+  it("enforces MAX_IMAGES_PER_REQUEST limit, accepting only the first image when multiple are provided", async () => {
+    const image1Path = path.join(workspaceRoot, "first.png");
+    const image2Path = path.join(workspaceRoot, "second.png");
+    await fs.writeFile(image1Path, Buffer.from("first-png-data"));
+    await fs.writeFile(image2Path, Buffer.from("second-png-data"));
+
+    const parts = await resolveImageMessageParts(
+      [
+        { name: "first.png", path: "first.png", type: "image/png" },
+        { name: "second.png", path: "second.png", type: "image/png" },
+      ],
+      workspaceRoot,
+      false,
+    );
+
+    expect(parts).toHaveLength(1);
+    expect(parts[0]).toMatchObject({ type: "image", mediaType: "image/png" });
+  });
 });
