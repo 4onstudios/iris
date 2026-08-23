@@ -228,6 +228,7 @@ const IMAGE_EXT_TO_MIME: Record<string, string> = {
 };
 
 const MAX_IMAGE_FILE_SIZE_BYTES = 5 * 1024 * 1024;
+const MAX_IMAGES_PER_REQUEST = 1;
 
 const resolveImageMediaType = (file: Record<string, any>): string | undefined => {
   const rawType = typeof file?.type === "string" ? file.type.trim().toLowerCase() : "";
@@ -255,6 +256,23 @@ const isLikelyImageFile = (file: Record<string, any>): boolean => {
 const toDataUrlFromBuffer = (bytes: Buffer, mediaType: string): string =>
   `data:${mediaType};base64,${bytes.toString("base64")}`;
 
+/**
+ * Safely extract error message from any thrown value.
+ * Handles Error objects, strings, null/undefined, and other values.
+ */
+const getErrorMessage = (err: unknown): string => {
+  if (err instanceof Error) {
+    return err.message;
+  }
+  if (typeof err === "string") {
+    return err;
+  }
+  if (err === null || err === undefined) {
+    return String(err);
+  }
+  return String(err);
+};
+
 export const resolveImageMessageParts = async (
   filesInContext: Array<Record<string, any>>,
   workspacePath: string,
@@ -263,9 +281,16 @@ export const resolveImageMessageParts = async (
 ): Promise<MultimodalContentPart[]> => {
   const parts: MultimodalContentPart[] = [];
   const resolvedWorkspace = path.resolve(workspacePath);
+  let imagesIncluded = 0;
 
   for (const file of filesInContext) {
     if (!isLikelyImageFile(file)) {
+      continue;
+    }
+
+    // Limit to 1 image per request to prevent token budget exhaustion
+    if (imagesIncluded >= MAX_IMAGES_PER_REQUEST) {
+      console.warn("Skipping image: reached maximum images per request limit");
       continue;
     }
 
@@ -278,6 +303,7 @@ export const resolveImageMessageParts = async (
         image: encodedFromClient,
         mediaType,
       });
+      imagesIncluded++;
       continue;
     }
 
@@ -291,6 +317,7 @@ export const resolveImageMessageParts = async (
         image: httpsUrl,
         mediaType,
       });
+      imagesIncluded++;
       continue;
     }
 
@@ -326,7 +353,11 @@ export const resolveImageMessageParts = async (
         continue;
       }
       if (stats.size > MAX_IMAGE_FILE_SIZE_BYTES) {
-        console.warn("Skipping oversized image:", filePathValue, stats.size);
+        console.warn(
+          "Skipping oversized image:",
+          filePathValue,
+          `${stats.size} bytes exceeds limit of ${MAX_IMAGE_FILE_SIZE_BYTES} bytes`,
+        );
         continue;
       }
       const bytes = await fs.readFile(absolutePath);
@@ -335,8 +366,10 @@ export const resolveImageMessageParts = async (
         image: toDataUrlFromBuffer(bytes, mediaType),
         mediaType,
       });
-    } catch {
+      imagesIncluded++;
+    } catch (err) {
       // Skip unreadable image paths and continue with other context files.
+      console.warn("Failed to read image:", filePathValue, getErrorMessage(err));
     }
   }
 
@@ -1942,7 +1975,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             const inlineContent = truncateText(content, MAX_INLINE_FILE_CONTENT_CHARS);
             contextInfo += `\`\`\`\n${inlineContent}\n\`\`\`\n`;
           } catch (err) {
-            contextInfo += `*Error reading file: ${(err as Error).message}*\n`;
+            contextInfo += `*Error reading file: ${getErrorMessage(err)}*\n`;
           }
         }
       } else {
@@ -2019,8 +2052,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
     console.log("📏 Prompt budget", {
       modelInputTokenLimit,
-      promptTokenBudget,
       promptBudgetRatio,
+      promptTokenBudget,
       contextInfoChars: budgetedContextInfo.length,
       promptChars: prompt.length,
       promptEstimatedTokens: promptBuild.promptEstimatedTokens,

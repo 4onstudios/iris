@@ -63,9 +63,9 @@ import {
 // Code context tool for VS Code Copilot-style responses
 import getCodeContextTool from "./tools/getCodeContext";
 import {
-  TokenLimiterProcessor,
   StreamErrorRetryProcessor,
 } from "@mastra/core/processors";
+import { MultimodalTokenLimiterProcessor } from "./utils/multimodalTokenLimiter";
 import { coreLsp } from "../library/lsp/coreLsp";
 import { executeToolWithRecovery } from "./utils/errorRecovery";
 import {
@@ -1412,7 +1412,7 @@ export const createCodingAgent = async (
 
     // Token-aware budgeting: enforce model-specific input token limits.
     // TokenLimiterProcessor limits input tokens; outputProcessors can compress output if needed.
-    inputProcessors: [new TokenLimiterProcessor(modelInputTokenLimit)],
+    inputProcessors: [new MultimodalTokenLimiterProcessor(modelInputTokenLimit)],
     outputProcessors: [workspaceMutationBridge, new ToolResultSafetyProcessor()],
     // Keep helper defaults unless explicit retry overrides are provided.
     ...errorProcessorOverrides,
