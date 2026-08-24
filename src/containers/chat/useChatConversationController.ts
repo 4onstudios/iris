@@ -5,7 +5,8 @@ import { clearAllDiffs } from "../../library/diff";
 import { getWorkspaceRoot, getWorkspaceTree } from "../../library/workspaceIdentity";
 import { isTauri } from "../../library/tauri";
 import { tauriImport } from "../../library/tauriImport";
-import { buildContextFilePayload } from "./contextFiles";
+import { buildContextFilePayload, getContextFileId } from "./contextFiles";
+import { getContextEntryKind, getContextPreviewSource } from "./contextEntry";
 import { runModelProviderPreflight } from "./providerPreflight";
 import { initializeConversationSetup } from "./conversationSetup";
 import { runConversationLoop } from "./conversationRunner";
@@ -14,7 +15,7 @@ import { normalizeAndDedupeToolResults } from "./finalResultProcessor";
 import type { AnyRecord, ChatToolResult } from "./core";
 import type { PendingKeepUndoResumeState } from "./editLifecycleActions";
 import type { TerminalContext } from "../../agent/chat/terminalContext";
-import type { ChatMessagePayload } from "./chatMessagePayload";
+import type { ChatMessagePayload, ContextMessageAttachment } from "./chatMessagePayload";
 
 const isDevelopment = process.env.NODE_ENV !== "production";
 const TERMINAL_REF_TIMEOUT = 6000;
@@ -53,6 +54,7 @@ type UseChatConversationControllerArgs = {
     relatedFiles: string[];
   }) => Array<{ id: string; preview: string }>;
   setComposerValue: Dispatch<SetStateAction<string>>;
+  consumeContextEntries?: (entryIds: string[]) => void;
 };
 
 type UseChatConversationControllerResult = {
@@ -101,6 +103,47 @@ const createMessageId = (prefix: "user" | "assistant" | "system" = "assistant"):
   }
 
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+};
+
+const blobUrlToDataUrl = async (blobUrl: string): Promise<string | null> => {
+  try {
+    const response = await fetch(blobUrl);
+    if (!response.ok) {
+      return null;
+    }
+
+    const blob = await response.blob();
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") {
+          resolve(reader.result);
+          return;
+        }
+        reject(new Error("Failed to read blob URL as data URL"));
+      };
+      reader.onerror = () => reject(reader.error || new Error("Failed to read blob URL"));
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
+};
+
+const resolveAttachmentPreviewUrl = async (
+  file: AnyRecord,
+): Promise<string | undefined> => {
+  const previewSource = getContextPreviewSource(file);
+  if (!previewSource) {
+    return undefined;
+  }
+
+  if (previewSource.startsWith("blob:")) {
+    const dataUrl = await blobUrlToDataUrl(previewSource);
+    return dataUrl || undefined;
+  }
+
+  return previewSource;
 };
 
 const getSkippedContextReason = (file: AnyRecord): string | null => {
@@ -274,6 +317,7 @@ export const buildPendingMessages = ({
   hasIncomingToolResults,
   normalizedMessage,
   selectedModel,
+  contextAttachments,
 }: {
   baseMessages: ChatMessagePayload[];
   isRegeneration: boolean;
@@ -282,6 +326,7 @@ export const buildPendingMessages = ({
   hasIncomingToolResults: boolean;
   normalizedMessage: string;
   selectedModel: string;
+  contextAttachments?: ContextMessageAttachment[];
 }): ChatMessagePayload[] => {
   const sanitizedBase = clampStalePendingMessages(baseMessages);
   return isRegeneration
@@ -346,6 +391,7 @@ export const buildPendingMessages = ({
                 id: createMessageId("user"),
                 message: normalizedMessage,
                 content: [{ kind: "text" as const, content: normalizedMessage }],
+                contextAttachments,
                 isUserSubmitted: true,
                 isComplete: false,
               },
@@ -386,6 +432,7 @@ export const useChatConversationController = ({
   clearPendingFromKeys,
   buildQuestionKnowledgeContext,
   setComposerValue,
+  consumeContextEntries,
 }: UseChatConversationControllerArgs): UseChatConversationControllerResult => {
   const [isGenerating, setIsGenerating] = useState(false);
   const [queuedPrompts, setQueuedPrompts] = useState<string[]>([]);
@@ -463,6 +510,28 @@ export const useChatConversationController = ({
           ? options.continuationMessageId
           : null;
 
+      const contextAttachments: ContextMessageAttachment[] =
+        !isRegeneration && !hasIncomingToolResults
+          ? (
+              await Promise.all(
+                filesInContext
+                  .filter((file) => getContextEntryKind(file) === "image")
+                  .map(async (file) => {
+                    const id = getContextFileId(file);
+                    const previewUrl = await resolveAttachmentPreviewUrl(file);
+                    return {
+                      id,
+                      kind: "image" as const,
+                      name: typeof file?.name === "string" ? file.name : undefined,
+                      path: typeof file?.path === "string" ? file.path : undefined,
+                      previewUrl,
+                    };
+                  }),
+              )
+            ).filter((entry) => entry.id.length > 0)
+          : [];
+      const consumedContextEntryIds = contextAttachments.map((entry) => entry.id);
+
       const shouldStageTurnStart = !isRegeneration && !hasIncomingToolResults;
       let stagedMessages: ChatMessagePayload[] = [];
       setMessages((prev: ChatMessagePayload[]) => {
@@ -474,6 +543,7 @@ export const useChatConversationController = ({
           hasIncomingToolResults,
           normalizedMessage,
           selectedModel,
+          contextAttachments: contextAttachments.length > 0 ? contextAttachments : undefined,
         });
         stagedMessages = next;
         return shouldStageTurnStart ? next.slice(0, -1) : next;
@@ -489,7 +559,12 @@ export const useChatConversationController = ({
               hasIncomingToolResults,
               normalizedMessage,
               selectedModel,
+              contextAttachments: contextAttachments.length > 0 ? contextAttachments : undefined,
             });
+
+      if (consumedContextEntryIds.length > 0) {
+        consumeContextEntries?.(consumedContextEntryIds);
+      }
 
       console.log("📨 New messages array length:", newMessages.length);
 
@@ -1056,6 +1131,7 @@ export const useChatConversationController = ({
       buildQuestionKnowledgeContext,
       chatSessionId,
       clearPendingFromKeys,
+      consumeContextEntries,
       enabledSkillIds,
       filterUnseenConfirmations,
       isGenerating,

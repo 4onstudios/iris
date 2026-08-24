@@ -457,6 +457,9 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
       role === "user"
         ? {
             message: messagePayload.message,
+            files: Array.isArray(messagePayload.contextAttachments)
+              ? messagePayload.contextAttachments
+              : undefined,
           }
         : undefined,
     response:
@@ -485,10 +488,16 @@ const getAssistantUiMessageSignature = (messagePayload: ChatMessagePayload): str
   const thoughtText = Array.isArray(messagePayload.thoughtSteps)
     ? messagePayload.thoughtSteps.join("\n")
     : "";
+  const contextAttachmentSignature = Array.isArray(messagePayload.contextAttachments)
+    ? messagePayload.contextAttachments
+        .map((entry) => `${entry.id}:${entry.previewUrl || entry.path || ""}`)
+        .join("|")
+    : "";
   return [
     messagePayload.isUserSubmitted ? "user" : "assistant",
     contentText,
     thoughtText,
+    contextAttachmentSignature,
     messagePayload.isLoading ? "1" : "0",
     messagePayload.isStreaming === false ? "0" : "1",
     messagePayload.isComplete ? "1" : "0",
@@ -1223,6 +1232,28 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     [],
   );
 
+  const consumeContextEntries = useCallback(
+    (entryIds: string[]) => {
+      if (!Array.isArray(entryIds) || entryIds.length === 0) {
+        return;
+      }
+
+      const idSet = new Set(entryIds);
+      setFilesInContext((prev) => {
+        const next: AnyRecord[] = [];
+        for (const entry of prev) {
+          if (idSet.has(getContextFileId(entry))) {
+            revokeTrackedContextEntryUrls(entry);
+            continue;
+          }
+          next.push(entry);
+        }
+        return next;
+      });
+    },
+    [revokeTrackedContextEntryUrls],
+  );
+
   const activeAlwaysAllowConfirmation = useMemo(() => {
     for (let index = messages.length - 1; index >= 0; index--) {
       const messagePayload = messages[index];
@@ -1308,6 +1339,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     clearPendingFromKeys,
     buildQuestionKnowledgeContext: buildQuestionKnowledgeGraphContext,
     setComposerValue,
+    consumeContextEntries,
   });
   isGeneratingRef.current = isGenerating;
   const showContextSpinner = isGenerating && filesInContext.length > 0;
@@ -2821,6 +2853,23 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         ? file
         : { ...file, id: getContextFileId(file) };
       const incomingId = incoming.id;
+      const incomingKind = getContextEntryKind(incoming);
+
+      if (incomingKind === "image") {
+        const nextWithoutImages: AnyRecord[] = [];
+        for (const existing of prev) {
+          if (getContextEntryKind(existing) === "image") {
+            if (getContextFileId(existing) !== incomingId) {
+              revokeTrackedContextEntryUrls(existing);
+            }
+            continue;
+          }
+          nextWithoutImages.push(existing);
+        }
+
+        return [...nextWithoutImages, incoming];
+      }
+
       const existingIndex = prev.findIndex(
         (f) => getContextFileId(f) === incomingId,
       );
@@ -2933,33 +2982,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         );
       }
 
-      setFilesInContext((prev) => {
-        const existingIds = new Set(prev.map((file) => getContextFileId(file)));
-        const nextFiles = [...prev];
-
-        filesToAdd.forEach((file) => {
-          if (!file?.path || !file?.name) {
-            return;
-          }
-
-          if (isExcludedContextEntry(file)) {
-            return;
-          }
-
-          const incoming = file.id
-            ? file
-            : { ...file, id: getContextFileId(file) };
-          const incomingId = incoming.id;
-
-          if (existingIds.has(incomingId)) {
-            return;
-          }
-
-          existingIds.add(incomingId);
-          nextFiles.push(incoming);
-        });
-
-        return nextFiles.length === prev.length ? prev : nextFiles;
+      filesToAdd.forEach((file) => {
+        handleAddFile(file);
       });
     } catch (error: unknown) {
       const err = error as AnyRecord;
@@ -2969,7 +2993,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
       console.error("Failed to pick files for context:", err);
     }
-  }, []);
+  }, [handleAddFile]);
 
   const handleQuickAddContext = useCallback(() => {
     const file = currentFileRef.current;
