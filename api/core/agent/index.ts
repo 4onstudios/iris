@@ -521,6 +521,11 @@ const getModel = (modelId: string) => {
       "~openai/gpt-latest": "openrouter/free",
     };
     let resolvedOpenrouterModelId = openrouterAliasMap[candidateModelId] || candidateModelId;
+    const debugSettings =
+      process.env.NODE_ENV !== "production" &&
+      process.env.OPENROUTER_DEBUG_ECHO_UPSTREAM_BODY === "1"
+      ? { debug: { echo_upstream_body: true } }
+      : undefined;
 
     // Free provider-specific routes are frequently burst-limited upstream.
     // Route them through OpenRouter's free router to improve availability.
@@ -536,7 +541,10 @@ const getModel = (modelId: string) => {
 
     return openrouter.chat(
       resolvedOpenrouterModelId,
-      resolveOpenRouterModelSettings(resolvedOpenrouterModelId),
+      {
+        ...resolveOpenRouterModelSettings(resolvedOpenrouterModelId),
+        ...debugSettings,
+      },
     );
   };
 
