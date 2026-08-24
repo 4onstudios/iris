@@ -22,6 +22,8 @@ const TERMINAL_REF_TIMEOUT = 6000;
 const TERMINAL_READY_TIMEOUT = 15000;
 const DEFAULT_TERMINAL_OUTPUT_WAIT_MS = 25000;
 const MAX_TERMINAL_OUTPUT_WAIT_MS = 10 * 60 * 1000;
+const ATTACHMENT_PREVIEW_MAX_EDGE_PX = 240;
+const MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH = 180_000;
 
 type CommandExecutionResult = {
   result: AnyRecord;
@@ -105,6 +107,53 @@ const createMessageId = (prefix: "user" | "assistant" | "system" = "assistant"):
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 };
 
+const imageSourceToThumbnailDataUrl = async (
+  source: string,
+  maxEdgePx = ATTACHMENT_PREVIEW_MAX_EDGE_PX,
+): Promise<string | null> => {
+  if (typeof document === "undefined") {
+    return null;
+  }
+
+  return await new Promise<string | null>((resolve) => {
+    const image = new Image();
+    image.decoding = "async";
+
+    image.onload = () => {
+      try {
+        const naturalWidth = image.naturalWidth || image.width;
+        const naturalHeight = image.naturalHeight || image.height;
+        if (!naturalWidth || !naturalHeight) {
+          resolve(null);
+          return;
+        }
+
+        const scale = Math.min(1, maxEdgePx / Math.max(naturalWidth, naturalHeight));
+        const targetWidth = Math.max(1, Math.round(naturalWidth * scale));
+        const targetHeight = Math.max(1, Math.round(naturalHeight * scale));
+
+        const canvas = document.createElement("canvas");
+        canvas.width = targetWidth;
+        canvas.height = targetHeight;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+
+        ctx.drawImage(image, 0, 0, targetWidth, targetHeight);
+        const thumbnail = canvas.toDataURL("image/jpeg", 0.72);
+        resolve(thumbnail);
+      } catch {
+        resolve(null);
+      }
+    };
+
+    image.onerror = () => resolve(null);
+    image.src = source;
+  });
+};
+
 const blobUrlToDataUrl = async (blobUrl: string): Promise<string | null> => {
   try {
     const response = await fetch(blobUrl);
@@ -138,9 +187,28 @@ const resolveAttachmentPreviewUrl = async (
     return undefined;
   }
 
+  if (previewSource.startsWith("data:image/")) {
+    if (previewSource.length <= MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH) {
+      return previewSource;
+    }
+
+    const thumbnail = await imageSourceToThumbnailDataUrl(previewSource);
+    return thumbnail && thumbnail.length <= MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH
+      ? thumbnail
+      : undefined;
+  }
+
   if (previewSource.startsWith("blob:")) {
+    const thumbnail = await imageSourceToThumbnailDataUrl(previewSource);
+    if (thumbnail && thumbnail.length <= MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH) {
+      return thumbnail;
+    }
+
     const dataUrl = await blobUrlToDataUrl(previewSource);
-    return dataUrl || undefined;
+    if (dataUrl && dataUrl.length <= MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH) {
+      return dataUrl;
+    }
+    return undefined;
   }
 
   return previewSource;
