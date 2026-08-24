@@ -134,6 +134,23 @@ const getSessionContextFilesStorageKey = (sessionId: string) =>
 const getSessionContextStoreStorageKey = (sessionId: string) =>
   `iris_chat_session_context_store_v1:${sessionId}`;
 
+const inferImageMimeTypeFromFileName = (name?: string): string | null => {
+  if (typeof name !== "string" || name.trim().length === 0) {
+    return null;
+  }
+
+  const lower = name.toLowerCase();
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (lower.endsWith(".gif")) return "image/gif";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".bmp")) return "image/bmp";
+  if (lower.endsWith(".svg")) return "image/svg+xml";
+  if (lower.endsWith(".ico")) return "image/x-icon";
+  if (lower.endsWith(".avif")) return "image/avif";
+  return null;
+};
+
 const clearSessionContextStorage = (sessionId: string | null) => {
   if (!sessionId || typeof window === "undefined") {
     return;
@@ -2859,7 +2876,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         const nextWithoutImages: AnyRecord[] = [];
         for (const existing of prev) {
           if (getContextEntryKind(existing) === "image") {
-            if (getContextFileId(existing) !== incomingId) {
+            if (existing !== incoming) {
               revokeTrackedContextEntryUrls(existing);
             }
             continue;
@@ -2937,11 +2954,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         filesToAdd = selectedPaths
           .filter((filePath) => typeof filePath === "string")
-          .map((filePath) => ({
-            id: filePath,
-            name: filePath.split(/[\\/]/).pop(),
-            path: filePath,
-          }));
+          .map((filePath) => {
+            const name = filePath.split(/[\\/]/).pop() || filePath;
+            const inferredImageMimeType = inferImageMimeTypeFromFileName(name);
+            return {
+              id: filePath,
+              name,
+              path: filePath,
+              type: inferredImageMimeType || undefined,
+            };
+          });
       } else {
         const selected = await dialog.open({
           multiple: true,
@@ -3667,12 +3689,28 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
       event.preventDefault();
 
+      const imageNamePattern = /^clipboard-image-(\d+)\.(png|jpg|jpeg|gif|webp|bmp)$/i;
+      const nextImageIndex =
+        filesInContext.reduce((maxIndex, file) => {
+          const name = typeof file?.name === "string" ? file.name : "";
+          const match = name.match(imageNamePattern);
+          if (!match) {
+            return maxIndex;
+          }
+          const parsed = Number.parseInt(match[1], 10);
+          return Number.isFinite(parsed) ? Math.max(maxIndex, parsed) : maxIndex;
+        }, 0) + 1;
+      let clipboardImageIndex = nextImageIndex;
+
       pastedFiles.forEach((file, index) => {
-        const fallbackExt = file.type.startsWith("image/")
+        const isImage = file.type.startsWith("image/");
+        const fallbackExt = isImage
           ? file.type.split("/")[1] || "png"
           : "bin";
         const fallbackName = `pasted-${Date.now()}-${index + 1}.${fallbackExt}`;
-        const name = (file.name || "").trim() || fallbackName;
+        const name = isImage
+          ? `clipboard-image-${clipboardImageIndex++}.${fallbackExt}`
+          : (file.name || "").trim() || fallbackName;
 
         const entry: AnyRecord = {
           id: null,
@@ -3687,7 +3725,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         handleAddFile(entry);
       });
     },
-    [handleAddFile],
+    [filesInContext, handleAddFile],
   );
 
   const handleSlashSuggestionSelect = useCallback((commandName: string) => {
