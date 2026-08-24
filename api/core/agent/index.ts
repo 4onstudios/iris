@@ -567,8 +567,8 @@ const getModel = (modelId: string) => {
     return openrouter.chat(
       resolvedOpenrouterModelId,
       {
-        ...resolveOpenRouterModelSettings(resolvedOpenrouterModelId),
-        ...debugSettings,
+        ...(resolveOpenRouterModelSettings(resolvedOpenrouterModelId) ?? {}),
+        ...(debugSettings ?? {}),
       },
     );
   };
