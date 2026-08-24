@@ -507,7 +507,13 @@ const getAssistantUiMessageSignature = (messagePayload: ChatMessagePayload): str
     : "";
   const contextAttachmentSignature = Array.isArray(messagePayload.contextAttachments)
     ? messagePayload.contextAttachments
-        .map((entry) => `${entry.id}:${entry.previewUrl || entry.path || ""}`)
+        .map((entry) => {
+          const kind = typeof entry.kind === "string" ? entry.kind : "";
+          const id = typeof entry.id === "string" ? entry.id : "";
+          const name = typeof entry.name === "string" ? entry.name : "";
+          const path = typeof entry.path === "string" ? entry.path : "";
+          return `${kind}:${id}:${name}:${path}`;
+        })
         .join("|")
     : "";
   return [
@@ -3581,6 +3587,22 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return withoutLineSuffix;
   }, []);
 
+  const createTrackedImagePreviewUrl = useCallback((file: File): string | undefined => {
+    if (!(file instanceof File) || !file.type.startsWith("image/")) {
+      return undefined;
+    }
+
+    const previewUrl = URL.createObjectURL(file);
+    if (typeof window !== "undefined") {
+      if (!window.blobUrls) {
+        window.blobUrls = new Set();
+      }
+      window.blobUrls.add(previewUrl);
+    }
+
+    return previewUrl;
+  }, []);
+
   const handleComposerDragEnter = useCallback((event: React.DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     event.stopPropagation();
@@ -3640,6 +3662,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         size: file.size,
         lastModified: file.lastModified,
         type: file.type,
+        previewUrl: createTrackedImagePreviewUrl(file),
       };
       entry.id = getContextFileId(entry);
       handleAddFile(entry);
@@ -3664,7 +3687,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         path,
       });
     }
-  }, [handleAddFile, normalizeDroppedPath]);
+  }, [createTrackedImagePreviewUrl, handleAddFile, normalizeDroppedPath]);
 
   const handleComposerPaste = useCallback(
     (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -3720,12 +3743,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           size: file.size,
           lastModified: file.lastModified,
           type: file.type,
+          previewUrl: createTrackedImagePreviewUrl(file),
         };
         entry.id = getContextFileId(entry);
         handleAddFile(entry);
       });
     },
-    [filesInContext, handleAddFile],
+    [createTrackedImagePreviewUrl, filesInContext, handleAddFile],
   );
 
   const handleSlashSuggestionSelect = useCallback((commandName: string) => {
