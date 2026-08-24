@@ -510,27 +510,29 @@ export const useChatConversationController = ({
           ? options.continuationMessageId
           : null;
 
-      const contextAttachments: ContextMessageAttachment[] =
+      const imageContextFiles =
         !isRegeneration && !hasIncomingToolResults
-          ? (
-              await Promise.all(
-                filesInContext
-                  .filter((file) => getContextEntryKind(file) === "image")
-                  .map(async (file) => {
-                    const id = getContextFileId(file);
-                    const previewUrl = await resolveAttachmentPreviewUrl(file);
-                    return {
-                      id,
-                      kind: "image" as const,
-                      name: typeof file?.name === "string" ? file.name : undefined,
-                      path: typeof file?.path === "string" ? file.path : undefined,
-                      previewUrl,
-                    };
-                  }),
-              )
-            ).filter((entry) => entry.id.length > 0)
+          ? filesInContext.filter((file) => getContextEntryKind(file) === "image")
           : [];
-      const consumedContextEntryIds = contextAttachments.map((entry) => entry.id);
+      const latestImageContext = imageContextFiles[imageContextFiles.length - 1];
+      const contextAttachments: ContextMessageAttachment[] = latestImageContext
+        ? [
+            {
+              id: getContextFileId(latestImageContext),
+              kind: "image" as const,
+              name:
+                typeof latestImageContext.name === "string"
+                  ? latestImageContext.name
+                  : undefined,
+              path:
+                typeof latestImageContext.path === "string"
+                  ? latestImageContext.path
+                  : undefined,
+              previewUrl: await resolveAttachmentPreviewUrl(latestImageContext),
+            },
+          ].filter((entry) => entry.id.length > 0)
+        : [];
+      const consumedContextEntryIds = imageContextFiles.map((file) => getContextFileId(file));
 
       const shouldStageTurnStart = !isRegeneration && !hasIncomingToolResults;
       let stagedMessages: ChatMessagePayload[] = [];
