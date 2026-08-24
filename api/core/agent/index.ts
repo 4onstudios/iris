@@ -506,6 +506,9 @@ const getModel = (modelId: string) => {
         "OpenRouter API key is not configured. Set OPENROUTER_API_KEY in Settings and click Save API Keys.",
       );
     }
+    const isOpenRouterDebugEnabled =
+      process.env.NODE_ENV !== "production" &&
+      process.env.OPENROUTER_DEBUG_ECHO_UPSTREAM_BODY === "1";
     const openrouter = createOpenRouter({
       baseURL: process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1",
       apiKey: openrouterApiKey,
@@ -514,6 +517,30 @@ const getModel = (modelId: string) => {
         "HTTP-Referer": process.env.OPENROUTER_SITE_URL || "https://github.com/osimuka/iris",
         "X-Title": process.env.OPENROUTER_SITE_NAME || "Iris",
       },
+      ...(isOpenRouterDebugEnabled
+        ? {
+          fetch: async (input, init) => {
+            const body = init?.body;
+            if (typeof body === "string") {
+              try {
+                const payload = JSON.parse(body) as {
+                  messages?: unknown[];
+                  model?: unknown;
+                  tools?: unknown[];
+                };
+                console.debug("[openrouter] validated outgoing request", {
+                  model: payload.model,
+                  messageCount: payload.messages?.length ?? 0,
+                  toolCount: payload.tools?.length ?? 0,
+                });
+              } catch (error) {
+                console.error("[openrouter] invalid outgoing JSON request", error);
+              }
+            }
+            return fetch(input, init);
+          },
+        }
+        : {}),
     });
 
     const openrouterAliasMap: Record<string, string> = {
@@ -521,9 +548,7 @@ const getModel = (modelId: string) => {
       "~openai/gpt-latest": "openrouter/free",
     };
     let resolvedOpenrouterModelId = openrouterAliasMap[candidateModelId] || candidateModelId;
-    const debugSettings =
-      process.env.NODE_ENV !== "production" &&
-      process.env.OPENROUTER_DEBUG_ECHO_UPSTREAM_BODY === "1"
+    const debugSettings = isOpenRouterDebugEnabled
       ? { debug: { echo_upstream_body: true } }
       : undefined;
 
