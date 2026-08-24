@@ -10,6 +10,53 @@ type ContextFile = {
   path: string;
   type?: string;
   size?: number;
+  cursorInfo?: {
+    line?: number;
+    col?: number;
+    startLine?: number;
+    endLine?: number;
+  };
+  [key: string]: unknown;
+};
+
+type WorkspaceTreeNode = {
+  id?: string;
+  name: string;
+  path: string;
+  type: "file" | "folder" | string;
+  children?: WorkspaceTreeNode[];
+};
+
+type ContextPanelProps = {
+  filesInContext?: ContextFile[];
+  onRemoveFile: (index: number) => void;
+  onAddFile: (file: ContextFile) => void;
+  onPickFiles?: () => void;
+  isExpanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
+  hideToggle?: boolean;
+  compact?: boolean;
+};
+
+const getImageExtensionFromMimeType = (mimeType: string | null | undefined): string => {
+  if (typeof mimeType !== "string") {
+    return "png";
+  }
+
+  const lowered = mimeType.toLowerCase();
+  if (lowered.includes("jpeg") || lowered.includes("jpg")) {
+    return "jpg";
+  }
+  if (lowered.includes("webp")) {
+    return "webp";
+  }
+  if (lowered.includes("gif")) {
+    return "gif";
+  }
+  if (lowered.includes("bmp")) {
+    return "bmp";
+  }
+  return "png";
 };
 
 const ContextPanel = ({
@@ -21,17 +68,17 @@ const ContextPanel = ({
   onExpandedChange = undefined,
   hideToggle = false,
   compact = false,
-}) => {
+}: ContextPanelProps) => {
   const [isExpanded, setIsExpanded] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [isGlobalDragging, setIsGlobalDragging] = useState(false);
-  const dropZoneRef = useRef(null);
-  const { currentFile } = useWorkspace();
+  const dropZoneRef = useRef<HTMLDivElement | null>(null);
+  const { currentFile } = useWorkspace() as { currentFile: ContextFile | null };
   const isControlled = controlledExpanded != null;
   const resolvedExpanded = controlledExpanded ?? isExpanded;
   const canPickFiles = typeof onPickFiles === "function";
 
-  const trackBlobUrl = useCallback((url) => {
+  const trackBlobUrl = useCallback((url: string): string => {
     if (!url || typeof window === "undefined") {
       return url;
     }
@@ -60,19 +107,19 @@ const ContextPanel = ({
     };
   }, []);
 
-  const handleDragOver = (e) => {
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
     setIsDraggingOver(true);
   };
 
-  const handleDragLeave = (e) => {
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
     setIsDraggingOver(false);
   };
 
-  const handleDrop = (e) => {
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
     setIsDraggingOver(false);
@@ -81,7 +128,7 @@ const ContextPanel = ({
     const fileData = e.dataTransfer.getData("application/json");
     if (fileData) {
       try {
-        const file = JSON.parse(fileData);
+        const file = JSON.parse(fileData) as ContextFile;
         onAddFile(file);
       } catch (error) {
         console.error("Error parsing dropped file:", error);
@@ -106,8 +153,19 @@ const ContextPanel = ({
   };
 
   const handlePaste = useCallback(
-    (e) => {
-      const items = e.clipboardData.items;
+    (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) {
+        return;
+      }
+
+      let clipboardImageIndex =
+        filesInContext.filter(
+          (file) =>
+            typeof file?.name === "string" &&
+            /^clipboard-image-\d+\.(png|jpg|jpeg|gif|webp|bmp)$/i.test(file.name),
+        ).length + 1;
+
       for (let i = 0; i < items.length; i++) {
         if (items[i].type.indexOf("image") !== -1) {
           const blob = items[i].getAsFile();
@@ -115,8 +173,12 @@ const ContextPanel = ({
             continue;
           }
 
-          const imageFile = {
-            name: `pasted-image-${Date.now()}.png`,
+          const extension = getImageExtensionFromMimeType(blob.type);
+          const imageName = `clipboard-image-${clipboardImageIndex}.${extension}`;
+          clipboardImageIndex += 1;
+
+          const imageFile: ContextFile = {
+            name: imageName,
             path: trackBlobUrl(URL.createObjectURL(blob)),
             type: "image",
             size: blob.size,
@@ -125,12 +187,12 @@ const ContextPanel = ({
         }
       }
     },
-    [onAddFile, trackBlobUrl],
+    [filesInContext, onAddFile, trackBlobUrl],
   );
 
   const handleAddAllMainFiles = async () => {
     // Get workspace structure from FileExplorer
-    const structure = getWorkspaceTree();
+    const structure = getWorkspaceTree() as WorkspaceTreeNode | null;
 
     if (!structure) {
       alert("Please open a folder first");
@@ -152,7 +214,7 @@ const ContextPanel = ({
     const mainFolders = ["src", "app", "components", "pages"];
 
     // Recursive function to find files
-    const findFiles = (node, matches = []) => {
+    const findFiles = (node: WorkspaceTreeNode, matches: ContextFile[] = []): ContextFile[] => {
       if (node.type === "file") {
         // Check if it's an important file
         if (importantFiles.includes(node.name)) {
@@ -164,7 +226,7 @@ const ContextPanel = ({
           matches.push(node);
         }
       } else if (node.children) {
-        node.children.forEach((child) => findFiles(child, matches));
+        node.children.forEach((child: WorkspaceTreeNode) => findFiles(child, matches));
       }
       return matches;
     };

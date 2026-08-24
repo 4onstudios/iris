@@ -121,6 +121,29 @@ describe("buildPendingMessages — stale-loading guard", () => {
     expect(existing?.isLoading).toBe(false);
   });
 
+  it("keeps image context attached to the submitted user message", () => {
+    const contextAttachments = [
+      {
+        id: "clipboard-image-1.png",
+        kind: "image" as const,
+        name: "clipboard-image-1.png",
+        previewUrl: "data:image/png;base64,image-data",
+      },
+    ];
+
+    const result = buildPendingMessages({
+      baseMessages: [],
+      ...baseArgs,
+      contextAttachments,
+    });
+
+    expect(result[0]).toMatchObject({
+      message: "new question",
+      isUserSubmitted: true,
+      contextAttachments,
+    });
+  });
+
   it("appends a continuation placeholder when continuationMessageId is missing and preserves the last message", () => {
     const baseMessages: ChatMessagePayload[] = [
       { id: "u1", message: "first prompt", isUserSubmitted: true, isComplete: true },

@@ -5,7 +5,8 @@ import { clearAllDiffs } from "../../library/diff";
 import { getWorkspaceRoot, getWorkspaceTree } from "../../library/workspaceIdentity";
 import { isTauri } from "../../library/tauri";
 import { tauriImport } from "../../library/tauriImport";
-import { buildContextFilePayload } from "./contextFiles";
+import { buildContextFilePayload, getContextFileId } from "./contextFiles";
+import { getContextEntryKind, getContextPreviewSource } from "./contextEntry";
 import { runModelProviderPreflight } from "./providerPreflight";
 import { initializeConversationSetup } from "./conversationSetup";
 import { runConversationLoop } from "./conversationRunner";
@@ -14,13 +15,15 @@ import { normalizeAndDedupeToolResults } from "./finalResultProcessor";
 import type { AnyRecord, ChatToolResult } from "./core";
 import type { PendingKeepUndoResumeState } from "./editLifecycleActions";
 import type { TerminalContext } from "../../agent/chat/terminalContext";
-import type { ChatMessagePayload } from "./chatMessagePayload";
+import type { ChatMessagePayload, ContextMessageAttachment } from "./chatMessagePayload";
 
 const isDevelopment = process.env.NODE_ENV !== "production";
 const TERMINAL_REF_TIMEOUT = 6000;
 const TERMINAL_READY_TIMEOUT = 15000;
 const DEFAULT_TERMINAL_OUTPUT_WAIT_MS = 25000;
 const MAX_TERMINAL_OUTPUT_WAIT_MS = 10 * 60 * 1000;
+const ATTACHMENT_PREVIEW_MAX_EDGE_PX = 240;
+const MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH = 180_000;
 
 type CommandExecutionResult = {
   result: AnyRecord;
@@ -53,6 +56,7 @@ type UseChatConversationControllerArgs = {
     relatedFiles: string[];
   }) => Array<{ id: string; preview: string }>;
   setComposerValue: Dispatch<SetStateAction<string>>;
+  consumeContextEntries?: (entryIds: string[]) => void;
 };
 
 type UseChatConversationControllerResult = {
@@ -101,6 +105,113 @@ const createMessageId = (prefix: "user" | "assistant" | "system" = "assistant"):
   }
 
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+};
+
+const imageSourceToThumbnailDataUrl = async (
+  source: string,
+  maxEdgePx = ATTACHMENT_PREVIEW_MAX_EDGE_PX,
+): Promise<string | null> => {
+  if (typeof document === "undefined") {
+    return null;
+  }
+
+  return await new Promise<string | null>((resolve) => {
+    const image = new Image();
+    image.decoding = "async";
+
+    image.onload = () => {
+      try {
+        const naturalWidth = image.naturalWidth || image.width;
+        const naturalHeight = image.naturalHeight || image.height;
+        if (!naturalWidth || !naturalHeight) {
+          resolve(null);
+          return;
+        }
+
+        const scale = Math.min(1, maxEdgePx / Math.max(naturalWidth, naturalHeight));
+        const targetWidth = Math.max(1, Math.round(naturalWidth * scale));
+        const targetHeight = Math.max(1, Math.round(naturalHeight * scale));
+
+        const canvas = document.createElement("canvas");
+        canvas.width = targetWidth;
+        canvas.height = targetHeight;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+
+        ctx.drawImage(image, 0, 0, targetWidth, targetHeight);
+        const thumbnail = canvas.toDataURL("image/jpeg", 0.72);
+        resolve(thumbnail);
+      } catch {
+        resolve(null);
+      }
+    };
+
+    image.onerror = () => resolve(null);
+    image.src = source;
+  });
+};
+
+const blobUrlToDataUrl = async (blobUrl: string): Promise<string | null> => {
+  try {
+    const response = await fetch(blobUrl);
+    if (!response.ok) {
+      return null;
+    }
+
+    const blob = await response.blob();
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") {
+          resolve(reader.result);
+          return;
+        }
+        reject(new Error("Failed to read blob URL as data URL"));
+      };
+      reader.onerror = () => reject(reader.error || new Error("Failed to read blob URL"));
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
+};
+
+const resolveAttachmentPreviewUrl = async (
+  file: AnyRecord,
+): Promise<string | undefined> => {
+  const previewSource = getContextPreviewSource(file);
+  if (!previewSource) {
+    return undefined;
+  }
+
+  if (previewSource.startsWith("data:image/")) {
+    if (previewSource.length <= MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH) {
+      return previewSource;
+    }
+
+    const thumbnail = await imageSourceToThumbnailDataUrl(previewSource);
+    return thumbnail && thumbnail.length <= MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH
+      ? thumbnail
+      : undefined;
+  }
+
+  if (previewSource.startsWith("blob:")) {
+    const thumbnail = await imageSourceToThumbnailDataUrl(previewSource);
+    if (thumbnail && thumbnail.length <= MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH) {
+      return thumbnail;
+    }
+
+    const dataUrl = await blobUrlToDataUrl(previewSource);
+    if (dataUrl && dataUrl.length <= MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH) {
+      return dataUrl;
+    }
+    return undefined;
+  }
+
+  return previewSource;
 };
 
 const getSkippedContextReason = (file: AnyRecord): string | null => {
@@ -274,6 +385,7 @@ export const buildPendingMessages = ({
   hasIncomingToolResults,
   normalizedMessage,
   selectedModel,
+  contextAttachments,
 }: {
   baseMessages: ChatMessagePayload[];
   isRegeneration: boolean;
@@ -282,6 +394,7 @@ export const buildPendingMessages = ({
   hasIncomingToolResults: boolean;
   normalizedMessage: string;
   selectedModel: string;
+  contextAttachments?: ContextMessageAttachment[];
 }): ChatMessagePayload[] => {
   const sanitizedBase = clampStalePendingMessages(baseMessages);
   return isRegeneration
@@ -346,6 +459,7 @@ export const buildPendingMessages = ({
                 id: createMessageId("user"),
                 message: normalizedMessage,
                 content: [{ kind: "text" as const, content: normalizedMessage }],
+                contextAttachments,
                 isUserSubmitted: true,
                 isComplete: false,
               },
@@ -386,6 +500,7 @@ export const useChatConversationController = ({
   clearPendingFromKeys,
   buildQuestionKnowledgeContext,
   setComposerValue,
+  consumeContextEntries,
 }: UseChatConversationControllerArgs): UseChatConversationControllerResult => {
   const [isGenerating, setIsGenerating] = useState(false);
   const [queuedPrompts, setQueuedPrompts] = useState<string[]>([]);
@@ -463,6 +578,30 @@ export const useChatConversationController = ({
           ? options.continuationMessageId
           : null;
 
+      const imageContextFiles =
+        !isRegeneration && !hasIncomingToolResults
+          ? filesInContext.filter((file) => getContextEntryKind(file) === "image")
+          : [];
+      const latestImageContext = imageContextFiles[imageContextFiles.length - 1];
+      const contextAttachments: ContextMessageAttachment[] = latestImageContext
+        ? [
+            {
+              id: getContextFileId(latestImageContext),
+              kind: "image" as const,
+              name:
+                typeof latestImageContext.name === "string"
+                  ? latestImageContext.name
+                  : undefined,
+              path:
+                typeof latestImageContext.path === "string"
+                  ? latestImageContext.path
+                  : undefined,
+              previewUrl: await resolveAttachmentPreviewUrl(latestImageContext),
+            },
+          ].filter((entry) => entry.id.length > 0)
+        : [];
+      const consumedContextEntryIds = imageContextFiles.map((file) => getContextFileId(file));
+
       const shouldStageTurnStart = !isRegeneration && !hasIncomingToolResults;
       let stagedMessages: ChatMessagePayload[] = [];
       setMessages((prev: ChatMessagePayload[]) => {
@@ -474,6 +613,7 @@ export const useChatConversationController = ({
           hasIncomingToolResults,
           normalizedMessage,
           selectedModel,
+          contextAttachments: contextAttachments.length > 0 ? contextAttachments : undefined,
         });
         stagedMessages = next;
         return shouldStageTurnStart ? next.slice(0, -1) : next;
@@ -489,7 +629,12 @@ export const useChatConversationController = ({
               hasIncomingToolResults,
               normalizedMessage,
               selectedModel,
+              contextAttachments: contextAttachments.length > 0 ? contextAttachments : undefined,
             });
+
+      if (consumedContextEntryIds.length > 0) {
+        consumeContextEntries?.(consumedContextEntryIds);
+      }
 
       console.log("📨 New messages array length:", newMessages.length);
 
@@ -1056,6 +1201,7 @@ export const useChatConversationController = ({
       buildQuestionKnowledgeContext,
       chatSessionId,
       clearPendingFromKeys,
+      consumeContextEntries,
       enabledSkillIds,
       filterUnseenConfirmations,
       isGenerating,

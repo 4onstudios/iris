@@ -134,6 +134,23 @@ const getSessionContextFilesStorageKey = (sessionId: string) =>
 const getSessionContextStoreStorageKey = (sessionId: string) =>
   `iris_chat_session_context_store_v1:${sessionId}`;
 
+const inferImageMimeTypeFromFileName = (name?: string): string | null => {
+  if (typeof name !== "string" || name.trim().length === 0) {
+    return null;
+  }
+
+  const lower = name.toLowerCase();
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (lower.endsWith(".gif")) return "image/gif";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".bmp")) return "image/bmp";
+  if (lower.endsWith(".svg")) return "image/svg+xml";
+  if (lower.endsWith(".ico")) return "image/x-icon";
+  if (lower.endsWith(".avif")) return "image/avif";
+  return null;
+};
+
 const clearSessionContextStorage = (sessionId: string | null) => {
   if (!sessionId || typeof window === "undefined") {
     return;
@@ -457,6 +474,9 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
       role === "user"
         ? {
             message: messagePayload.message,
+            files: Array.isArray(messagePayload.contextAttachments)
+              ? messagePayload.contextAttachments
+              : undefined,
           }
         : undefined,
     response:
@@ -485,10 +505,22 @@ const getAssistantUiMessageSignature = (messagePayload: ChatMessagePayload): str
   const thoughtText = Array.isArray(messagePayload.thoughtSteps)
     ? messagePayload.thoughtSteps.join("\n")
     : "";
+  const contextAttachmentSignature = Array.isArray(messagePayload.contextAttachments)
+    ? messagePayload.contextAttachments
+        .map((entry) => {
+          const kind = typeof entry.kind === "string" ? entry.kind : "";
+          const id = typeof entry.id === "string" ? entry.id : "";
+          const name = typeof entry.name === "string" ? entry.name : "";
+          const path = typeof entry.path === "string" ? entry.path : "";
+          return `${kind}:${id}:${name}:${path}`;
+        })
+        .join("|")
+    : "";
   return [
     messagePayload.isUserSubmitted ? "user" : "assistant",
     contentText,
     thoughtText,
+    contextAttachmentSignature,
     messagePayload.isLoading ? "1" : "0",
     messagePayload.isStreaming === false ? "0" : "1",
     messagePayload.isComplete ? "1" : "0",
@@ -1223,6 +1255,28 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     [],
   );
 
+  const consumeContextEntries = useCallback(
+    (entryIds: string[]) => {
+      if (!Array.isArray(entryIds) || entryIds.length === 0) {
+        return;
+      }
+
+      const idSet = new Set(entryIds);
+      setFilesInContext((prev) => {
+        const next: AnyRecord[] = [];
+        for (const entry of prev) {
+          if (idSet.has(getContextFileId(entry))) {
+            revokeTrackedContextEntryUrls(entry);
+            continue;
+          }
+          next.push(entry);
+        }
+        return next;
+      });
+    },
+    [revokeTrackedContextEntryUrls],
+  );
+
   const activeAlwaysAllowConfirmation = useMemo(() => {
     for (let index = messages.length - 1; index >= 0; index--) {
       const messagePayload = messages[index];
@@ -1308,6 +1362,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     clearPendingFromKeys,
     buildQuestionKnowledgeContext: buildQuestionKnowledgeGraphContext,
     setComposerValue,
+    consumeContextEntries,
   });
   isGeneratingRef.current = isGenerating;
   const showContextSpinner = isGenerating && filesInContext.length > 0;
@@ -2821,6 +2876,23 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         ? file
         : { ...file, id: getContextFileId(file) };
       const incomingId = incoming.id;
+      const incomingKind = getContextEntryKind(incoming);
+
+      if (incomingKind === "image") {
+        const nextWithoutImages: AnyRecord[] = [];
+        for (const existing of prev) {
+          if (getContextEntryKind(existing) === "image") {
+            if (existing !== incoming) {
+              revokeTrackedContextEntryUrls(existing);
+            }
+            continue;
+          }
+          nextWithoutImages.push(existing);
+        }
+
+        return [...nextWithoutImages, incoming];
+      }
+
       const existingIndex = prev.findIndex(
         (f) => getContextFileId(f) === incomingId,
       );
@@ -2888,11 +2960,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         filesToAdd = selectedPaths
           .filter((filePath) => typeof filePath === "string")
-          .map((filePath) => ({
-            id: filePath,
-            name: filePath.split(/[\\/]/).pop(),
-            path: filePath,
-          }));
+          .map((filePath) => {
+            const name = filePath.split(/[\\/]/).pop() || filePath;
+            const inferredImageMimeType = inferImageMimeTypeFromFileName(name);
+            return {
+              id: filePath,
+              name,
+              path: filePath,
+              type: inferredImageMimeType || undefined,
+            };
+          });
       } else {
         const selected = await dialog.open({
           multiple: true,
@@ -2933,33 +3010,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         );
       }
 
-      setFilesInContext((prev) => {
-        const existingIds = new Set(prev.map((file) => getContextFileId(file)));
-        const nextFiles = [...prev];
-
-        filesToAdd.forEach((file) => {
-          if (!file?.path || !file?.name) {
-            return;
-          }
-
-          if (isExcludedContextEntry(file)) {
-            return;
-          }
-
-          const incoming = file.id
-            ? file
-            : { ...file, id: getContextFileId(file) };
-          const incomingId = incoming.id;
-
-          if (existingIds.has(incomingId)) {
-            return;
-          }
-
-          existingIds.add(incomingId);
-          nextFiles.push(incoming);
-        });
-
-        return nextFiles.length === prev.length ? prev : nextFiles;
+      filesToAdd.forEach((file) => {
+        handleAddFile(file);
       });
     } catch (error: unknown) {
       const err = error as AnyRecord;
@@ -2969,7 +3021,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
       console.error("Failed to pick files for context:", err);
     }
-  }, []);
+  }, [handleAddFile]);
 
   const handleQuickAddContext = useCallback(() => {
     const file = currentFileRef.current;
@@ -3535,6 +3587,22 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return withoutLineSuffix;
   }, []);
 
+  const createTrackedImagePreviewUrl = useCallback((file: File): string | undefined => {
+    if (!(file instanceof File) || !file.type.startsWith("image/")) {
+      return undefined;
+    }
+
+    const previewUrl = URL.createObjectURL(file);
+    if (typeof window !== "undefined") {
+      if (!window.blobUrls) {
+        window.blobUrls = new Set();
+      }
+      window.blobUrls.add(previewUrl);
+    }
+
+    return previewUrl;
+  }, []);
+
   const handleComposerDragEnter = useCallback((event: React.DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     event.stopPropagation();
@@ -3594,6 +3662,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         size: file.size,
         lastModified: file.lastModified,
         type: file.type,
+        previewUrl: createTrackedImagePreviewUrl(file),
       };
       entry.id = getContextFileId(entry);
       handleAddFile(entry);
@@ -3618,7 +3687,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         path,
       });
     }
-  }, [handleAddFile, normalizeDroppedPath]);
+  }, [createTrackedImagePreviewUrl, handleAddFile, normalizeDroppedPath]);
 
   const handleComposerPaste = useCallback(
     (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -3643,12 +3712,28 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
       event.preventDefault();
 
+      const imageNamePattern = /^clipboard-image-(\d+)\.(png|jpg|jpeg|gif|webp|bmp)$/i;
+      const nextImageIndex =
+        filesInContext.reduce((maxIndex, file) => {
+          const name = typeof file?.name === "string" ? file.name : "";
+          const match = name.match(imageNamePattern);
+          if (!match) {
+            return maxIndex;
+          }
+          const parsed = Number.parseInt(match[1], 10);
+          return Number.isFinite(parsed) ? Math.max(maxIndex, parsed) : maxIndex;
+        }, 0) + 1;
+      let clipboardImageIndex = nextImageIndex;
+
       pastedFiles.forEach((file, index) => {
-        const fallbackExt = file.type.startsWith("image/")
+        const isImage = file.type.startsWith("image/");
+        const fallbackExt = isImage
           ? file.type.split("/")[1] || "png"
           : "bin";
         const fallbackName = `pasted-${Date.now()}-${index + 1}.${fallbackExt}`;
-        const name = (file.name || "").trim() || fallbackName;
+        const name = isImage
+          ? `clipboard-image-${clipboardImageIndex++}.${fallbackExt}`
+          : (file.name || "").trim() || fallbackName;
 
         const entry: AnyRecord = {
           id: null,
@@ -3658,12 +3743,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           size: file.size,
           lastModified: file.lastModified,
           type: file.type,
+          previewUrl: createTrackedImagePreviewUrl(file),
         };
         entry.id = getContextFileId(entry);
         handleAddFile(entry);
       });
     },
-    [handleAddFile],
+    [createTrackedImagePreviewUrl, filesInContext, handleAddFile],
   );
 
   const handleSlashSuggestionSelect = useCallback((commandName: string) => {
