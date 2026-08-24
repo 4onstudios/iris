@@ -3,9 +3,9 @@ type OpenRouterModelSettings = {
     max_tokens: number;
   };
   provider: {
-    order: string[];
-    allow_fallbacks: boolean;
-    require_parameters: boolean;
+    order?: string[];
+    allow_fallbacks?: boolean;
+    require_parameters?: boolean;
   };
 };
 
