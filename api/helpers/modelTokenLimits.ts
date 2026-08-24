@@ -7,6 +7,10 @@ const MODEL_INPUT_TOKEN_LIMITS: Record<string, number> = {
   "openrouter/deepseek/deepseek-v4-flash": 128_000,
   "openrouter/openai/gpt-5.5": 1_000_000,
   "openrouter/openai/gpt-5.5-pro": 1_000_000,
+  "openrouter/openai/gpt-5.1-codex-mini": 400_000,
+  "openrouter/openai/gpt-5.1-codex": 400_000,
+  "openrouter/openai/gpt-5.1-codex-max": 400_000,
+  "openrouter/openai/gpt-5.2-codex": 400_000,
   // OpenRouter's Codex route includes tool schemas in the provider context;
   // keep a conservative effective budget instead of using the raw model limit.
   "openrouter/openai/gpt-5.3-codex": 64_000,
