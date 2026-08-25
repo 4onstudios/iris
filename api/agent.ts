@@ -3475,7 +3475,11 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       normalizedToolCalls.length + normalizedExecutedToolResults.length,
     );
 
-    if (normalizedToolCalls.length > 0 && pendingConfirmations.length === 0) {
+    if (
+      normalizedToolCalls.length > 0 &&
+      pendingConfirmations.length === 0 &&
+      toolCallsUsed >= maxToolCalls
+    ) {
       const synthesisResult = await generateBackendOnlySynthesis(normalizedExecutedToolResults);
       responseText = synthesisResult.text || responseText;
       usageSummary = mergeTokenUsage(usageSummary, normalizeTokenUsage(synthesisResult.usage));
