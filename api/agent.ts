@@ -2629,6 +2629,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         let backendSynthesisPerformed = false;
         if (
           normalizedStreamToolCalls.length > 0 &&
+          streamBudgetReached &&
           streamedSuspendedTools.length === 0 &&
           streamPendingConfirmations.length === 0
         ) {

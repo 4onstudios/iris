@@ -490,6 +490,78 @@ describe("agent chat streaming", () => {
     }
   }, 30000);
 
+  it("preserves pending tool calls when the stream budget is not exhausted", async () => {
+    const generate = jest.fn(async () => ({
+      text: "Unexpected synthesis.",
+      steps: [],
+      toolCalls: [],
+    }));
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate,
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "pending_1",
+            },
+          },
+        ]),
+        text: Promise.resolve("I need to inspect the README."),
+        toolCalls: Promise.resolve([
+          {
+            toolName: "read_file",
+            args: { filePath: "README.md" },
+            toolCallId: "pending_1",
+          },
+        ]),
+        steps: Promise.resolve([
+          {
+            toolCalls: [{ toolName: "read_file" }],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "Inspect the README",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-waiting-tool",
+        isTauri: false,
+        stream: true,
+        maxSteps: 2,
+      });
+
+      expect(response.status).toBe(200);
+      expect(generate).not.toHaveBeenCalled();
+
+      const doneChunk = response.body
+        .split("\n\n")
+        .find((chunk) => chunk.includes("event: done"));
+      const doneDataLine = (doneChunk || "")
+        .split("\n")
+        .find((line) => line.startsWith("data:"));
+      const donePayload = JSON.parse(String(doneDataLine).replace(/^data:\s*/, ""));
+
+      expect(donePayload.lifecycleState).toBe("waiting_tool");
+      expect(donePayload.toolCalls).toEqual([
+        expect.objectContaining({
+          name: "read_file",
+          toolCallId: "pending_1",
+          status: "pending",
+        }),
+      ]);
+      expect(donePayload.maxStepsReached).toBe(false);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
   it("returns processed AIRIS diff metadata instead of the raw streamed edit result", async () => {
     const oldSecret = "sk-abcdefghijklmnopqrstuvwxyz123456";
     const newSecret = "sk-zyxwvutsrqponmlkjihgfedcba654321";
