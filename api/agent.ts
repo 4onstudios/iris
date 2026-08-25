@@ -2164,7 +2164,10 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       completedToolResults: ExecutedToolResult[],
     ): Promise<AgentGenerateResult> => {
       const completedResults = completedToolResults.length > 0
-        ? JSON.stringify(completedToolResults.map(({ name, args, result }) => ({ name, args, result })))
+        ? serializeToolResultsForContinuation(
+            completedToolResults.map(({ name, result }) => ({ name, result })),
+            "unknown_tool",
+          )
         : "No tools completed before the action budget was exhausted.";
       const synthesisPrompt = `${prompt}\n\nThe server-side tool-action budget is exhausted. Do not call any tools. Produce the final answer now using only the conversation and completed tool results below. Clearly distinguish verified findings from uncertainty.\n\nCompleted tool results:\n${completedResults}`;
 
