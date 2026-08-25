@@ -272,8 +272,8 @@ describe("runConversationLoop", () => {
     expect(requestBody.conversationHistory).toEqual([]);
   });
 
-  it("fails fast when backend returns pending tool calls", async () => {
-    (global.fetch as jest.Mock).mockResolvedValue({
+  it("renders a terminal backend response without retrying pending tool calls", async () => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce({
       ok: true,
       status: 200,
       headers: {
@@ -290,22 +290,17 @@ describe("runConversationLoop", () => {
         ],
         executedToolResults: [],
       }),
-    });
+      });
 
     const { params } = createParams();
 
     const result = await runConversationLoop(params as any);
 
     expect(result).toMatchObject({
-      success: false,
-      error: expect.stringContaining("Backend-only tool execution is enabled"),
+      success: true,
+      response: "Attempting to continue",
     });
-    expect(result.pendingToolCalls).toEqual([
-      {
-        name: "readFile",
-        args: { filePath: "README.md" },
-      },
-    ]);
+    expect((global.fetch as jest.Mock).mock.calls.length).toBe(1);
   });
 
   it("preserves UNC paths in workspace mutation events", async () => {
@@ -537,9 +532,8 @@ describe("runConversationLoop", () => {
     );
   });
 
-  it("requests exactly one max-budget synthesis continuation and returns the final answer", async () => {
-    (global.fetch as jest.Mock)
-      .mockResolvedValueOnce({
+  it("renders a max-budget backend response without requesting a synthesis continuation", async () => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce({
         ok: true,
         status: 200,
         headers: {
@@ -560,62 +554,21 @@ describe("runConversationLoop", () => {
           maxStepsReached: true,
           stepsUsed: 1,
         }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        headers: {
-          get: jest.fn(() => "application/json"),
-        },
-        json: jest.fn().mockResolvedValue({
-          success: true,
-          response: "Final synthesized answer from collected tool results.",
-          toolCalls: [],
-          executedToolResults: [],
-          maxStepsReached: false,
-          stepsUsed: 1,
-        }),
       });
 
     const { params } = createParams();
     const result = await runConversationLoop(params as any);
 
-    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({
       success: true,
-      response: "Final synthesized answer from collected tool results.",
+      response: "Exploration budget reached after tool execution.",
       waitingForUserInput: false,
     });
-
-    const secondCall = (global.fetch as jest.Mock).mock.calls[1];
-    const secondBody = JSON.parse(String(secondCall?.[1]?.body || "{}"));
-    const continuationMessages = (secondBody.conversationHistory || []).filter(
-      (msg: any) => msg?.role === "user" && msg?.continuationType === "tool_results",
-    );
-
-    expect(continuationMessages).toHaveLength(1);
-    expect(continuationMessages[0].content).toContain("Tool execution results:");
-    expect(continuationMessages[0].content).toContain("Tool: readFile");
-    expect(continuationMessages[0].content).not.toContain(
-      "The tool-action budget is exhausted and tools are disabled for this turn.",
-    );
-    const synthesisMessage = secondBody.conversationHistory.at(-1);
-    expect(synthesisMessage).toMatchObject({
-      role: "user",
-      continuationType: "final_synthesis",
-    });
-    expect(secondBody.message).toBe(synthesisMessage.content);
-    expect(synthesisMessage.content).toContain(
-      "The tool-action budget is exhausted and tools are disabled for this turn.",
-    );
-    expect(synthesisMessage.content).toContain(
-      "Do not plan more searches, promise to continue, or describe tool calls you would make.",
-    );
   });
 
-  it("requests synthesis when the tool budget is reached without streamed results", async () => {
-    (global.fetch as jest.Mock)
-      .mockResolvedValueOnce({
+  it("renders an empty max-budget backend response without a retry", async () => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce({
         ok: true,
         status: 200,
         headers: { get: jest.fn(() => "application/json") },
@@ -627,32 +580,19 @@ describe("runConversationLoop", () => {
           maxStepsReached: true,
           stepsUsed: 10,
         }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        headers: { get: jest.fn(() => "application/json") },
-        json: jest.fn().mockResolvedValue({
-          success: true,
-          response: "Final answer after the tool budget was reached.",
-          toolCalls: [],
-          executedToolResults: [],
-          maxStepsReached: false,
-          stepsUsed: 1,
-        }),
       });
 
     const { params } = createParams();
     const result = await runConversationLoop(params as any);
 
-    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({
       success: true,
-      response: "Final answer after the tool budget was reached.",
+      response: "",
     });
   });
 
-  it("shares the max tool-call budget across continuation requests", async () => {
+  it("leaves max tool-call budgeting to the backend across recovery requests", async () => {
     localStorage.setItem("settings.agentMaxSteps", "3");
     (global.fetch as jest.Mock)
       .mockResolvedValueOnce({
@@ -687,35 +627,20 @@ describe("runConversationLoop", () => {
           maxStepsReached: false,
         }),
       })
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        headers: { get: jest.fn(() => "application/json") },
-        json: jest.fn().mockResolvedValue({
-          success: true,
-          response: "Final answer within the shared budget.",
-          toolCalls: [],
-          executedToolResults: [],
-          toolCallsUsed: 0,
-          maxStepsReached: false,
-        }),
-      });
+      ;
 
     try {
       const { params } = createParams();
       const result = await runConversationLoop(params as any);
 
-      expect(global.fetch).toHaveBeenCalledTimes(3);
+      expect(global.fetch).toHaveBeenCalledTimes(2);
       const requestBodies = (global.fetch as jest.Mock).mock.calls.map((call) =>
         JSON.parse(String(call?.[1]?.body || "{}")),
       );
-      expect(requestBodies.map((body) => body.maxSteps)).toEqual([3, 1, 1]);
-      expect(requestBodies[2].conversationHistory.at(-1)).toMatchObject({
-        continuationType: "final_synthesis",
-      });
+      expect(requestBodies.map((body) => body.maxSteps)).toEqual([3, 3]);
       expect(result).toMatchObject({
         success: true,
-        response: "Final answer within the shared budget.",
+        response: "",
       });
     } finally {
       localStorage.removeItem("settings.agentMaxSteps");

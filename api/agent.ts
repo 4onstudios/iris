@@ -2160,6 +2160,29 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       generateOptions.toolChoice = "none";
     }
 
+    const generateBackendOnlySynthesis = async (
+      completedToolResults: ExecutedToolResult[],
+    ): Promise<AgentGenerateResult> => {
+      const completedResults = completedToolResults.length > 0
+        ? JSON.stringify(completedToolResults.map(({ name, args, result }) => ({ name, args, result })))
+        : "No tools completed before the action budget was exhausted.";
+      const synthesisPrompt = `${prompt}\n\nThe server-side tool-action budget is exhausted. Do not call any tools. Produce the final answer now using only the conversation and completed tool results below. Clearly distinguish verified findings from uncertainty.\n\nCompleted tool results:\n${completedResults}`;
+
+      return generateWithRetry(
+        agent,
+        synthesisPrompt,
+        {
+          maxSteps: 1,
+          maxOutputTokens,
+          ...(mastraMemoryScope ? { memory: mastraMemoryScope } : {}),
+          toolChoice: "none" as const,
+          toolCallConcurrency: 1,
+          requestContext: agentRequestContext,
+        },
+        modelProfile.generateRetryAttempts,
+      );
+    };
+
     if (req.body.stream) {
       res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
       res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -2570,7 +2593,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           [...streamedPendingToolCalls, ...mappedToolCalls],
           reconciledStreamToolResults,
         );
-        const normalizedStreamToolCalls =
+        let normalizedStreamToolCalls =
           normalizedStreamLifecycle.pendingToolCalls.map((call) => ({
             name: call.name,
             args: call.args,
@@ -2599,6 +2622,25 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             resolveToolExecutionStatus(toolResult.result) === "pending_confirmation",
         );
 
+        let finalResponseText = finalText;
+        let backendSynthesisPerformed = false;
+        if (
+          normalizedStreamToolCalls.length > 0 &&
+          streamedSuspendedTools.length === 0 &&
+          streamPendingConfirmations.length === 0
+        ) {
+          const synthesisResult = await generateBackendOnlySynthesis(
+            normalizedStreamExecutedResults,
+          );
+          finalResponseText = synthesisResult.text || finalText;
+          normalizedStreamToolCalls = [];
+          backendSynthesisPerformed = true;
+          streamTokenUsage = mergeTokenUsage(
+            streamTokenUsage,
+            normalizeTokenUsage(synthesisResult.usage),
+          );
+        }
+
         let streamLifecycleState: RunLifecycleState = "succeeded";
         let streamStopReason: RunStopReason = "completed";
         if (streamedSuspendedTools.length > 0) {
@@ -2610,7 +2652,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         } else if (normalizedStreamToolCalls.length > 0) {
           streamLifecycleState = "waiting_tool";
           streamStopReason = "none";
-        } else if (streamBudgetReached) {
+        } else if (streamBudgetReached && !backendSynthesisPerformed) {
           streamLifecycleState = "paused";
           streamStopReason = "max_steps_reached";
         }
@@ -2639,7 +2681,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           runId: resolvedRunId,
           lifecycleState,
           stopReason,
-          response: finalText,
+          response: finalResponseText,
           toolCalls: normalizedStreamToolCalls,
           executedToolResults: normalizedStreamExecutedResults,
           suspendedTools: streamedSuspendedTools,
@@ -2647,7 +2689,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           model: modelId,
           autoFixAttempted: false,
           autoFixFailureCount: 0,
-          maxStepsReached: streamBudgetReached,
+          maxStepsReached: streamBudgetReached && !backendSynthesisPerformed,
           stepsUsed: streamStepsUsed,
           maxSteps: maxSteps,
           toolCallsUsed: streamToolCallsUsed,
@@ -2939,7 +2981,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       toolCalls,
       executedToolResults,
     );
-    const normalizedToolCalls = normalizedLifecycle.pendingToolCalls.map((call) => ({
+    let normalizedToolCalls = normalizedLifecycle.pendingToolCalls.map((call) => ({
       name: call.name,
       args: call.args,
       status: "pending" as ToolExecutionStatus,
@@ -2978,6 +3020,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     let autoFixFailureCount = 0;
     let reflectionAttemptCount = 0;
     let reflectionStopReason: ReflectionStopReason = "none";
+    let backendSynthesisPerformed = false;
     const countResultToolCalls = (generationResult: AgentGenerateResult): number =>
       generationResult.steps?.reduce(
         (total, step) => total + (Array.isArray(step.toolCalls) ? step.toolCalls.length : 0),
@@ -3429,7 +3472,15 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       normalizedToolCalls.length + normalizedExecutedToolResults.length,
     );
 
-    const maxStepsReached = toolCallsUsed >= maxToolCalls;
+    if (normalizedToolCalls.length > 0 && pendingConfirmations.length === 0) {
+      const synthesisResult = await generateBackendOnlySynthesis(normalizedExecutedToolResults);
+      responseText = synthesisResult.text || responseText;
+      usageSummary = mergeTokenUsage(usageSummary, normalizeTokenUsage(synthesisResult.usage));
+      normalizedToolCalls = [];
+      backendSynthesisPerformed = true;
+    }
+
+    const maxStepsReached = toolCallsUsed >= maxToolCalls && !backendSynthesisPerformed;
 
     let completionState: RunLifecycleState = "succeeded";
     let completionStopReason: RunStopReason = "completed";
