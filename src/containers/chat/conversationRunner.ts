@@ -40,7 +40,6 @@ import {
   patchAssistantMessage,
 } from "./messageState";
 import {
-  buildMaxStepsBranchResult,
   buildSuspensionBranchResult,
 } from "./responseBranchProcessor";
 import { shouldWaitForKeepUndoNavigation } from "./keepUndoResume";
@@ -460,7 +459,6 @@ export async function runConversationLoop<T extends AnyRecord>({
   let continueLoop = true;
   let emptyPostToolResponseRetries = 0;
   let streamRecoveryContinuationAttempts = 0;
-  let maxStepsSynthesisAttempts = 0;
   let lastAIResponse = "";
   let latestUsage: AnyRecord | undefined;
   const allExecutedToolResults: ChatToolResult[] = [];
@@ -693,8 +691,7 @@ export async function runConversationLoop<T extends AnyRecord>({
       }
 
       const maxToolCalls = Math.max(1, Math.min(100, Math.floor(maxSteps)));
-      const remainingToolCalls = Math.max(0, maxToolCalls - totalToolCallsUsed);
-      maxSteps = maxStepsSynthesisAttempts > 0 ? 1 : Math.max(1, remainingToolCalls);
+      maxSteps = maxToolCalls;
 
       const requestPayload = {
         message: conversationMessages[conversationMessages.length - 1].content,
@@ -1004,8 +1001,6 @@ export async function runConversationLoop<T extends AnyRecord>({
         maxToolCalls,
         totalToolCallsUsed + currentTurnToolCallsUsed,
       );
-      const aggregateToolBudgetReached =
-        maxStepsSynthesisAttempts === 0 && totalToolCallsUsed >= maxToolCalls;
       emitWorkspaceMutations(
         getSuccessfulWorkspaceMutations(normalizedExecutedToolResults),
         workspaceRoot,
@@ -1170,46 +1165,6 @@ export async function runConversationLoop<T extends AnyRecord>({
           toolCalls.length,
           "tools - this may indicate looping",
         );
-      }
-
-      if (maxStepsReached || aggregateToolBudgetReached) {
-        console.log("⚠️ Agent exploration budget reached");
-
-        if (aiResponse && aiResponse.trim().length > 0) {
-          lastAIResponse = aiResponse;
-        }
-
-        if (maxStepsSynthesisAttempts < 1) {
-          maxStepsSynthesisAttempts += 1;
-          conversationMessages.push({
-            role: "assistant",
-            content: aiResponse,
-            toolCalls: [],
-          });
-          appendToolResultsToConversation(
-            conversationMessages,
-            allExecutedToolResults,
-          );
-          conversationMessages.push({
-            role: "user",
-            content: [
-              "The tool-action budget is exhausted and tools are disabled for this turn.",
-              "Produce the final answer now using only the evidence above.",
-              "Do not plan more searches, promise to continue, or describe tool calls you would make.",
-              "Clearly distinguish verified findings from anything that remains uncertain.",
-            ].join("\n"),
-            continuationType: "final_synthesis",
-          });
-          console.warn("⚠️ Step limit reached. Requesting one final-answer synthesis turn.");
-          continue;
-        }
-
-        return buildMaxStepsBranchResult({
-          aiResponse: lastAIResponse,
-          conversationHistory: conversationMessages,
-          allExecutedToolResults,
-          usage: latestUsage,
-        });
       }
 
       const previousMessage = conversationMessages[conversationMessages.length - 1];
@@ -1421,17 +1376,6 @@ export async function runConversationLoop<T extends AnyRecord>({
         content: aiResponse,
         toolCalls: toolCalls,
       });
-      const pendingToolNames = toolCalls
-        .map((call: AnyRecord) => (typeof call?.name === "string" ? call.name : "unknown_tool"))
-        .filter((name: string) => name.length > 0);
-      const backendContractError =
-        "Backend-only tool execution is enabled, but the backend returned pending tool calls. " +
-        "All agent tools must execute server-side before returning a response.";
-
-      console.error("❌ Backend-only contract violation: pending tool calls returned", {
-        pendingToolNames,
-        count: toolCalls.length,
-      });
 
       setMessages((prev) =>
         patchAssistantMessage(prev, {
@@ -1446,11 +1390,12 @@ export async function runConversationLoop<T extends AnyRecord>({
 
       console.groupEnd();
       return {
-        success: false,
-        error: backendContractError,
+        success: true,
+        response: aiResponse,
         conversationHistory: conversationMessages,
         usage: latestUsage,
-        pendingToolCalls: toolCalls,
+        toolResults: allExecutedToolResults,
+        ...(streamRecovery ? { streamRecovery } : {}),
       };
     } catch (error: unknown) {
       const err = error as AnyRecord;
