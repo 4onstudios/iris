@@ -32,6 +32,7 @@ import {
   type PendingToolCall,
 } from "./core/agent/utils/toolLifecycle";
 import { redactToolResult } from "./core/agent/utils/toolResultSafetyProcessor";
+import type { ToolCallBudget } from "./core/agent/utils/toolCallBudget";
 import { serializeToolResultsForContinuation } from "./core/containers/chat/toolResultSerialization";
 import {
   createDefaultAgentRegistry,
@@ -2115,13 +2116,14 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       ),
     );
 
-    const toolCallBudget = { limit: maxToolCalls, admitted: 0 };
+    const toolCallBudget: ToolCallBudget = { limit: maxToolCalls, admitted: 0 };
     const stopWhenToolBudgetReached = ({
       steps,
     }: {
       steps: Array<{ toolCalls?: unknown[] }>;
     }) =>
       toolCallBudget.admitted >= maxToolCalls ||
+      toolCallBudget.stopReason === "repeated_call" ||
       steps.reduce(
         (total, step) => total + (Array.isArray(step.toolCalls) ? step.toolCalls.length : 0),
         0,
@@ -2616,7 +2618,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             ? streamToolCallsFromSteps
             : normalizedStreamToolCalls.length + normalizedStreamExecutedResults.length;
         const streamBudgetReached =
-          streamToolCallsUsed >= maxToolCalls &&
+          (streamToolCallsUsed >= maxToolCalls || toolCallBudget.stopReason === "repeated_call") &&
           (streamLastStepHadToolCalls ||
             (!Array.isArray(streamSteps) && normalizedStreamToolCalls.length > 0));
 
@@ -2672,6 +2674,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             stepsUsed: streamStepsUsed,
             toolCallsUsed: streamToolCallsUsed,
             budgetReached: streamBudgetReached,
+            toolBudgetStopReason: toolCallBudget.stopReason,
           },
         );
         writeEvent("lifecycle", {
@@ -3479,7 +3482,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     if (
       normalizedToolCalls.length > 0 &&
       pendingConfirmations.length === 0 &&
-      toolCallsUsed >= maxToolCalls
+      (toolCallsUsed >= maxToolCalls || toolCallBudget.stopReason === "repeated_call")
     ) {
       const synthesisResult = await generateBackendOnlySynthesis(normalizedExecutedToolResults);
       responseText = synthesisResult.text || responseText;
