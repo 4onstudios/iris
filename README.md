@@ -1,8 +1,18 @@
 # AIRIS ✨
 
-AIRIS is a **privacy-first AI coding workspace** with built-in intelligence, advanced observability, and token optimization. It is powered by vector search, large language models, and an event-based architecture with knowledge graph technology.
+**The AI-native coding workspace that puts you in control.**
 
-AIRIS is a **Bring Your Own Key (BYOK)** service designed for **enterprise teams**. You bring and control your own LLM API keys (OpenAI, Anthropic, Google), so your organization keeps control over provider access, billing, and key lifecycle.
+AIRIS is a **privacy-first AI coding workspace** that combines intelligent code assistance with unmatched cost transparency. Powered by large language models, vector search, and advanced observability—with full support for your own API keys.
+
+## Why AIRIS?
+
+- 💰 **70-90% cost savings** - Intelligent token optimization through semantic caching and knowledge graphs
+- 🔐 **Privacy by default** - BYOK model: your keys, your billing, your data (no intermediaries)
+- 📊 **See every dollar** - Real-time dashboard showing token usage, cache performance, and cost savings
+- ⚡ **Works instantly** - Browser-based (no install) or lightweight desktop app (3MB)
+- 🏢 **Enterprise-ready** - Multi-model support (GPT-4o, Claude, Gemini), team controls, security-first design
+
+AIRIS is your solution if you want AI assistance without the AI bill bloat—or if your organization requires control over API keys and provider billing.
 
 **Enterprise-ready BYOK:** configure provider keys in **Settings -> API Keys**.
 
@@ -24,76 +34,64 @@ AIRIS is a **Bring Your Own Key (BYOK)** service designed for **enterprise teams
 
 ## 🎯 What is AIRIS?
 
-AIRIS combines an intelligent secure editor with advanced observability and token optimization. Unlike full-featured IDEs like VS Code, Airis focuses on AI-native development with exceptional cost transparency and team control.
+AIRIS is an **AI-native coding workspace** built for developers and enterprise teams who demand privacy, cost transparency, and control. It combines an intelligent code assistant with real-time observability and intelligent token optimization—all with your own API keys.
 
-For enterprise adoption, AIRIS follows a **BYOK model**: your company uses its own model-provider credentials instead of shared platform keys.
+**Your code, your keys, your control.** AIRIS uses a Bring Your Own Key (BYOK) model, so you maintain full control over your LLM provider, billing, and data—no shared platform keys, no vendor lock-in.
 
-**Think of it as a security-first AI workspace in the same product class as Cursor, Warp, GitHub Copilot, and JetBrains AI tooling** - optimized for professional coding workflows rather than IDE replacement.
-
-### 🆚 AIRIS vs VS Code
-
-| Feature                | Airis                                  | VS Code                         |
-| ---------------------- | -------------------------------------- | ------------------------------- |
-| **Platform**           | Browser + Desktop (Tauri, 3MB)         | Desktop only (Electron, ~200MB) |
-| **Focus**              | AI coding assistant with observability | Full-featured IDE               |
-| **AI Models**          | GPT-4o, Claude, Gemini                 | Requires extensions             |
-| **Token Optimization** | 70-90% savings via knowledge graph     | Not available                   |
-| **Observability**      | Built-in real-time dashboard           | Limited, extension-based        |
-| **Installation**       | Optional (works in browser)            | Required                        |
-| **Debugger**           | ❌                                     | ✅                              |
-| **Git UI**             | ❌                                     | ✅                              |
-| **Extensions**         | ❌                                     | ✅ 1000s available              |
-| **Cost Tracking**      | ✅ Real-time AI cost monitoring        | ❌                              |
+Whether you're coding solo or managing a team, AIRIS delivers:
+- **70-90% AI cost reduction** through intelligent token optimization
+- **Built-in transparency** with real-time dashboards showing token usage and savings
+- **Privacy-first design** with full BYOK enterprise support
+- **Zero installation friction** (works instantly in browser or desktop)
 
 ## ✨ Key Features
 
-### 🤖 Agentic Coding
+### 💰 Dramatic Cost Savings
 
-- **Multi-model support** - Switch between OpenAI, Anthropic, and Google models
-- **BYOK for enterprise** - Use your organization's own API keys and billing accounts
-- **AI-powered code assistance** - Intelligent refactoring and suggestions
-- **LSP integration** - Code completion, go-to-definition, find references
-- **Autonomous task execution** - Multi-step operations with progress tracking
-- **Pattern matching engine** - Semantic analysis and code structure detection
-- **API-based architecture** - Clean separation between UI and agent logic
-
-### 🔍 Advanced Observability
-
-- **Real-time metrics dashboard** - Monitor token usage, cache performance, and cost savings
-- **Event-based architecture** - Complete visibility into all system operations
-- **Knowledge graph visualization** - See code relationships and dependencies
-- **Agent activity tracking** - Monitor task execution and progress
-- **Live event stream** - Real-time system operation monitoring
-
-### 💰 Token Optimization
-
-- **70-90% token cost reduction** through intelligent caching
+- **70-90% token cost reduction** through intelligent caching and semantic analysis
 - **Smart context selection** - Only relevant code sent to AI models
 - **LRU caching strategy** - Frequently used contexts stay in cache
-- **Relationship tracking** - Understand code dependencies for better context
-- **Cost tracking** - Save ~$31,680/year for 10-person teams
+- **Knowledge graph relationships** - Understand code dependencies for better context
+- **Real-time cost tracking** - Save ~$31,680/year for 10-person teams
 
-### 📊 Comprehensive Dashboard
+### 🔐 Full Control & Privacy
 
-Press `⌘K` (Mac) or `Ctrl+K` (Windows) to access:
+- **Bring Your Own Key (BYOK)** - Use your organization's OpenAI, Anthropic, or Google accounts
+- **Multi-model support** - Switch between GPT-4o, Claude, Gemini anytime
+- **Your billing, your control** - No platform markup, no shared keys, no vendor lock-in
+- **Enterprise compliance** - Team-scoped API keys, audit logs, security-first design
+- **Desktop key sync** - Desktop app stores credentials locally only (never sent to cloud)
 
-- **Metrics** - Token usage, cache hit rates, cost savings
-- **Knowledge Graph** - Visual representation of code structure
-- **Events** - Live stream of system operations
-- **Agent Activity** - Task execution and progress
-- **Logs** - Complete system activity history
+### 📊 Real-Time Observability Dashboard
 
-### 🌐 Dual Platform Support
+Press `⌘K` (Mac) or `Ctrl+K` (Windows) to unlock:
 
-- **Web Mode** - Works directly in browser using File System Access API
-  - No installation required
-  - Permission-based file access
-  - IndexedDB caching
-- **Desktop Mode** - Native Tauri application
+- **Metrics** - Token usage, cache hit rates, cost savings in real-time
+- **Knowledge Graph** - Visual representation of your codebase relationships
+- **Live Event Stream** - See every system operation as it happens
+- **Agent Activity** - Track autonomous task execution and progress
+- **Complete Logs** - Full history of all system activities
+
+### 🤖 Intelligent Code Assistance
+
+- **AI-powered refactoring** - Context-aware suggestions and multi-step code transformations
+- **Autonomous task execution** - Multi-step operations with progress tracking
+- **LSP integration** - Native code completion, go-to-definition, find references
+- **Semantic analysis** - Pattern detection and code structure understanding
+- **API-based agent** - Clean separation enables integration with external tools
+
+### 🌐 Works Anywhere, No Setup Required
+
+- **Browser Mode** - Start instantly at [airis.4onstudios.com](https://airis.4onstudios.com/)
+  - No installation needed
+  - Permission-based file access via File System Access API
+  - IndexedDB caching for offline work
+  
+- **Native Desktop App** - Download lightweight Tauri app (3MB)
+  - macOS, Windows, Linux support
   - Direct file system access
-  - No permissions needed
-  - 3MB bundle size (vs 100MB+ Electron)
-  - Offline support
+  - Full offline capability
+  - ~100x smaller than traditional Electron apps
 
 ## 🏢 Enterprise BYOK & Security
 
@@ -151,6 +149,86 @@ Set provider keys in the app under **Settings → API Keys**.
 - User provides keys in Settings → API Keys
 - Persisted to localStorage (web) or Tauri SQLite (desktop)
 - Used by agent for LLM provider access
+
+### MCP Server Configuration
+
+AIRIS supports **Model Context Protocol (MCP) servers** for extending the coding agent with custom tools and capabilities in **desktop mode**. Configure them in **Settings → MCP Servers** (Tauri desktop app only).
+
+#### What are MCP Servers?
+
+MCP servers are local processes that expose tools to the AIRIS coding agent via the Model Context Protocol. They communicate over stdio and allow you to:
+- Add custom tools and integrations
+- Connect to external services and APIs
+- Extend agent capabilities without modifying AIRIS core
+- Use published MCP servers (e.g., Anthropic's official ecosystem)
+
+#### Adding an MCP Server
+
+Each MCP server configuration requires:
+
+| Field | Description | Example |
+|-------|-------------|---------|
+| **Name** | Display name in the settings UI | `Filesystem MCP` |
+| **Command** | Executable name or full path | `npx` or `/usr/local/bin/python3` |
+| **Args** | Arguments passed to the command | `["-y", "@modelcontextprotocol/server-filesystem"]` |
+| **Environment** | Optional env variables (key=value pairs) | `NODE_ENV=production` |
+| **Enabled** | Toggle server on/off | checkbox |
+
+#### Common Examples
+
+**Anthropic Filesystem Server:**
+```
+Name: Filesystem
+Command: npx
+Args: -y @modelcontextprotocol/server-filesystem
+Environment: (none)
+```
+
+**Python-based Server:**
+```
+Name: My Python Server
+Command: python3
+Args: /path/to/server.py
+Environment: PYTHONPATH=/path/to/lib
+```
+
+**Custom Script:**
+```
+Name: Custom Tool
+Command: /usr/local/bin/my-tool
+Args: --config /etc/myconfig.json
+Environment: API_KEY=your_key
+```
+
+#### Testing & Discovering Tools
+
+After adding a server:
+1. Click **"Discover Tools"** to validate the connection
+2. AIRIS will connect to the server and list available tools
+3. If successful, you'll see the tool count and a "Connected" badge
+4. If it fails, you'll see an error message (missing command, connection issue, etc.)
+
+#### Configuration Limits
+
+- **Max 10 servers** per workspace
+- **Command length:** 300 characters
+- **Argument length:** 500 characters per arg, max 40 args
+- **Env variables:** max 60 variables, keys/values sanitized for safety
+- **Server names:** max 100 characters
+
+#### Environment Variable Safety
+
+Environment variables are validated to:
+- Only accept `[A-Za-z_][A-Za-z0-9_]*` key patterns (standard shell variable names)
+- Prevent shell injection through special character filtering
+- Allow up to 2000 characters per value for flexible configuration
+
+#### Desktop-Only Feature
+
+MCP servers are only available in the **Tauri desktop application**. They are not supported in the browser-based web mode. This is because MCP servers require direct process execution capabilities that are only available in the desktop environment.
+
+- **Desktop (Tauri):** Servers run as local stdio processes with full file system access
+- **Web:** MCP servers are not available (use the web mode for simpler, tool-less workflows or desktop mode if you need MCP)
 
 ### Development Environment Setup
 
