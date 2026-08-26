@@ -136,4 +136,32 @@ describe("resolveImageMessageParts", () => {
 
     expect(parts).toHaveLength(0);
   });
+
+  it("enforces MAX_IMAGES_PER_REQUEST limit, accepting only the first image when multiple are provided", async () => {
+    const image1Path = path.join(workspaceRoot, "first.png");
+    const image2Path = path.join(workspaceRoot, "second.png");
+    const firstImageData = Buffer.from("first-unique-data-12345");
+    const secondImageData = Buffer.from("second-unique-data-67890");
+    await fs.writeFile(image1Path, firstImageData);
+    await fs.writeFile(image2Path, secondImageData);
+
+    const parts = await resolveImageMessageParts(
+      [
+        { name: "first.png", path: "first.png", type: "image/png" },
+        { name: "second.png", path: "second.png", type: "image/png" },
+      ],
+      workspaceRoot,
+      false,
+    );
+
+    expect(parts).toHaveLength(1);
+    expect(parts[0]).toMatchObject({ type: "image", mediaType: "image/png" });
+
+    // Verify it's the first image by checking the data URL encodes the first image's data
+    const dataUrl = (parts[0] as any).image as string;
+    expect(dataUrl).toMatch(/^data:image\/png;base64,/);
+    const base64Data = dataUrl.replace(/^data:image\/png;base64,/, "");
+    const decodedData = Buffer.from(base64Data, "base64").toString();
+    expect(decodedData).toBe("first-unique-data-12345");
+  });
 });

@@ -6,7 +6,6 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react";
 
-jest.mock("../src/styles/RegexSearchResults.css", () => ({}), { virtual: true });
 jest.mock("../src/styles/ChatMessage.css", () => ({}), { virtual: true });
 jest.mock("../src/styles/CodeReference.css", () => ({}), { virtual: true });
 

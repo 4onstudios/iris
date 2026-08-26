@@ -15,6 +15,7 @@ type MonacoTabEditorProps = {
   language: string;
   theme: string;
   value: string;
+  height?: string | number;
   options: MonacoType.editor.IStandaloneEditorConstructionOptions;
   keepCurrentModel?: boolean;
   beforeMount?: (monaco: Monaco) => void;
@@ -27,6 +28,7 @@ const MonacoTabEditor = ({
   language,
   theme,
   value,
+  height = "100%",
   options,
   keepCurrentModel,
   beforeMount,
@@ -36,6 +38,7 @@ const MonacoTabEditor = ({
   return (
     <MonacoEditor
       path={tabPath}
+      height={height}
       language={language}
       theme={theme}
       beforeMount={beforeMount}

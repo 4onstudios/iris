@@ -151,6 +151,14 @@ const config: webpack.Configuration & { devServer?: DevServerConfiguration } = {
         },
       },
       {
+        test: /\.js$/,
+        include: /node_modules\/(?:@assistant-ui|assistant-stream|assistant-cloud)/,
+        type: "javascript/auto",
+        resolve: {
+          fullySpecified: false,
+        },
+      },
+      {
         test: /\.(js|jsx|ts|tsx)$/,
         exclude: /node_modules/,
         use: {

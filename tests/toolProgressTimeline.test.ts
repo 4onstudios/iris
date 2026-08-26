@@ -10,6 +10,26 @@ describe("toolProgress timeline presentation", () => {
       label: "Read",
     });
 
+    expect(toToolTimelinePresentation("mastra_workspace_write_file")).toEqual({
+      kind: "create",
+      label: "Created",
+    });
+
+    expect(toToolTimelinePresentation("listDirectory")).toEqual({
+      kind: "read",
+      label: "Listed",
+    });
+
+    expect(toToolTimelinePresentation("createDirectory")).toEqual({
+      kind: "create",
+      label: "Created",
+    });
+
+    expect(toToolTimelinePresentation("mastra_workspace_delete")).toEqual({
+      kind: "delete",
+      label: "Deleted",
+    });
+
     expect(toToolTimelinePresentation("executeCommand")).toEqual({
       kind: "command",
       label: "Ran",
@@ -23,6 +43,11 @@ describe("toolProgress timeline presentation", () => {
 
   it("normalizes and maps aliases consistently", () => {
     expect(toToolTimelinePresentation("grepSearch")).toEqual({
+      kind: "search",
+      label: "Searched",
+    });
+
+    expect(toToolTimelinePresentation("mastra_workspace_grep")).toEqual({
       kind: "search",
       label: "Searched",
     });

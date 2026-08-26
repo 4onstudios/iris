@@ -43,7 +43,19 @@ const emitFileWritten = ({
   linesAdded: number;
   linesRemoved: number;
 }) => {
+  console.log("[DIFF-TRACE] Tauri file mutation produced diff", {
+    filePath,
+    oldLength: oldContent.length,
+    newLength: newContent.length,
+    diffLength: diff.length,
+    linesAdded,
+    linesRemoved,
+  });
   if (!diff || oldContent === newContent) {
+    console.warn("[DIFF-TRACE] Tauri diff dispatch skipped", {
+      filePath,
+      reason: !diff ? "empty-diff" : "contents-identical",
+    });
     return;
   }
   openDiffTab({
@@ -56,6 +68,7 @@ const emitFileWritten = ({
     fileExisted: true,
     diffKey: `${filePath}-${hashString(diff)}`,
   });
+  console.log("[DIFF-TRACE] Tauri file mutation dispatched openDiffTab", { filePath });
 };
 
 // Initialize Tauri imports only when in Tauri environment
@@ -1068,6 +1081,12 @@ export const tauriTools = {
       }
 
       await writeTextFile(filePath, updatedContent);
+
+      console.log("[DIFF-TRACE] Tauri editFile wrote file", {
+        filePath,
+        oldLength: currentContent.length,
+        newLength: updatedContent.length,
+      });
 
       // Generate diff for UI display
       const { createTwoFilesPatch } = await import("diff");

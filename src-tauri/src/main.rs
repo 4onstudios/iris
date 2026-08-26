@@ -285,11 +285,16 @@ fn start_bundled_server<R: Runtime>(
         .shell()
         .sidecar("node")
         .map_err(|e| format!("Failed to create node sidecar command: {}", e))?;
+    let node_env = if cfg!(debug_assertions) {
+        "development"
+    } else {
+        "production"
+    };
 
     let (mut rx, child) = sidecar
         .args([server_bundle.to_string_lossy().as_ref()])
         .env("PORT", port.to_string())
-        .env("NODE_ENV", "production")
+        .env("NODE_ENV", node_env)
         .env("TAURI_BUNDLED", "1")
         .env("IRIS_DESKTOP_TOKEN", token)
         .spawn()

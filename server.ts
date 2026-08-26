@@ -1371,11 +1371,31 @@ if (fsNative.existsSync(distDir)) {
   });
 }
 
-if (process.env.NODE_ENV !== "test") {
+  if (process.env.NODE_ENV !== "test") {
   const startServer = async () => {
+    // Log Python environment diagnostics to help troubleshoot version issues
+    const checkPythonAvailability = async () => {
+      const commands = [
+        { name: "python", args: ["--version"] },
+        { name: "python3", args: ["--version"] },
+      ];
+
+      for (const cmd of commands) {
+        try {
+          const result = await execFileAsync(cmd.name, cmd.args, { timeout: 1000 });
+          console.log(`✓ ${cmd.name} → ${result.stdout.trim()}`);
+        } catch (err) {
+          const error = err as Error;
+          console.warn(`✗ ${cmd.name} → ${error.message}`);
+        }
+      }
+    };
+
     if (process.env.TAURI_BUNDLED) {
       await hydrateDesktopApiKeys();
     }
+
+    await checkPythonAvailability();
 
     const server = app.listen(port, () => {
       console.log(`Server running on port ${port}`);

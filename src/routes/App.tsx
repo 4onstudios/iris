@@ -825,10 +825,6 @@ const App = (props: any) => {
       "--app-editor-zoom",
       String(editorZoomLevelToScale(editorZoom)),
     );
-    return () => {
-      document.documentElement.style.removeProperty("--app-ui-zoom");
-      document.documentElement.style.removeProperty("--app-editor-zoom");
-    };
   }, [editorZoom, uiZoom]);
 
   useEffect(() => {
@@ -3370,6 +3366,14 @@ const App = (props: any) => {
         resolved: false, // Track if diff has been accepted/discarded
       },
     }));
+    console.log("[DIFF-TRACE] diff tab data stored", {
+      diffPath,
+      filePath: resolvedFilePath,
+      readOnly: readOnly === true || source === "source-control",
+      originalLength: session.originalContent.length,
+      modifiedLength: session.modifiedContent.length,
+      hunkCount: session.hunks.length,
+    });
 
     // Use functional update to avoid stale closure issues with openTabs
     setOpenTabs((prev) => {
@@ -3412,7 +3416,15 @@ const App = (props: any) => {
         diffKey,
       } = payload as OpenDiffTabPayload & { diffContent?: string; diffKey?: string };
 
+      console.log("[DIFF-TRACE] App openDiffTab handler received", {
+        filePath,
+        diffLength: typeof diffContent === "string" ? diffContent.length : 0,
+        hasOriginal: typeof originalContent === "string",
+        hasModified: typeof modifiedContent === "string",
+      });
+
       if (!filePath) {
+        console.warn("[DIFF-TRACE] App handler rejected diff: missing filePath");
         return;
       }
 
@@ -3425,16 +3437,24 @@ const App = (props: any) => {
           diffContent,
         })
       ) {
+          console.warn("[DIFF-TRACE] App handler rejected diff: shouldOpenDiffTab=false", {
+            filePath,
+          });
         return;
       }
 
       // Dedup: if this exact diff was already opened in this session, skip.
       if (diffKey && globalOpenedDiffs.has(diffKey)) {
+        console.warn("[DIFF-TRACE] App handler rejected diff: duplicate diffKey", {
+          filePath,
+          diffKey,
+        });
         return;
       }
       if (diffKey) globalOpenedDiffs.add(diffKey);
 
       openDiffTab(payload);
+      console.log("[DIFF-TRACE] App handler forwarded diff to tab opener", { filePath });
     };
 
     setOpenDiffTabHandler(handler);
@@ -5607,6 +5627,24 @@ const App = (props: any) => {
       window.open(LATEST_RELEASE_URL, "_blank", "noopener,noreferrer");
     }
   }, [fetchLatestRelease, openReleaseNotesTab]);
+
+  useEffect(() => {
+    const activeDiffEntry = activeTab?.startsWith("diff://")
+      ? diffTabs[activeTab]
+      : undefined;
+    console.log("[DIFF-TRACE] App render gate", {
+      activeTab,
+      isDiffTab: Boolean(activeTab?.startsWith("diff://")),
+      hasDiffEntry: Boolean(activeDiffEntry),
+      openTabCount: openTabs.length,
+      diffTabCount: Object.keys(diffTabs).length,
+      editor: activeDiffEntry
+        ? activeDiffEntry.readOnly
+          ? "git"
+          : "editable"
+        : "none",
+    });
+  }, [activeTab, diffTabs, openTabs]);
 
   if (isRestoringFiles && regularTabsCount > 0) {
     return (

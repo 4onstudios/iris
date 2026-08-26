@@ -3,6 +3,7 @@ import type { Request, Response, NextFunction } from "express";
 import os from "os";
 import { randomUUID } from "node:crypto";
 import { createCodingAgent, createAgentRequestContext, getSkillsList } from "./core/agent/index";
+import fsNative from "fs";
 import fs from "fs/promises";
 import path from "path";
 import { truncateEnvironmentResponse } from "./helpers/agentUtils";
@@ -30,6 +31,8 @@ import {
   normalizeToolLifecycle,
   type PendingToolCall,
 } from "./core/agent/utils/toolLifecycle";
+import { redactToolResult } from "./core/agent/utils/toolResultSafetyProcessor";
+import type { ToolCallBudget } from "./core/agent/utils/toolCallBudget";
 import { serializeToolResultsForContinuation } from "./core/containers/chat/toolResultSerialization";
 import {
   createDefaultAgentRegistry,
@@ -105,8 +108,23 @@ type WorkspaceTreeNode = {
   children?: WorkspaceTreeNode[];
 };
 
+type StreamErrorRetryRequest = {
+  enabled?: boolean;
+  maxRetries?: number;
+  retryUnknownErrors?: boolean;
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+};
+
+type WorkspaceAirisConfig = {
+  agent?: {
+    streamErrorRetry?: StreamErrorRetryRequest;
+  };
+};
+
 type AgentChatRequestBody = {
   message: string;
+  chatSessionId?: string;
   runId?: string;
   conversationHistory?: ConversationMessage[];
   toolResults?: Array<Record<string, unknown>>;
@@ -127,6 +145,7 @@ type AgentChatRequestBody = {
   terminalAutoApproveRules?: TerminalAutoApproveRules;
   useMastraObservationalMemory?: boolean;
   observationalMemorySettings?: ObservationalMemorySettingsPayload;
+  streamErrorRetry?: StreamErrorRetryRequest;
 };
 
 type CommandConfirmationRequestBody = {
@@ -183,6 +202,19 @@ type GeneratedAgent = {
       (Record<string, unknown> | undefined)?,
     ]
   ) => Promise<AgentGenerateResult>;
+  setObjective?: (
+    objective: string,
+    options: {
+      threadId: string;
+      resourceId?: string;
+      maxRuns?: number;
+    },
+  ) => Promise<unknown>;
+  takeProcessedWorkspaceResults?: (generationId: string, toolCallIds: string[]) => Array<{
+    toolCallId: string;
+    result: Record<string, unknown>;
+  }>;
+  clearProcessedWorkspaceResults?: (generationId: string) => void;
 };
 
 const IMAGE_EXT_TO_MIME: Record<string, string> = {
@@ -197,6 +229,7 @@ const IMAGE_EXT_TO_MIME: Record<string, string> = {
 };
 
 const MAX_IMAGE_FILE_SIZE_BYTES = 5 * 1024 * 1024;
+const MAX_IMAGES_PER_REQUEST = 1;
 
 const resolveImageMediaType = (file: Record<string, any>): string | undefined => {
   const rawType = typeof file?.type === "string" ? file.type.trim().toLowerCase() : "";
@@ -224,6 +257,23 @@ const isLikelyImageFile = (file: Record<string, any>): boolean => {
 const toDataUrlFromBuffer = (bytes: Buffer, mediaType: string): string =>
   `data:${mediaType};base64,${bytes.toString("base64")}`;
 
+/**
+ * Safely extract error message from any thrown value.
+ * Handles Error objects, strings, null/undefined, and other values.
+ */
+const getErrorMessage = (err: unknown): string => {
+  if (err instanceof Error) {
+    return err.message;
+  }
+  if (typeof err === "string") {
+    return err;
+  }
+  if (err === null || err === undefined) {
+    return String(err);
+  }
+  return String(err);
+};
+
 export const resolveImageMessageParts = async (
   filesInContext: Array<Record<string, any>>,
   workspacePath: string,
@@ -232,9 +282,16 @@ export const resolveImageMessageParts = async (
 ): Promise<MultimodalContentPart[]> => {
   const parts: MultimodalContentPart[] = [];
   const resolvedWorkspace = path.resolve(workspacePath);
+  let imagesIncluded = 0;
 
   for (const file of filesInContext) {
     if (!isLikelyImageFile(file)) {
+      continue;
+    }
+
+    // Limit to 1 image per request to prevent token budget exhaustion
+    if (imagesIncluded >= MAX_IMAGES_PER_REQUEST) {
+      console.warn("Skipping image: reached maximum images per request limit");
       continue;
     }
 
@@ -247,6 +304,7 @@ export const resolveImageMessageParts = async (
         image: encodedFromClient,
         mediaType,
       });
+      imagesIncluded++;
       continue;
     }
 
@@ -260,6 +318,7 @@ export const resolveImageMessageParts = async (
         image: httpsUrl,
         mediaType,
       });
+      imagesIncluded++;
       continue;
     }
 
@@ -295,7 +354,11 @@ export const resolveImageMessageParts = async (
         continue;
       }
       if (stats.size > MAX_IMAGE_FILE_SIZE_BYTES) {
-        console.warn("Skipping oversized image:", filePathValue, stats.size);
+        console.warn(
+          "Skipping oversized image:",
+          filePathValue,
+          `${stats.size} bytes exceeds limit of ${MAX_IMAGE_FILE_SIZE_BYTES} bytes`,
+        );
         continue;
       }
       const bytes = await fs.readFile(absolutePath);
@@ -304,8 +367,10 @@ export const resolveImageMessageParts = async (
         image: toDataUrlFromBuffer(bytes, mediaType),
         mediaType,
       });
-    } catch {
+      imagesIncluded++;
+    } catch (err) {
       // Skip unreadable image paths and continue with other context files.
+      console.warn("Failed to read image:", filePathValue, getErrorMessage(err));
     }
   }
 
@@ -317,6 +382,95 @@ type ExecutedToolResult = {
   args: Record<string, unknown>;
   result: any;
   toolCallId?: string;
+};
+
+type StreamStep = {
+  content?: Array<{
+    type?: string;
+    toolName?: string;
+    toolCallId?: string;
+    args?: Record<string, unknown>;
+    input?: Record<string, unknown>;
+    result?: unknown;
+    output?: unknown;
+    content?: unknown;
+    data?: unknown;
+  }>;
+  toolCalls?: unknown[];
+};
+
+const unwrapProcessedToolResult = (result: unknown): unknown => {
+  let current = result;
+
+  while (
+    current &&
+    typeof current === "object" &&
+    "value" in current &&
+    typeof (current as { type?: unknown }).type === "string"
+  ) {
+    current = (current as { value: unknown }).value;
+  }
+
+  return current;
+};
+
+const extractProcessedToolResults = (steps: StreamStep[]): ExecutedToolResult[] => {
+  const argsByCallId = new Map<string, Record<string, unknown>>();
+  const results: ExecutedToolResult[] = [];
+
+  for (const step of steps) {
+    for (const item of step.content || []) {
+      if (item.type === "tool-call" && item.toolCallId) {
+        argsByCallId.set(item.toolCallId, item.args || item.input || {});
+      }
+    }
+
+    for (const item of step.content || []) {
+      if (item.type !== "tool-result" || !item.toolName) continue;
+
+      const result = unwrapProcessedToolResult(
+        item.result ?? item.output ?? item.content ?? item.data,
+      );
+      results.push({
+        name: item.toolName,
+        args:
+          (item.toolCallId ? argsByCallId.get(item.toolCallId) : undefined) ||
+          item.args ||
+          {},
+        result: redactToolResult(result).result,
+        toolCallId: item.toolCallId,
+      });
+    }
+  }
+
+  return results;
+};
+
+const reconcileProcessedToolResults = (
+  streamed: ExecutedToolResult[],
+  processed: ExecutedToolResult[],
+): ExecutedToolResult[] => {
+  if (processed.length === 0) return streamed;
+
+  const processedByCallId = new Map(
+    processed
+      .filter((entry) => entry.toolCallId)
+      .map((entry) => [entry.toolCallId as string, entry]),
+  );
+  const merged = streamed.map((entry) =>
+    entry.toolCallId && processedByCallId.has(entry.toolCallId)
+      ? { ...entry, ...processedByCallId.get(entry.toolCallId)! }
+      : entry,
+  );
+  const streamedCallIds = new Set(streamed.map((entry) => entry.toolCallId).filter(Boolean));
+
+  for (const entry of processed) {
+    if (!entry.toolCallId || !streamedCallIds.has(entry.toolCallId)) {
+      merged.push(entry);
+    }
+  }
+
+  return merged;
 };
 
 type SuspendedToolCall = {
@@ -356,7 +510,6 @@ type ModelExecutionProfile = {
   reflectionRetryAttempts: number;
   reflectionMaxSteps: number;
   maxStepsCapDesktop: number;
-  maxStepsCapWeb: number;
   // Upper bound on completion tokens per model call. Leaving this unset makes
   // providers (e.g. OpenRouter) default to the model's maximum context, which
   // can exceed a low credit budget and trigger 402 errors.
@@ -640,6 +793,7 @@ async function getOrCreateAgent(
   terminalAutoApproveRules?: TerminalAutoApproveRules,
   useMastraObservationalMemory?: boolean,
   observationalMemorySettings?: ObservationalMemorySettingsPayload,
+  streamErrorRetry?: StreamErrorRetryRequest,
 ) {
   // Initialize Language Model Tools system with MCP servers
   try {
@@ -657,10 +811,11 @@ async function getOrCreateAgent(
   const memorySettingsFingerprint = JSON.stringify(
     observationalMemorySettings || {},
   );
+  const streamErrorRetryFingerprint = JSON.stringify(streamErrorRetry || {});
   const memoryFingerprint = useMastraObservationalMemory
     ? `om:on:${memorySettingsFingerprint}`
     : "om:off";
-  const key = `${modelId}:${workspacePath}:${mcpFingerprint}:${normalizedPreferredAgentId}:${terminalRulesFingerprint}:${memoryFingerprint}`;
+  const key = `${modelId}:${workspacePath}:${mcpFingerprint}:${normalizedPreferredAgentId}:${terminalRulesFingerprint}:${memoryFingerprint}:retry:${streamErrorRetryFingerprint}`;
   if (agentCache.has(key)) {
     // Move to end to mark as recently used (LRU semantics via Map insertion order).
     const existing = agentCache.get(key)!;
@@ -707,8 +862,14 @@ async function getOrCreateAgent(
       createCodingAgent(modelId, workspacePath, {
         mcpServers,
         terminalAutoApproveRules,
+        // Non-observational requests already include the bounded conversation
+        // history in the prompt. Enabling Mastra memory there would replay it
+        // a second time and can exceed provider context windows.
+        enableMemory: useMastraObservationalMemory === true,
+        goalMaxRuns: 12,
         useMastraObservationalMemory,
         observationalMemorySettings,
+        streamErrorRetry,
       }) as Promise<GeneratedAgent>,
     externalRegistration: manifestExternalRegistration,
   });
@@ -911,10 +1072,103 @@ const asPositiveInt = (
   return Math.max(min, Math.min(max, parsed));
 };
 
+const sanitizeStreamErrorRetryRequest = (
+  value: unknown,
+): StreamErrorRetryRequest | undefined => {
+  if (!value || typeof value !== "object") {
+    return undefined;
+  }
+
+  const input = value as Record<string, unknown>;
+  const normalized: StreamErrorRetryRequest = {};
+
+  if (typeof input.enabled === "boolean") {
+    normalized.enabled = input.enabled;
+  }
+
+  if (typeof input.retryUnknownErrors === "boolean") {
+    normalized.retryUnknownErrors = input.retryUnknownErrors;
+  }
+
+  if (typeof input.maxRetries === "number" && Number.isFinite(input.maxRetries)) {
+    normalized.maxRetries = Math.max(0, Math.min(10, Math.floor(input.maxRetries)));
+  }
+
+  if (typeof input.baseDelayMs === "number" && Number.isFinite(input.baseDelayMs)) {
+    normalized.baseDelayMs = Math.max(50, Math.min(30_000, Math.floor(input.baseDelayMs)));
+  }
+
+  if (typeof input.maxDelayMs === "number" && Number.isFinite(input.maxDelayMs)) {
+    normalized.maxDelayMs = Math.max(50, Math.min(120_000, Math.floor(input.maxDelayMs)));
+  }
+
+  return Object.keys(normalized).length > 0 ? normalized : undefined;
+};
+
+const readWorkspaceAirisConfigForAgent = async (
+  workspaceRoot: string,
+): Promise<WorkspaceAirisConfig | null> => {
+  const normalizedRoot = workspaceRoot.trim();
+  if (!normalizedRoot) {
+    return null;
+  }
+
+  const airisDirPath = path.join(normalizedRoot, ".airis");
+  const settingsPath = path.join(airisDirPath, "settings.json");
+
+  let airisStat: fsNative.Stats | null = null;
+  try {
+    airisStat = await fs.stat(airisDirPath);
+  } catch (error) {
+    const fsError = error as NodeJS.ErrnoException;
+    if (!fsError || fsError.code !== "ENOENT") {
+      throw error;
+    }
+  }
+
+  let raw = "";
+  if (airisStat?.isDirectory()) {
+    raw = await fs.readFile(settingsPath, "utf8").catch((error) => {
+      const fsError = error as NodeJS.ErrnoException;
+      if (fsError && fsError.code === "ENOENT") {
+        return "";
+      }
+      throw error;
+    });
+  } else if (airisStat?.isFile()) {
+    // Backward compatibility: old installs used a single .airis JSON file.
+    raw = await fs.readFile(airisDirPath, "utf8");
+  } else {
+    return null;
+  }
+
+  if (!raw) {
+    return null;
+  }
+
+  const parsed = JSON.parse(raw) as Record<string, unknown>;
+  if (!parsed || typeof parsed !== "object") {
+    return null;
+  }
+
+  return parsed as WorkspaceAirisConfig;
+};
+
 const shouldUseMastraManagedContextMode = (
   useMastraObservationalMemory?: boolean,
 ): boolean => {
   return useMastraObservationalMemory === true;
+};
+
+const isCodingObjectiveRequest = (
+  message: string,
+  hasToolResults: boolean,
+  isSynthesisOnlyContinuation: boolean,
+): boolean => {
+  if (hasToolResults || isSynthesisOnlyContinuation) return false;
+  return /\b(add|build|change|create|debug|edit|fix|implement|integrate|migrate|modify|refactor|remove|replace|test|update)\b/i.test(
+    message,
+  );
 };
 
 const asBoundedFloat = (
@@ -937,8 +1191,7 @@ const getModelExecutionProfile = (modelId: string): ModelExecutionProfile => {
     reflectionMaxAttempts: 2,
     reflectionRetryAttempts: 2,
     reflectionMaxSteps: 8,
-    maxStepsCapDesktop: 25,
-    maxStepsCapWeb: 3,
+    maxStepsCapDesktop: 50,
     maxOutputTokens: 8192,
   };
 
@@ -1006,6 +1259,37 @@ const isOpenRouterModelId = (candidateModelId: string): boolean => {
   return true;
 };
 
+const extractProviderErrorDetails = (
+  error: unknown,
+): { code?: string; message: string } => {
+  const errorRecord = error as Record<string, unknown>;
+  const providerError = (errorRecord?.data as Record<string, unknown>)
+    ?.error as
+    | {
+        code?: string | number;
+        type?: string;
+        message?: string;
+        metadata?: { raw?: string };
+      }
+    | undefined;
+  const code = providerError?.code ?? providerError?.type;
+  const message =
+    providerError?.metadata?.raw ||
+    providerError?.message ||
+    (errorRecord instanceof Error ? errorRecord.message : "") ||
+    "Failed to generate response";
+
+  return {
+    code: code === undefined ? undefined : String(code),
+    message,
+  };
+};
+
+const getRateLimitErrorMessage = (modelId: string): string =>
+  isOpenRouterModelId(modelId)
+    ? "⚠️ OpenRouter rate limit reached. Please wait a moment and try again, or switch models/providers."
+    : "⚠️ Provider rate limit reached. Please wait a moment and try again, or switch providers.";
+
 const normalizeProviderRequestError = (
   modelId: string,
   message: string,
@@ -1014,11 +1298,23 @@ const normalizeProviderRequestError = (
   const normalizedMessage = (message || "").trim();
   const lowerMessage = normalizedMessage.toLowerCase();
   const lowerCode = (code || "").toLowerCase();
+  const isRateLimitError =
+    lowerCode === "429" ||
+    lowerCode.includes("rate_limit") ||
+    lowerCode.includes("rate limit") ||
+    lowerMessage.includes("rate_limit") ||
+    lowerMessage.includes("rate limit") ||
+    lowerMessage.includes("rate-limited") ||
+    lowerMessage.includes("too many requests");
   const looksLikeProviderAuthFailure =
     lowerMessage.includes("user not found") ||
     lowerMessage.includes("invalid api key") ||
     lowerMessage.includes("unauthorized") ||
     lowerCode.includes("401");
+
+  if (isRateLimitError) {
+    return getRateLimitErrorMessage(modelId);
+  }
 
   if (!looksLikeProviderAuthFailure) {
     return normalizedMessage || "Failed to generate response";
@@ -1167,6 +1463,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
   try {
     const {
       message,
+      chatSessionId: rawChatSessionId,
       runId,
       conversationHistory,
       toolResults,
@@ -1184,6 +1481,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       terminalAutoApproveRules: rawTerminalAutoApproveRules,
       useMastraObservationalMemory: rawUseMastraObservationalMemory,
       observationalMemorySettings: rawObservationalMemorySettings,
+      streamErrorRetry: rawStreamErrorRetry,
     } = req.body;
 
     requestedModelId = modelId;
@@ -1191,11 +1489,26 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       return res.status(400).json({ success: false, error: "Invalid run id" });
     }
 
+    const chatSessionId =
+      typeof rawChatSessionId === "string" ? rawChatSessionId.trim() : "";
+    if (chatSessionId && !isSafeSessionId(chatSessionId)) {
+      return res.status(400).json({ success: false, error: "Invalid chat session id" });
+    }
+
     const resolvedRunId =
       typeof runId === "string" && runId.trim().length > 0
         ? runId.trim()
         : `run_${randomUUID()}`;
+    const workspaceMutationGenerationId = randomUUID();
     activeRunId = resolvedRunId;
+    const mastraThreadId = chatSessionId || resolvedRunId;
+    const mastraMemoryScope =
+      rawUseMastraObservationalMemory === true
+        ? {
+            thread: mastraThreadId,
+            resource: `iris-chat:${mastraThreadId}`,
+          }
+        : undefined;
     let lifecycleState: RunLifecycleState = "queued";
     let stopReason: RunStopReason = "none";
 
@@ -1254,6 +1567,9 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
     const observationalMemorySettings = sanitizeObservationalMemorySettings(
       rawObservationalMemorySettings,
     );
+    const streamErrorRetry = sanitizeStreamErrorRetryRequest(
+      rawStreamErrorRetry,
+    );
     const allowMcp = Boolean(isTauri && hasDesktopAuth(req));
     const mcpServers = allowMcp ? requestedMcpServers : [];
 
@@ -1303,6 +1619,17 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
 
     // Use provided workspace root or default to current directory
     const workspacePath = workspaceRoot || process.cwd();
+    const workspaceAirisConfig = await readWorkspaceAirisConfigForAgent(workspacePath).catch(
+      (error) => {
+        const err = error as Error;
+        console.warn("[agent] failed to read workspace AIRIS config:", err.message);
+        return null;
+      },
+    );
+    const workspaceStreamErrorRetry = sanitizeStreamErrorRetryRequest(
+      workspaceAirisConfig?.agent?.streamErrorRetry,
+    );
+    const effectiveStreamErrorRetry = streamErrorRetry ?? workspaceStreamErrorRetry;
     await persistLifecycle("running", "none", "run_started", {
       workspacePath,
       modelId,
@@ -1524,6 +1851,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       terminalAutoApproveRules,
       useMastraObservationalMemory,
       observationalMemorySettings,
+      effectiveStreamErrorRetry,
     );
 
     // Build context from files
@@ -1648,7 +1976,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             const inlineContent = truncateText(content, MAX_INLINE_FILE_CONTENT_CHARS);
             contextInfo += `\`\`\`\n${inlineContent}\n\`\`\`\n`;
           } catch (err) {
-            contextInfo += `*Error reading file: ${(err as Error).message}*\n`;
+            contextInfo += `*Error reading file: ${getErrorMessage(err)}*\n`;
           }
         }
       } else {
@@ -1725,8 +2053,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
     console.log("📏 Prompt budget", {
       modelInputTokenLimit,
-      promptTokenBudget,
       promptBudgetRatio,
+      promptTokenBudget,
       contextInfoChars: budgetedContextInfo.length,
       promptChars: prompt.length,
       promptEstimatedTokens: promptBuild.promptEstimatedTokens,
@@ -1743,6 +2071,22 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     // Check whether the last message requires a synthesis-only continuation.
     const lastMessage = messages[messages.length - 1];
     const isSynthesisOnlyContinuation = isSynthesisOnlyContinuationMessage(lastMessage);
+
+    if (
+      typeof effectiveMessage === "string" &&
+      isCodingObjectiveRequest(
+        effectiveMessage,
+        Array.isArray(toolResults) && toolResults.length > 0,
+        isSynthesisOnlyContinuation,
+      ) &&
+      typeof agent.setObjective === "function"
+    ) {
+      await agent.setObjective(effectiveMessage, {
+        threadId: mastraThreadId,
+        resourceId: `iris-chat:${mastraThreadId}`,
+        maxRuns: 12,
+      });
+    }
 
     // Extract any relevant options from the request body
     // Note: isWebWorkspace already declared at line 89
@@ -1772,40 +2116,77 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       ),
     );
 
+    const toolCallBudget: ToolCallBudget = { limit: maxToolCalls, admitted: 0 };
+    const stopWhenToolBudgetReached = ({
+      steps,
+    }: {
+      steps: Array<{ toolCalls?: unknown[] }>;
+    }) =>
+      toolCallBudget.admitted >= maxToolCalls ||
+      toolCallBudget.stopReason === "repeated_call" ||
+      steps.reduce(
+        (total, step) => total + (Array.isArray(step.toolCalls) ? step.toolCalls.length : 0),
+        0,
+      ) >= maxToolCalls;
+    const agentRequestContext = createAgentRequestContext(
+      enabledSkills,
+      {
+        workspaceMutationGenerationId,
+        toolCallBudget,
+        workspaceRoot: workspacePath,
+        isWebWorkspace,
+        gitDetected,
+        modelId,
+        contextFilesMeta: safeFilesInContext.map((file) => ({
+          name: typeof file?.name === "string" ? file.name : undefined,
+          path: typeof file?.path === "string" ? file.path : undefined,
+          type: typeof file?.type === "string" ? file.type : undefined,
+          size: typeof file?.size === "number" ? file.size : undefined,
+          isImage: isLikelyImageFile(file),
+        })),
+        multimodalImageCount: multimodalImageParts.length,
+      },
+    );
     const generateOptions = {
       maxSteps: maxSteps,
       maxOutputTokens,
+      ...(mastraMemoryScope ? { memory: mastraMemoryScope } : {}),
       toolChoice: "auto" as "auto" | "none" | "required",
       toolCallConcurrency: 1,
-      stopWhen: ({ steps }: { steps: Array<{ toolCalls?: unknown[] }> }) =>
-        steps.reduce(
-          (total, step) => total + (Array.isArray(step.toolCalls) ? step.toolCalls.length : 0),
-          0,
-        ) >= maxToolCalls,
-      requestContext: createAgentRequestContext(
-        enabledSkills,
-        {
-          toolCallBudget: { limit: maxToolCalls, admitted: 0 },
-          workspaceRoot: workspacePath,
-          isWebWorkspace,
-          gitDetected,
-          modelId,
-          contextFilesMeta: safeFilesInContext.map((file) => ({
-            name: typeof file?.name === "string" ? file.name : undefined,
-            path: typeof file?.path === "string" ? file.path : undefined,
-            type: typeof file?.type === "string" ? file.type : undefined,
-            size: typeof file?.size === "number" ? file.size : undefined,
-            isImage: isLikelyImageFile(file),
-          })),
-          multimodalImageCount: multimodalImageParts.length,
-        },
-      ),
+      stopWhen: stopWhenToolBudgetReached,
+      requestContext: agentRequestContext,
     };
 
     if (isSynthesisOnlyContinuation) {
       generateOptions.maxSteps = 1;
       generateOptions.toolChoice = "none";
     }
+
+    const generateBackendOnlySynthesis = async (
+      completedToolResults: ExecutedToolResult[],
+    ): Promise<AgentGenerateResult> => {
+      const completedResults = completedToolResults.length > 0
+        ? serializeToolResultsForContinuation(
+            completedToolResults.map(({ name, result }) => ({ name, result })),
+            "unknown_tool",
+          )
+        : "No tools completed before the action budget was exhausted.";
+      const synthesisPrompt = `${prompt}\n\nThe server-side tool-action budget is exhausted. Do not call any tools. Produce the final answer now using only the conversation and completed tool results below. Clearly distinguish verified findings from uncertainty.\n\nCompleted tool results:\n${completedResults}`;
+
+      return generateWithRetry(
+        agent,
+        synthesisPrompt,
+        {
+          maxSteps: 1,
+          maxOutputTokens,
+          ...(mastraMemoryScope ? { memory: mastraMemoryScope } : {}),
+          toolChoice: "none" as const,
+          toolCallConcurrency: 1,
+          requestContext: agentRequestContext,
+        },
+        modelProfile.generateRetryAttempts,
+      );
+    };
 
     if (req.body.stream) {
       res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
@@ -2032,11 +2413,22 @@ _You have discovered the following in earlier interactions. Use this to avoid re
               chunk.payload?.output ??
               chunk.payload?.content ??
               chunk.payload?.data;
+            const safeToolResult = redactToolResult(toolResult).result;
+
+            console.log("[DIFF-TRACE] API raw tool result", {
+              toolName,
+              toolCallId: chunk.payload?.toolCallId,
+              resultType: typeof toolResult,
+              resultKeys:
+                toolResult && typeof toolResult === "object"
+                  ? Object.keys(toolResult as Record<string, unknown>)
+                  : [],
+            });
 
             streamedExecutedToolResults.push({
               name: toolName,
               args: (chunk.payload?.args as Record<string, unknown>) || {},
-              result: toolResult,
+              result: safeToolResult,
               toolCallId:
                 typeof chunk.payload?.toolCallId === "string"
                   ? (chunk.payload.toolCallId as string)
@@ -2046,12 +2438,12 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             writeEvent("tool_result", {
               name: toolName,
               args: (chunk.payload?.args as Record<string, unknown>) || {},
-              result: toolResult,
+              result: safeToolResult,
               toolCallId:
                 typeof chunk.payload?.toolCallId === "string"
                   ? (chunk.payload.toolCallId as string)
                   : undefined,
-              status: resolveToolExecutionStatus(toolResult),
+              status: resolveToolExecutionStatus(safeToolResult),
             });
 
             void safePersistRunLifecycleEvent({
@@ -2065,7 +2457,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
                   typeof chunk.payload?.toolCallId === "string"
                     ? (chunk.payload.toolCallId as string)
                     : undefined,
-                status: resolveToolExecutionStatus(toolResult),
+                status: resolveToolExecutionStatus(safeToolResult),
               },
             });
 
@@ -2116,7 +2508,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         const streamedToolCalls = await streamResult.toolCalls;
         const streamSteps = await Promise.resolve(
           (streamResult as unknown as {
-            steps?: Promise<Array<{ toolCalls?: unknown[] }>>;
+            steps?: Promise<StreamStep[]>;
           }).steps,
         ).catch(() => undefined);
         const streamStepsUsed = Array.isArray(streamSteps) ? streamSteps.length : 0;
@@ -2168,11 +2560,45 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           return calls;
         }, []);
 
+        const processedStreamToolResults = Array.isArray(streamSteps)
+          ? extractProcessedToolResults(streamSteps)
+          : [];
+        const toolResultMetadata = new Map(
+          [...streamedExecutedToolResults, ...processedStreamToolResults]
+            .filter((entry) => entry.toolCallId)
+            .map((entry) => [entry.toolCallId as string, entry]),
+        );
+        const bridgedStreamToolResults = agent.takeProcessedWorkspaceResults?.(
+          workspaceMutationGenerationId,
+          Array.from(toolResultMetadata.keys()),
+        ).map(({ toolCallId, result }) => {
+          const metadata = toolResultMetadata.get(toolCallId);
+          return {
+            name: metadata?.name || "workspaceMutation",
+            args: metadata?.args || {},
+            toolCallId,
+            result,
+          };
+        }) || [];
+        const reconciledStreamToolResults = reconcileProcessedToolResults(
+          streamedExecutedToolResults,
+          [...processedStreamToolResults, ...bridgedStreamToolResults],
+        );
+        console.log("[DIFF-TRACE] API reconciled tool results", {
+          rawCount: streamedExecutedToolResults.length,
+          processedCount: processedStreamToolResults.length,
+          bridgedCount: bridgedStreamToolResults.length,
+          resultKeys: reconciledStreamToolResults.map((entry) =>
+            entry.result && typeof entry.result === "object"
+              ? Object.keys(entry.result as Record<string, unknown>)
+              : [],
+          ),
+        });
         const normalizedStreamLifecycle = normalizeToolLifecycle(
           [...streamedPendingToolCalls, ...mappedToolCalls],
-          streamedExecutedToolResults,
+          reconciledStreamToolResults,
         );
-        const normalizedStreamToolCalls =
+        let normalizedStreamToolCalls =
           normalizedStreamLifecycle.pendingToolCalls.map((call) => ({
             name: call.name,
             args: call.args,
@@ -2192,7 +2618,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             ? streamToolCallsFromSteps
             : normalizedStreamToolCalls.length + normalizedStreamExecutedResults.length;
         const streamBudgetReached =
-          streamToolCallsUsed >= maxToolCalls &&
+          (streamToolCallsUsed >= maxToolCalls || toolCallBudget.stopReason === "repeated_call") &&
           (streamLastStepHadToolCalls ||
             (!Array.isArray(streamSteps) && normalizedStreamToolCalls.length > 0));
 
@@ -2200,6 +2626,26 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           (toolResult) =>
             resolveToolExecutionStatus(toolResult.result) === "pending_confirmation",
         );
+
+        let finalResponseText = finalText;
+        let backendSynthesisPerformed = false;
+        if (
+          normalizedStreamToolCalls.length > 0 &&
+          streamBudgetReached &&
+          streamedSuspendedTools.length === 0 &&
+          streamPendingConfirmations.length === 0
+        ) {
+          const synthesisResult = await generateBackendOnlySynthesis(
+            normalizedStreamExecutedResults,
+          );
+          finalResponseText = synthesisResult.text || finalText;
+          normalizedStreamToolCalls = [];
+          backendSynthesisPerformed = true;
+          streamTokenUsage = mergeTokenUsage(
+            streamTokenUsage,
+            normalizeTokenUsage(synthesisResult.usage),
+          );
+        }
 
         let streamLifecycleState: RunLifecycleState = "succeeded";
         let streamStopReason: RunStopReason = "completed";
@@ -2212,6 +2658,9 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         } else if (normalizedStreamToolCalls.length > 0) {
           streamLifecycleState = "waiting_tool";
           streamStopReason = "none";
+        } else if (streamBudgetReached && !backendSynthesisPerformed) {
+          streamLifecycleState = "paused";
+          streamStopReason = "max_steps_reached";
         }
 
         await persistLifecycle(
@@ -2225,6 +2674,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             stepsUsed: streamStepsUsed,
             toolCallsUsed: streamToolCallsUsed,
             budgetReached: streamBudgetReached,
+            toolBudgetStopReason: toolCallBudget.stopReason,
           },
         );
         writeEvent("lifecycle", {
@@ -2238,7 +2688,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           runId: resolvedRunId,
           lifecycleState,
           stopReason,
-          response: finalText,
+          response: finalResponseText,
           toolCalls: normalizedStreamToolCalls,
           executedToolResults: normalizedStreamExecutedResults,
           suspendedTools: streamedSuspendedTools,
@@ -2246,7 +2696,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           model: modelId,
           autoFixAttempted: false,
           autoFixFailureCount: 0,
-          maxStepsReached: streamBudgetReached,
+          maxStepsReached: streamBudgetReached && !backendSynthesisPerformed,
           stepsUsed: streamStepsUsed,
           maxSteps: maxSteps,
           toolCallsUsed: streamToolCallsUsed,
@@ -2265,14 +2715,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         res.end();
         return;
       } catch (streamError) {
-        const err = streamError as Error;
-        const errorRecord = streamError as Record<string, unknown>;
-        const providerError = (errorRecord?.data as Record<string, unknown>)
-          ?.error as
-          | { code?: string; type?: string; message?: string }
-          | undefined;
-        const code = providerError?.code || providerError?.type;
-        const providerMessage = providerError?.message || err.message || "";
+        const { code, message: providerMessage } =
+          extractProviderErrorDetails(streamError);
         await persistLifecycle("failed", "error", "stream_error", {
           message: providerMessage,
           code,
@@ -2287,11 +2731,14 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           runId: resolvedRunId,
           lifecycleState,
           stopReason,
+          errorCode: code,
           error: normalizeProviderRequestError(requestedModelId, providerMessage, code),
         });
         stopKeepAlive();
         res.end();
         return;
+      } finally {
+        agent.clearProcessedWorkspaceResults?.(workspaceMutationGenerationId);
       }
     }
 
@@ -2312,12 +2759,17 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       });
     }
 
-    const result = await generateWithRetry(
-      agent,
-      modelInput,
-      generateOptions,
-      modelProfile.generateRetryAttempts,
-    );
+    let result: AgentGenerateResult;
+    try {
+      result = await generateWithRetry(
+        agent,
+        modelInput,
+        generateOptions,
+        modelProfile.generateRetryAttempts,
+      );
+    } finally {
+      agent.clearProcessedWorkspaceResults?.(workspaceMutationGenerationId);
+    }
 
     if (await isCancelled()) {
       await transitionToCancelled("after_model_response");
@@ -2415,10 +2867,11 @@ _You have discovered the following in earlier interactions. Use this to avoid re
               );
               console.log("  Tool result value:", toolResult);
               console.log("  Tool args:", args);
+              const safeToolResult = redactToolResult(toolResult).result;
               executedToolResults.push({
                 name: item.toolName,
                 args: args,
-                result: toolResult,
+                result: safeToolResult,
                 toolCallId: item.toolCallId,
               });
             }
@@ -2535,7 +2988,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       toolCalls,
       executedToolResults,
     );
-    const normalizedToolCalls = normalizedLifecycle.pendingToolCalls.map((call) => ({
+    let normalizedToolCalls = normalizedLifecycle.pendingToolCalls.map((call) => ({
       name: call.name,
       args: call.args,
       status: "pending" as ToolExecutionStatus,
@@ -2574,6 +3027,16 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     let autoFixFailureCount = 0;
     let reflectionAttemptCount = 0;
     let reflectionStopReason: ReflectionStopReason = "none";
+    let backendSynthesisPerformed = false;
+    const countResultToolCalls = (generationResult: AgentGenerateResult): number =>
+      generationResult.steps?.reduce(
+        (total, step) => total + (Array.isArray(step.toolCalls) ? step.toolCalls.length : 0),
+        0,
+      ) ?? generationResult.toolCalls?.length ?? 0;
+    let cumulativeToolCallsUsed = Math.max(
+      toolCallBudget.admitted,
+      countResultToolCalls(result),
+    );
 
     // Bounded reflection loop: target failed validation/tool execution with explicit retry context.
     if (
@@ -2606,6 +3069,12 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
         if (detectedFailureCount === 0) {
           reflectionStopReason = "resolved";
+          break;
+        }
+
+        const remainingToolCalls = maxToolCalls - cumulativeToolCallsUsed;
+        if (remainingToolCalls <= 0) {
+          reflectionStopReason = "max_attempts";
           break;
         }
 
@@ -2666,15 +3135,33 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         }Requirements:\n- Focus only on the listed failures.\n- If patch/tool matching failed, retry with tighter file targeting and explicit paths.\n- Keep edits minimal and reversible.\n- Stop after this repair pass.`;
 
         const autoFixOptions = {
-          maxSteps: Math.max(1, Math.min(modelProfile.reflectionMaxSteps, maxSteps)),
+          maxSteps: Math.min(modelProfile.reflectionMaxSteps, remainingToolCalls),
           maxOutputTokens,
+          ...(mastraMemoryScope ? { memory: mastraMemoryScope } : {}),
+          toolChoice: "auto" as const,
+          toolCallConcurrency: 1,
+          stopWhen: stopWhenToolBudgetReached,
+          requestContext: agentRequestContext,
         };
 
-        const autoFixResult = await generateWithRetry(
-          agent,
-          autoFixPrompt,
-          autoFixOptions,
-          modelProfile.reflectionRetryAttempts,
+        let autoFixResult: AgentGenerateResult;
+        const admittedBeforeReflection = toolCallBudget.admitted;
+        try {
+          autoFixResult = await generateWithRetry(
+            agent,
+            autoFixPrompt,
+            autoFixOptions,
+            modelProfile.reflectionRetryAttempts,
+          );
+        } finally {
+          agent.clearProcessedWorkspaceResults?.(workspaceMutationGenerationId);
+        }
+        cumulativeToolCallsUsed = Math.max(
+          cumulativeToolCallsUsed,
+          toolCallBudget.admitted,
+          admittedBeforeReflection === toolCallBudget.admitted
+            ? cumulativeToolCallsUsed + countResultToolCalls(autoFixResult)
+            : 0,
         );
 
         if (await isCancelled()) {
@@ -2746,10 +3233,16 @@ _You have discovered the following in earlier interactions. Use this to avoid re
                   toolResult = item.data;
                 }
 
+                const safeToolResult = redactToolResult(toolResult).result;
+                const safeArgs = redactToolResult(args).result as Record<
+                  string,
+                  unknown
+                >;
+
                 autoFixExecutedToolResults.push({
                   name: item.toolName,
-                  args,
-                  result: toolResult,
+                  args: safeArgs,
+                  result: safeToolResult,
                   toolCallId: item.toolCallId,
                 });
               }
@@ -2981,15 +3474,24 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       });
     }
 
-    const toolCallsUsed = result.steps?.reduce(
-      (total, step) => total + (Array.isArray(step.toolCalls) ? step.toolCalls.length : 0),
-      0,
-    ) ?? normalizedToolCalls.length + normalizedExecutedToolResults.length;
+    const toolCallsUsed = Math.max(
+      cumulativeToolCallsUsed,
+      normalizedToolCalls.length + normalizedExecutedToolResults.length,
+    );
 
-    // Tool-call budget should only be considered exhausted when we still
-    // have pending tool calls to execute.
-    const maxStepsReached =
-      toolCallsUsed >= maxToolCalls && normalizedToolCalls.length > 0;
+    if (
+      normalizedToolCalls.length > 0 &&
+      pendingConfirmations.length === 0 &&
+      (toolCallsUsed >= maxToolCalls || toolCallBudget.stopReason === "repeated_call")
+    ) {
+      const synthesisResult = await generateBackendOnlySynthesis(normalizedExecutedToolResults);
+      responseText = synthesisResult.text || responseText;
+      usageSummary = mergeTokenUsage(usageSummary, normalizeTokenUsage(synthesisResult.usage));
+      normalizedToolCalls = [];
+      backendSynthesisPerformed = true;
+    }
+
+    const maxStepsReached = toolCallsUsed >= maxToolCalls && !backendSynthesisPerformed;
 
     let completionState: RunLifecycleState = "succeeded";
     let completionStopReason: RunStopReason = "completed";
@@ -3046,13 +3548,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     console.error("Error stack:", err.stack);
     console.error("Error details:", error);
 
-    const errorRecord = error as Record<string, unknown>;
-    const providerError = (errorRecord?.data as Record<string, unknown>)
-      ?.error as
-      | { code?: string; type?: string; message?: string }
-      | undefined;
-    const code = providerError?.code || providerError?.type;
-    const providerMessage = providerError?.message || err.message || "";
+    const { code, message: providerMessage } = extractProviderErrorDetails(error);
     if (activeRunId) {
       await safePersistRunLifecycleEvent({
         runId: activeRunId,
@@ -3068,6 +3564,13 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     const message = providerMessage.toLowerCase();
     const isInsufficientQuota =
       code === "insufficient_quota" || message.includes("insufficient_quota");
+    const isRateLimitError =
+      code === "429" ||
+      code?.toLowerCase().includes("rate_limit") ||
+      message.includes("rate_limit") ||
+      message.includes("rate limit") ||
+      message.includes("rate-limited") ||
+      message.includes("too many requests");
 
     if (isInsufficientQuota) {
       return res.status(429).json({
@@ -3077,6 +3580,17 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         stopReason: "error",
         error: "API quota exceeded. Please check your plan and billing details.",
         errorCode: "insufficient_quota",
+      });
+    }
+
+    if (isRateLimitError) {
+      return res.status(429).json({
+        success: false,
+        runId: activeRunId,
+        lifecycleState: "failed",
+        stopReason: "error",
+        error: getRateLimitErrorMessage(requestedModelId),
+        errorCode: "rate_limit_exceeded",
       });
     }
 

@@ -37,7 +37,7 @@ export const AgentConfigSchema = z.object({
   // Behavior settings
   temperature: z.number().min(0).max(2).optional(),
   topP: z.number().min(0).max(1).optional(),
-  maxSteps: z.number().int().positive().default(25),
+  maxSteps: z.number().int().positive().default(50),
 
   // Tool permissions
   tools: z.record(z.boolean()).default({}),
@@ -102,7 +102,7 @@ export const BUILTIN_AGENTS = {
       fileWrite: "allow",
       fileDelete: "ask",
     },
-    maxSteps: 25,
+    maxSteps: 50,
     color: "#4CAF50",
   },
 
@@ -169,7 +169,6 @@ You CANNOT modify files or execute commands. Focus on analysis and recommendatio
       runTerminalCommand: false,
       getSymbols: true,
       queryKnowledgeGraph: true,
-      regexSearch: true,
     },
     permission: {
       edit: "deny",

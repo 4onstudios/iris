@@ -3,7 +3,7 @@
  * Implements intelligent context caching and relationship tracking
  */
 
-import { eventBus, Events } from "./eventBus";
+import { runtimeEventBus, RuntimeEvents } from "./runtimeEventBus";
 import { createDefaultMatcher } from "./patternMatcher";
 import { redact } from "./safetyMiddleware";
 
@@ -271,15 +271,15 @@ class KnowledgeGraph {
   }
 
   initializeEventListeners() {
-    eventBus.subscribe(Events.FILE_OPEN, (file) => {
+    runtimeEventBus.subscribe(RuntimeEvents.FILE_OPEN, (file) => {
       this.indexFile(file as IndexedFile);
     });
 
-    eventBus.subscribe(Events.CODE_CHANGE, (data) => {
+    runtimeEventBus.subscribe(RuntimeEvents.CODE_CHANGE, (data) => {
       this.updateContext(data as { filePath: string; content: string });
     });
 
-    eventBus.subscribe(Events.CONTEXT_QUERY, (query) => {
+    runtimeEventBus.subscribe(RuntimeEvents.CONTEXT_QUERY, (query) => {
       this.queryContext(query as ContextQuery);
     });
   }
@@ -404,7 +404,7 @@ class KnowledgeGraph {
     // Build semantic relationships (calls, extends, implements, etc.)
     this.buildSemanticRelationships(path, components);
 
-    eventBus.emit(Events.CONTEXT_UPDATE, {
+    runtimeEventBus.emit(RuntimeEvents.CONTEXT_UPDATE, {
       type: "file_indexed",
       path,
       nodeCount: components.length + 1,
@@ -856,7 +856,7 @@ class KnowledgeGraph {
       this.cacheHits++;
       this.totalTokensSaved += cached.tokenCount;
 
-      eventBus.emit(Events.CACHE_HIT, {
+      runtimeEventBus.emit(RuntimeEvents.CACHE_HIT, {
         query,
         tokensSaved: cached.tokenCount,
         totalSaved: this.totalTokensSaved,
@@ -873,8 +873,8 @@ class KnowledgeGraph {
     // Cache result
     this.updateCache(cacheKey, context);
 
-    eventBus.emit(Events.CACHE_MISS, { query });
-    eventBus.emit(Events.TOKEN_USAGE, {
+    runtimeEventBus.emit(RuntimeEvents.CACHE_MISS, { query });
+    runtimeEventBus.emit(RuntimeEvents.TOKEN_USAGE, {
       tokens: context.tokenCount,
       cached: false,
     });

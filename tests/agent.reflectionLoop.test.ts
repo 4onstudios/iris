@@ -3,10 +3,18 @@ import http from "http";
 
 const mockCreateCodingAgent = jest.fn();
 const mockGenerate = jest.fn();
+const mockSetObjective = jest.fn();
+const mockCreateAgentRequestContext = jest.fn(
+  (enabledSkills?: string[], requestValues?: Record<string, unknown>) => ({
+    enabledSkills,
+    ...requestValues,
+  }),
+);
 
 jest.mock("../api/core/agent/index", () => ({
   createCodingAgent: (...args: unknown[]) => mockCreateCodingAgent(...args),
-  createAgentRequestContext: jest.fn((enabledSkills?: string[]) => ({ enabledSkills })),
+  createAgentRequestContext: (...args: Parameters<typeof mockCreateAgentRequestContext>) =>
+    mockCreateAgentRequestContext(...args),
   getSkillsList: jest.fn(async () => []),
 }));
 
@@ -100,7 +108,9 @@ describe("agent bounded reflection loop", () => {
   beforeEach(() => {
     process.env.IRIS_AGENT_REFLECTION_MAX = "2";
     mockGenerate.mockReset();
+    mockSetObjective.mockReset();
     mockCreateCodingAgent.mockReset();
+    mockCreateAgentRequestContext.mockClear();
 
     mockGenerate
       .mockResolvedValueOnce({
@@ -136,6 +146,7 @@ describe("agent bounded reflection loop", () => {
 
     mockCreateCodingAgent.mockResolvedValue({
       generate: mockGenerate,
+      setObjective: mockSetObjective,
     });
   });
 
@@ -167,6 +178,143 @@ describe("agent bounded reflection loop", () => {
       expect(response.body.autoFixAttempted).toBe(true);
       expect(response.body.autoFixFailureCount).toBe(1);
       expect(mockGenerate).toHaveBeenCalledTimes(2);
+      const initialOptions = mockGenerate.mock.calls[0][1];
+      const reflectionOptions = mockGenerate.mock.calls[1][1];
+      expect(reflectionOptions.requestContext).toBe(initialOptions.requestContext);
+      expect(reflectionOptions.stopWhen).toBe(initialOptions.stopWhen);
+      expect(mockSetObjective).toHaveBeenCalledWith(
+        "please update file",
+        expect.objectContaining({ maxRuns: 12 }),
+      );
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("redacts secret-bearing mutation args from auto-fix results", async () => {
+    const oldSecret = "sk-abcdefghijklmnopqrstuvwxyz123456";
+    const newSecret = "sk-zyxwvutsrqponmlkjihgfedcba654321";
+    mockGenerate.mockReset();
+    mockGenerate
+      .mockResolvedValueOnce({
+        text: "initial response",
+        steps: [
+          {
+            content: [
+              {
+                type: "tool-result",
+                toolName: "writeFile",
+                result: {
+                  success: true,
+                  validation: {
+                    lint: { enabled: true, success: false, error: "lint failed" },
+                  },
+                },
+              },
+            ],
+            toolCalls: [],
+          },
+        ],
+        toolCalls: [],
+      })
+      .mockResolvedValueOnce({
+        text: "repair response",
+        steps: [
+          {
+            content: [
+              {
+                type: "tool-call",
+                toolName: "editFile",
+                toolCallId: "repair_edit",
+                args: {
+                  filePath: "src/config.ts",
+                  oldContent: oldSecret,
+                  newContent: newSecret,
+                },
+              },
+              {
+                type: "tool-result",
+                toolName: "editFile",
+                toolCallId: "repair_edit",
+                result: { success: true },
+              },
+            ],
+            toolCalls: [{ toolName: "editFile" }],
+          },
+        ],
+        toolCalls: [],
+      });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "please update file",
+        modelId: "gpt-4o",
+        workspaceRoot: "/tmp/reflection-redaction",
+        isTauri: false,
+      });
+
+      expect(response.status).toBe(200);
+      const serialized = JSON.stringify(response.body);
+      expect(serialized).not.toContain(oldSecret);
+      expect(serialized).not.toContain(newSecret);
+      expect(serialized).toContain("[REDACTED:openai_key]");
+      expect(response.body.executedToolResults).toEqual([
+        expect.objectContaining({
+          name: "editFile",
+          args: expect.objectContaining({ filePath: "src/config.ts" }),
+          result: { success: true },
+        }),
+      ]);
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("does not start reflection after the shared tool budget is exhausted", async () => {
+    mockGenerate.mockReset();
+    mockGenerate.mockImplementationOnce(async (_prompt, options) => {
+      options.requestContext.toolCallBudget.admitted = 1;
+      return {
+        text: "initial failed mutation",
+        steps: [
+          {
+            toolCalls: [{ toolName: "writeFile" }],
+            content: [
+              {
+                type: "tool-result",
+                toolName: "writeFile",
+                result: {
+                  success: true,
+                  validation: {
+                    lint: { enabled: true, success: false, error: "lint failed" },
+                  },
+                },
+              },
+            ],
+          },
+        ],
+        toolCalls: [],
+      };
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "please update file",
+        modelId: "gpt-4o",
+        workspaceRoot: "/tmp/reflection-budget-exhausted",
+        isTauri: false,
+        maxSteps: 1,
+      });
+
+      expect(response.status).toBe(200);
+      expect(mockGenerate).toHaveBeenCalledTimes(1);
+      expect(response.body.autoFixAttempted).toBe(false);
+      expect(response.body.toolCallsUsed).toBe(1);
+      expect(response.body.maxStepsReached).toBe(true);
     } finally {
       await stopServer(server);
     }

@@ -134,6 +134,23 @@ const getSessionContextFilesStorageKey = (sessionId: string) =>
 const getSessionContextStoreStorageKey = (sessionId: string) =>
   `iris_chat_session_context_store_v1:${sessionId}`;
 
+const inferImageMimeTypeFromFileName = (name?: string): string | null => {
+  if (typeof name !== "string" || name.trim().length === 0) {
+    return null;
+  }
+
+  const lower = name.toLowerCase();
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (lower.endsWith(".gif")) return "image/gif";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".bmp")) return "image/bmp";
+  if (lower.endsWith(".svg")) return "image/svg+xml";
+  if (lower.endsWith(".ico")) return "image/x-icon";
+  if (lower.endsWith(".avif")) return "image/avif";
+  return null;
+};
+
 const clearSessionContextStorage = (sessionId: string | null) => {
   if (!sessionId || typeof window === "undefined") {
     return;
@@ -350,7 +367,7 @@ export const toolDetailFromArgs = (
   if (filePath) {
     const base = filePath.split("/").pop() || filePath;
     if (
-      (name === "readFile" || name === "read_file") &&
+      (name === "readFile" || name === "read_file" || name === "mastra_workspace_read_file") &&
       typeof args?.startLine === "number" &&
       typeof args?.endLine === "number"
     ) {
@@ -457,6 +474,9 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
       role === "user"
         ? {
             message: messagePayload.message,
+            files: Array.isArray(messagePayload.contextAttachments)
+              ? messagePayload.contextAttachments
+              : undefined,
           }
         : undefined,
     response:
@@ -485,10 +505,22 @@ const getAssistantUiMessageSignature = (messagePayload: ChatMessagePayload): str
   const thoughtText = Array.isArray(messagePayload.thoughtSteps)
     ? messagePayload.thoughtSteps.join("\n")
     : "";
+  const contextAttachmentSignature = Array.isArray(messagePayload.contextAttachments)
+    ? messagePayload.contextAttachments
+        .map((entry) => {
+          const kind = typeof entry.kind === "string" ? entry.kind : "";
+          const id = typeof entry.id === "string" ? entry.id : "";
+          const name = typeof entry.name === "string" ? entry.name : "";
+          const path = typeof entry.path === "string" ? entry.path : "";
+          return `${kind}:${id}:${name}:${path}`;
+        })
+        .join("|")
+    : "";
   return [
     messagePayload.isUserSubmitted ? "user" : "assistant",
     contentText,
     thoughtText,
+    contextAttachmentSignature,
     messagePayload.isLoading ? "1" : "0",
     messagePayload.isStreaming === false ? "0" : "1",
     messagePayload.isComplete ? "1" : "0",
@@ -606,6 +638,18 @@ const normalizeTodoStatus = (value: unknown): TodoPanelStatus => {
   return "pending";
 };
 
+const MASTRA_TASK_TOOL_NAMES = new Set([
+  "task_write",
+  "task_update",
+  "task_complete",
+  "task_check",
+]);
+
+const LEGACY_TODO_MANAGER_TOOL_NAMES = new Set([
+  "todomanager",
+  "todo_manager",
+]);
+
 const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState | null => {
   type SessionAccumulator = {
     sessionId: string;
@@ -630,7 +674,7 @@ const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState |
     return created;
   };
 
-  const upsertTodo = (
+  const upsertLegacyTodo = (
     session: SessionAccumulator,
     todoValue: AnyRecord,
     fallbackUpdatedAt: number,
@@ -639,6 +683,7 @@ const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState |
     if (!title) {
       return;
     }
+
     const id =
       typeof todoValue?.id === "string" && todoValue.id.trim().length > 0
         ? todoValue.id.trim()
@@ -670,13 +715,51 @@ const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState |
       : [];
     toolResults.forEach((toolResult, toolIndex) => {
       const toolName = normalizeToolName(toolResult?.name || toolResult?.tool);
-      if (toolName.toLowerCase() !== "todomanager") {
+      const normalizedToolName = toolName.toLowerCase();
+      const result = getToolResultValue(toolResult?.result);
+      const isMastraTaskResult =
+        MASTRA_TASK_TOOL_NAMES.has(normalizedToolName) && Array.isArray(result?.tasks);
+      const isLegacyTodoManager = LEGACY_TODO_MANAGER_TOOL_NAMES.has(normalizedToolName);
+
+      if (!isMastraTaskResult && !isLegacyTodoManager) {
+        return;
+      }
+
+      if (isMastraTaskResult) {
+        const session = getSession("mastra_tasks");
+        session.lastTouched = messageIndex * 1000 + toolIndex;
+        session.items = new Map(
+          result.tasks.flatMap((taskValue: AnyRecord, taskIndex: number) => {
+            const title =
+              typeof taskValue?.content === "string" ? taskValue.content.trim() : "";
+            if (!title) {
+              return [];
+            }
+
+            const id =
+              typeof taskValue?.id === "string" && taskValue.id.trim().length > 0
+                ? taskValue.id.trim()
+                : title;
+            return [[
+              id,
+              {
+                id,
+                title,
+                description:
+                  typeof taskValue?.activeForm === "string"
+                    ? taskValue.activeForm
+                    : undefined,
+                status: normalizeTodoStatus(taskValue?.status),
+                updatedAt: messageIndex * 1000 + toolIndex * 100 + taskIndex,
+              } satisfies TodoPanelItem,
+            ]];
+          }),
+        );
         return;
       }
 
       const args =
         toolResult?.args && typeof toolResult.args === "object" ? toolResult.args : {};
-      const result = getToolResultValue(toolResult?.result);
 
       const resultSessionId =
         typeof result?.sessionId === "string" && result.sessionId.trim().length > 0
@@ -708,10 +791,12 @@ const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState |
           if (!title) {
             return;
           }
+
           const id =
             typeof todoValue?.id === "string" && todoValue.id.trim().length > 0
               ? todoValue.id.trim()
               : title;
+
           nextItems.set(id, {
             id,
             title,
@@ -720,7 +805,9 @@ const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState |
                 ? todoValue.description
                 : undefined,
             priority:
-              typeof todoValue?.priority === "string" ? todoValue.priority : undefined,
+              typeof todoValue?.priority === "string"
+                ? todoValue.priority
+                : undefined,
             status: normalizeTodoStatus(todoValue?.status),
             updatedAt:
               typeof todoValue?.updatedAt === "number" && Number.isFinite(todoValue.updatedAt)
@@ -732,7 +819,7 @@ const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState |
       }
 
       if (result?.todo && typeof result.todo === "object") {
-        upsertTodo(session, result.todo, messageIndex * 1000 + toolIndex);
+        upsertLegacyTodo(session, result.todo, messageIndex * 1000 + toolIndex);
       }
 
       if (action === "remove") {
@@ -860,6 +947,54 @@ const estimateConversationTokens = (msgs: ChatMessagePayload[]): number => {
     }
   }
   return Math.ceil(chars / 4);
+};
+
+const ACTIVE_CONTEXT_MESSAGE_LIMIT = 12;
+const ACTIVE_CONTEXT_MESSAGE_TOKEN_LIMIT = 1200;
+const CONTEXT_FILE_COMPRESSION_TRIGGER_RATIO = 0.72;
+const CONTEXT_FILE_COMPRESSION_TARGET_RATIO = 0.58;
+
+const estimateActiveConversationTokens = (
+  msgs: ChatMessagePayload[],
+): number => {
+  return msgs.slice(-ACTIVE_CONTEXT_MESSAGE_LIMIT).reduce((total, message) => {
+    const messageTokens = estimateConversationTokens([message]);
+    return total + Math.min(messageTokens, ACTIVE_CONTEXT_MESSAGE_TOKEN_LIMIT);
+  }, 0);
+};
+
+const estimateEffectiveContextTokens = ({
+  messages,
+  files,
+  contextWindowTokens,
+}: {
+  messages: ChatMessagePayload[];
+  files: AnyRecord[];
+  contextWindowTokens: number;
+}): number => {
+  let totalTokens = estimateActiveConversationTokens(messages);
+  const fileTokens = files.map((file) => estimateContextEntryTokens(file));
+  totalTokens += fileTokens.reduce((sum, tokens) => sum + tokens, 0);
+
+  if (
+    contextWindowTokens > 0 &&
+    totalTokens / contextWindowTokens >= CONTEXT_FILE_COMPRESSION_TRIGGER_RATIO
+  ) {
+    const compressibleTokens = files.reduce((sum, file, index) => {
+      const hasTextContent =
+        typeof file?.content === "string" && file.content.length > 0;
+      return sum + (hasTextContent ? fileTokens[index] : 0);
+    }, 0);
+    const targetTokens = Math.floor(
+      contextWindowTokens * CONTEXT_FILE_COMPRESSION_TARGET_RATIO,
+    );
+    totalTokens = Math.max(
+      targetTokens,
+      totalTokens - Math.floor(compressibleTokens * 0.9),
+    );
+  }
+
+  return totalTokens;
 };
 
 const buildQuestionKnowledgeGraphContext = ({
@@ -1006,7 +1141,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, []);
 
-  const [selectedModel, setSelectedModel] = useState("openrouter/openai/gpt-5.3-codex");
+  const [selectedModel, setSelectedModel] = useState("openrouter/openai/gpt-5.1-codex-mini");
   const [filesInContext, setFilesInContext] = useState<AnyRecord[]>([]);
   const [terminalContextEnabled, setTerminalContextEnabled] = useState(true);
   const selectedModelContextWindow = getModelContextWindow(selectedModel);
@@ -1015,10 +1150,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     if (!totalTokens) {
       return 0;
     }
-    let usedTokens = estimateConversationTokens(messages);
-    for (const file of filesInContext) {
-      usedTokens += estimateContextEntryTokens(file);
-    }
+    const usedTokens = estimateEffectiveContextTokens({
+      messages,
+      files: filesInContext,
+      contextWindowTokens: totalTokens,
+    });
     return Math.min(usedTokens / totalTokens, 1);
   }, [messages, filesInContext, selectedModelContextWindow]);
   const contextUsagePercent = Math.round(contextUsageRatio * 100);
@@ -1119,6 +1255,28 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     [],
   );
 
+  const consumeContextEntries = useCallback(
+    (entryIds: string[]) => {
+      if (!Array.isArray(entryIds) || entryIds.length === 0) {
+        return;
+      }
+
+      const idSet = new Set(entryIds);
+      setFilesInContext((prev) => {
+        const next: AnyRecord[] = [];
+        for (const entry of prev) {
+          if (idSet.has(getContextFileId(entry))) {
+            revokeTrackedContextEntryUrls(entry);
+            continue;
+          }
+          next.push(entry);
+        }
+        return next;
+      });
+    },
+    [revokeTrackedContextEntryUrls],
+  );
+
   const activeAlwaysAllowConfirmation = useMemo(() => {
     for (let index = messages.length - 1; index >= 0; index--) {
       const messagePayload = messages[index];
@@ -1183,6 +1341,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     handleQueuedPromptRemove,
   } = useChatConversationController({
     auth,
+    chatSessionId: activeChatSessionId,
     selectedModel,
     workspaceRoot,
     filesInContext,
@@ -1203,6 +1362,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     clearPendingFromKeys,
     buildQuestionKnowledgeContext: buildQuestionKnowledgeGraphContext,
     setComposerValue,
+    consumeContextEntries,
   });
   isGeneratingRef.current = isGenerating;
   const showContextSpinner = isGenerating && filesInContext.length > 0;
@@ -1500,10 +1660,24 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       lastMessage.isUserSubmitted === false &&
       lastMessage?.toolResults
     ) {
+      console.log("[DIFF-TRACE] assistant tool results received", {
+        messageId: lastMessage.id,
+        count: lastMessage.toolResults.length,
+      });
       const fileChangesMap = new Map<string, FileChange>();
-      lastMessage.toolResults.forEach(({ result }: AnyRecord) => {
+      lastMessage.toolResults.forEach(({ result, name, tool }: AnyRecord) => {
         const resolvedResult = getToolResultValue(result);
         if (!isFileMutationDiffPayload(resolvedResult)) {
+          console.warn("[DIFF-TRACE] tool result rejected as diff payload", {
+            tool: name || tool,
+            keys: Object.keys(resolvedResult),
+            hasSuccess: resolvedResult.success === true,
+            filePath: typeof resolvedResult.filePath === "string",
+            hasContents:
+              typeof resolvedResult.oldContent === "string" &&
+              typeof resolvedResult.newContent === "string",
+            hasDiff: typeof resolvedResult.diff === "string" && resolvedResult.diff.length > 0,
+          });
           return;
         }
 
@@ -1532,6 +1706,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
       const changes = Array.from(fileChangesMap.values());
       if (changes.length > 0) {
+        console.log("[DIFF-TRACE] mutation payload accepted", {
+          files: changes.map((change) => change.filePath),
+          count: changes.length,
+        });
         setFileEntryStates((prev) => {
           const next = { ...prev };
           changes.forEach((change) => {
@@ -1558,6 +1736,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         changes.forEach((change) => {
           const diffKey = `${change.filePath}-${hashString(change.diff || "")}`;
           if (!globalOpenedDiffs.has(diffKey)) {
+            console.log("[DIFF-TRACE] dispatching openDiffTab", {
+              filePath: change.filePath,
+              diffLength: change.diff.length,
+              diffKey,
+            });
             openDiffTab({
               filePath: change.filePath,
               diffContent: change.diff,
@@ -1571,6 +1754,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   ? currentFile.content
                   : undefined,
               fileExisted: change.fileExisted !== false,
+              diffKey,
+            });
+          } else {
+            console.warn("[DIFF-TRACE] openDiffTab skipped as duplicate", {
+              filePath: change.filePath,
               diffKey,
             });
           }
@@ -2688,6 +2876,23 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         ? file
         : { ...file, id: getContextFileId(file) };
       const incomingId = incoming.id;
+      const incomingKind = getContextEntryKind(incoming);
+
+      if (incomingKind === "image") {
+        const nextWithoutImages: AnyRecord[] = [];
+        for (const existing of prev) {
+          if (getContextEntryKind(existing) === "image") {
+            if (existing !== incoming) {
+              revokeTrackedContextEntryUrls(existing);
+            }
+            continue;
+          }
+          nextWithoutImages.push(existing);
+        }
+
+        return [...nextWithoutImages, incoming];
+      }
+
       const existingIndex = prev.findIndex(
         (f) => getContextFileId(f) === incomingId,
       );
@@ -2755,11 +2960,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         filesToAdd = selectedPaths
           .filter((filePath) => typeof filePath === "string")
-          .map((filePath) => ({
-            id: filePath,
-            name: filePath.split(/[\\/]/).pop(),
-            path: filePath,
-          }));
+          .map((filePath) => {
+            const name = filePath.split(/[\\/]/).pop() || filePath;
+            const inferredImageMimeType = inferImageMimeTypeFromFileName(name);
+            return {
+              id: filePath,
+              name,
+              path: filePath,
+              type: inferredImageMimeType || undefined,
+            };
+          });
       } else {
         const selected = await dialog.open({
           multiple: true,
@@ -2800,33 +3010,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         );
       }
 
-      setFilesInContext((prev) => {
-        const existingIds = new Set(prev.map((file) => getContextFileId(file)));
-        const nextFiles = [...prev];
-
-        filesToAdd.forEach((file) => {
-          if (!file?.path || !file?.name) {
-            return;
-          }
-
-          if (isExcludedContextEntry(file)) {
-            return;
-          }
-
-          const incoming = file.id
-            ? file
-            : { ...file, id: getContextFileId(file) };
-          const incomingId = incoming.id;
-
-          if (existingIds.has(incomingId)) {
-            return;
-          }
-
-          existingIds.add(incomingId);
-          nextFiles.push(incoming);
-        });
-
-        return nextFiles.length === prev.length ? prev : nextFiles;
+      filesToAdd.forEach((file) => {
+        handleAddFile(file);
       });
     } catch (error: unknown) {
       const err = error as AnyRecord;
@@ -2836,7 +3021,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
       console.error("Failed to pick files for context:", err);
     }
-  }, []);
+  }, [handleAddFile]);
 
   const handleQuickAddContext = useCallback(() => {
     const file = currentFileRef.current;
@@ -3402,6 +3587,22 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return withoutLineSuffix;
   }, []);
 
+  const createTrackedImagePreviewUrl = useCallback((file: File): string | undefined => {
+    if (!(file instanceof File) || !file.type.startsWith("image/")) {
+      return undefined;
+    }
+
+    const previewUrl = URL.createObjectURL(file);
+    if (typeof window !== "undefined") {
+      if (!window.blobUrls) {
+        window.blobUrls = new Set();
+      }
+      window.blobUrls.add(previewUrl);
+    }
+
+    return previewUrl;
+  }, []);
+
   const handleComposerDragEnter = useCallback((event: React.DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     event.stopPropagation();
@@ -3461,6 +3662,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         size: file.size,
         lastModified: file.lastModified,
         type: file.type,
+        previewUrl: createTrackedImagePreviewUrl(file),
       };
       entry.id = getContextFileId(entry);
       handleAddFile(entry);
@@ -3485,7 +3687,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         path,
       });
     }
-  }, [handleAddFile, normalizeDroppedPath]);
+  }, [createTrackedImagePreviewUrl, handleAddFile, normalizeDroppedPath]);
 
   const handleComposerPaste = useCallback(
     (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -3510,12 +3712,28 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
       event.preventDefault();
 
+      const imageNamePattern = /^clipboard-image-(\d+)\.(png|jpg|jpeg|gif|webp|bmp)$/i;
+      const nextImageIndex =
+        filesInContext.reduce((maxIndex, file) => {
+          const name = typeof file?.name === "string" ? file.name : "";
+          const match = name.match(imageNamePattern);
+          if (!match) {
+            return maxIndex;
+          }
+          const parsed = Number.parseInt(match[1], 10);
+          return Number.isFinite(parsed) ? Math.max(maxIndex, parsed) : maxIndex;
+        }, 0) + 1;
+      let clipboardImageIndex = nextImageIndex;
+
       pastedFiles.forEach((file, index) => {
-        const fallbackExt = file.type.startsWith("image/")
+        const isImage = file.type.startsWith("image/");
+        const fallbackExt = isImage
           ? file.type.split("/")[1] || "png"
           : "bin";
         const fallbackName = `pasted-${Date.now()}-${index + 1}.${fallbackExt}`;
-        const name = (file.name || "").trim() || fallbackName;
+        const name = isImage
+          ? `clipboard-image-${clipboardImageIndex++}.${fallbackExt}`
+          : (file.name || "").trim() || fallbackName;
 
         const entry: AnyRecord = {
           id: null,
@@ -3525,12 +3743,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           size: file.size,
           lastModified: file.lastModified,
           type: file.type,
+          previewUrl: createTrackedImagePreviewUrl(file),
         };
         entry.id = getContextFileId(entry);
         handleAddFile(entry);
       });
     },
-    [handleAddFile],
+    [createTrackedImagePreviewUrl, filesInContext, handleAddFile],
   );
 
   const handleSlashSuggestionSelect = useCallback((commandName: string) => {
@@ -4552,6 +4771,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             aria-live="polite"
             aria-atomic="true"
           >
+            <span className={`chatbot-context-usage-label${isContextFull ? " full" : isContextWarning ? " warning" : ""}`}>
+              {isContextFull ? "Context full" : `${contextUsagePercent}% used`}
+            </span>
             <span className="chatbot-context-window-label">{selectedModelContextWindow}</span>
             <span
               className={`chatbot-context-spinner idle${isContextWarning ? " warning" : ""}${isContextFull ? " full" : ""}`}

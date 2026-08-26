@@ -14,6 +14,14 @@ export type TokenUsagePayload = {
   totalTokens?: number;
 };
 
+export type ContextMessageAttachment = {
+  id: string;
+  kind: "image";
+  name?: string;
+  path?: string;
+  previewUrl?: string;
+};
+
 // ─── Discriminated content parts ───────────────────────
 
 export type TextContentPart = {
@@ -58,6 +66,7 @@ export type ChatMessagePayload = {
   id?: string;
   /** Ordered discriminated parts. When present, renderers use this as source of truth. */
   content?: ContentPart[];
+  contextAttachments?: ContextMessageAttachment[];
   // Flat fields used by API serialization and conversation history.
   message?: string;
   modelId?: string;

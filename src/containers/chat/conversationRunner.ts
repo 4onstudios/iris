@@ -24,8 +24,6 @@ import {
   extractToolResultsFromConversation,
 } from "./conversationHelpers";
 import {
-  buildForcedLoopStopResponse,
-  getToolResultLoopState,
   isAssistantAskingForChoice,
   shouldOverrideEmptyToolResponseToClarification,
   shouldRetryEmptyPostToolResponse,
@@ -42,7 +40,6 @@ import {
   patchAssistantMessage,
 } from "./messageState";
 import {
-  buildMaxStepsBranchResult,
   buildSuspensionBranchResult,
 } from "./responseBranchProcessor";
 import { shouldWaitForKeepUndoNavigation } from "./keepUndoResume";
@@ -56,6 +53,8 @@ const KG_CONTEXT_COMPRESSION_TRIGGER_RATIO = 0.72;
 const KG_CONTEXT_COMPRESSION_TARGET_RATIO = 0.58;
 const KG_CONTEXT_COMPRESSION_MIN_FILE_TOKENS = 600;
 const KG_CONTEXT_COMPRESSION_SUMMARY_LIMIT = 4;
+const CONVERSATION_COMPRESSION_TRIGGER_RATIO = 0.9;
+const MIN_RECENT_CONVERSATION_MESSAGES = 4;
 const DESKTOP_CHAT_RETRY_DELAY_MS = 300;
 const MAX_STREAM_RECOVERY_CONTINUATIONS = 1;
 
@@ -142,7 +141,61 @@ const estimateConversationTokens = (messages: AnyRecord[]): number => {
 
 const estimateFileTokens = (file: AnyRecord): number => {
   const content = typeof file?.content === "string" ? file.content : "";
-  return Math.ceil(content.length / 4);
+  const imageDataUrl =
+    typeof file?.imageDataUrl === "string" ? file.imageDataUrl : "";
+  const previewUrl =
+    typeof file?.previewUrl === "string" ? file.previewUrl : "";
+  return Math.ceil(Math.max(content.length, imageDataUrl.length, previewUrl.length) / 4);
+};
+
+const compressConversationHistory = ({
+  conversationMessages,
+  filesInContext,
+  modelId,
+}: {
+  conversationMessages: AnyRecord[];
+  filesInContext: AnyRecord[];
+  modelId: string;
+}): AnyRecord[] => {
+  const contextWindowTokens = parseContextWindowTokens(getModelContextWindow(modelId));
+  if (!contextWindowTokens) {
+    return conversationMessages;
+  }
+
+  const fileTokens = filesInContext.reduce(
+    (total, file) => total + estimateFileTokens(file),
+    0,
+  );
+  const conversationTokens = estimateConversationTokens(conversationMessages);
+  if ((conversationTokens + fileTokens) / contextWindowTokens < CONVERSATION_COMPRESSION_TRIGGER_RATIO) {
+    return conversationMessages;
+  }
+
+  const conversationBudget = Math.max(
+    0,
+    Math.floor(contextWindowTokens * KG_CONTEXT_COMPRESSION_TARGET_RATIO) - fileTokens,
+  );
+  if (conversationBudget <= 0) {
+    return [];
+  }
+
+  const recentMessages: AnyRecord[] = [];
+  let retainedTokens = 0;
+
+  for (let index = conversationMessages.length - 1; index >= 0; index -= 1) {
+    const message = conversationMessages[index];
+    const messageTokens = estimateConversationTokens([message]);
+    if (
+      recentMessages.length >= MIN_RECENT_CONVERSATION_MESSAGES &&
+      retainedTokens + messageTokens > conversationBudget
+    ) {
+      break;
+    }
+    recentMessages.unshift(message);
+    retainedTokens += messageTokens;
+  }
+
+  return recentMessages;
 };
 
 const buildKnowledgeGraphFileSummary = (filePath: string): { id: string; preview: string } | null => {
@@ -253,8 +306,82 @@ const compressFilesWithKnowledgeGraph = ({
   };
 };
 
+const compactContextPayloads = ({
+  filesInContext,
+  conversationMessages,
+  modelId,
+  currentFilePath,
+  contextSummaryEntries,
+}: {
+  filesInContext: AnyRecord[];
+  conversationMessages: AnyRecord[];
+  modelId: string;
+  currentFilePath?: string;
+  contextSummaryEntries: Array<{ id: string; preview: string }>;
+}): {
+  filesInContext: AnyRecord[];
+  contextSummaryEntries: Array<{ id: string; preview: string }>;
+} => {
+  const contextWindowTokens = parseContextWindowTokens(getModelContextWindow(modelId));
+  if (!contextWindowTokens) {
+    return { filesInContext, contextSummaryEntries };
+  }
+
+  const targetTokens = Math.floor(contextWindowTokens * KG_CONTEXT_COMPRESSION_TARGET_RATIO);
+  let totalEstimatedTokens =
+    estimateConversationTokens(conversationMessages) +
+    filesInContext.reduce((sum, file) => sum + estimateFileTokens(file), 0);
+
+  if (totalEstimatedTokens <= targetTokens) {
+    return { filesInContext, contextSummaryEntries };
+  }
+
+  const compactedFiles = [...filesInContext];
+  const summaries = [...contextSummaryEntries];
+  const allCandidates = compactedFiles
+    .map((file, index) => ({ file, index, tokens: estimateFileTokens(file) }))
+    .filter(({ file, tokens }) => {
+      const filePath = typeof file?.path === "string" ? file.path : "";
+      return tokens > 0 && filePath.length > 0;
+    })
+    .sort((a, b) => b.tokens - a.tokens);
+
+  // Preserve active editing context when possible, but allow it as a final
+  // budget safety valve if no other compaction can bring payload under target.
+  const candidates = [
+    ...allCandidates.filter(({ file }) => file.path !== currentFilePath),
+    ...allCandidates.filter(({ file }) => file.path === currentFilePath),
+  ];
+
+  for (const candidate of candidates) {
+    if (totalEstimatedTokens <= targetTokens) {
+      break;
+    }
+
+    const filePath = String(candidate.file.path ?? "");
+    const fileName = String(candidate.file.name ?? filePath.split(/[\\/]/).pop() ?? filePath);
+    const fileType = String(candidate.file.type ?? "unknown");
+    compactedFiles[candidate.index] = {
+      ...candidate.file,
+      content: null,
+      imageDataUrl: undefined,
+      previewUrl: undefined,
+      skippedReason: "compressed_to_preserve_context_budget",
+      compressedToPreserveContextBudget: true,
+    };
+    summaries.push({
+      id: `context_file:${filePath}`,
+      preview: `file=${fileName} | type=${fileType} | payload=compressed to preserve context budget`,
+    });
+    totalEstimatedTokens -= candidate.tokens;
+  }
+
+  return { filesInContext: compactedFiles, contextSummaryEntries: summaries };
+};
+
 type RunConversationLoopParams<T extends AnyRecord> = {
   initialMessage: string;
+  chatSessionId: string | null;
   modelId: string;
   filesInContext: AnyRecord[];
   workspaceRoot: string | null;
@@ -302,6 +429,7 @@ type RunConversationLoopParams<T extends AnyRecord> = {
 
 export async function runConversationLoop<T extends AnyRecord>({
   initialMessage,
+  chatSessionId,
   modelId,
   filesInContext,
   workspaceRoot,
@@ -329,20 +457,16 @@ export async function runConversationLoop<T extends AnyRecord>({
   clearPendingFromKeys,
 }: RunConversationLoopParams<T>): Promise<AnyRecord> {
   let continueLoop = true;
-  let iterationCount = 0;
-  const maxIterations = 10;
-  let toolResultIterations = 0;
   let emptyPostToolResponseRetries = 0;
   let streamRecoveryContinuationAttempts = 0;
-  let maxStepsSynthesisAttempts = 0;
   let lastAIResponse = "";
   let latestUsage: AnyRecord | undefined;
   const allExecutedToolResults: ChatToolResult[] = [];
+  let totalToolCallsUsed = 0;
   let activeRunId: string | null = null;
   let replayAfterSequenceCursor = 0;
 
-  while (continueLoop && iterationCount < maxIterations) {
-    iterationCount++;
+  while (continueLoop) {
     const iterationStatus = completionTracker.incrementIteration();
     console.log(
       `\n🔄 Iteration ${iterationStatus.current}/${iterationStatus.max} (${iterationStatus.remaining} remaining)`,
@@ -433,8 +557,21 @@ export async function runConversationLoop<T extends AnyRecord>({
         currentFilePath,
       });
 
-      if (compressedFileContextSummary.length > 0) {
-        contextSummary = [...(contextSummary || []), ...compressedFileContextSummary];
+      const compactedContext = compactContextPayloads({
+        filesInContext: compressedFilesInContext,
+        conversationMessages,
+        modelId,
+        currentFilePath,
+        contextSummaryEntries: compressedFileContextSummary,
+      });
+      const compressedConversationHistory = compressConversationHistory({
+        conversationMessages,
+        filesInContext: compactedContext.filesInContext,
+        modelId,
+      });
+
+      if (compactedContext.contextSummaryEntries.length > 0) {
+        contextSummary = [...(contextSummary ?? []), ...compactedContext.contextSummaryEntries];
       }
 
       if (questionKnowledgeContext.length > 0) {
@@ -445,7 +582,7 @@ export async function runConversationLoop<T extends AnyRecord>({
           maxTokens: 1500,
         });
 
-        contextSummary = [...(contextSummary || []), ...questionKnowledgeContext];
+        contextSummary = [...(contextSummary ?? []), ...questionKnowledgeContext];
       }
 
       if (isTauri()) {
@@ -454,7 +591,7 @@ export async function runConversationLoop<T extends AnyRecord>({
 
       const apiUrl = resolveApiUrl("/api/agent/chat");
 
-      let maxSteps = 25;
+      let maxSteps = 50;
       let enableSlashCommands = true;
       let useMastraObservationalMemory = false;
       let observationalModel = "google/gemini-2.5-flash";
@@ -553,12 +690,16 @@ export async function runConversationLoop<T extends AnyRecord>({
         console.warn("Could not load agentMaxSteps setting:", err);
       }
 
+      const maxToolCalls = Math.max(1, Math.min(100, Math.floor(maxSteps)));
+      maxSteps = maxToolCalls;
+
       const requestPayload = {
         message: conversationMessages[conversationMessages.length - 1].content,
+        chatSessionId: chatSessionId || undefined,
         runId: activeRunId || undefined,
-        conversationHistory: conversationMessages,
+        conversationHistory: compressedConversationHistory,
         modelId,
-        filesInContext: compressedFilesInContext,
+        filesInContext: compactedContext.filesInContext,
         workspaceRoot,
         workspaceStructure,
         isTauri: isTauri(),
@@ -680,6 +821,9 @@ export async function runConversationLoop<T extends AnyRecord>({
         const isQuotaError =
           (_agentRes.status === 429 && response.data?.errorCode === "insufficient_quota") ||
           /insufficient_quota|exceeded your current quota|quota/i.test(String(errorText));
+        const isRateLimitError =
+          (_agentRes.status === 429 && response.data?.errorCode === "rate_limit_exceeded") ||
+          /rate_limit|rate limit|too many requests/i.test(String(errorText));
 
         if (_agentRes.status === 413) {
           return {
@@ -692,7 +836,9 @@ export async function runConversationLoop<T extends AnyRecord>({
           success: false,
           error: isQuotaError
             ? "⚠️ API quota exceeded. Please check your plan and billing details, then try again."
-            : response.data?.error || `HTTP error ${_agentRes.status}`,
+            : isRateLimitError
+              ? "⚠️ OpenRouter rate limit reached. Please wait a moment and try again, or switch models/providers."
+              : response.data?.error || `HTTP error ${_agentRes.status}`,
         };
       }
 
@@ -846,8 +992,15 @@ export async function runConversationLoop<T extends AnyRecord>({
         maxStepsReached,
         stepsUsed,
         maxStepsLimit,
+        toolCallsUsed,
       } = normalizeAgentResponsePayload(response.data, maxSteps);
       const normalizedExecutedToolResults = normalizeAndDedupeToolResults(executedToolResults);
+      const currentTurnToolCallsUsed =
+        toolCallsUsed ?? normalizedExecutedToolResults.length;
+      totalToolCallsUsed = Math.min(
+        maxToolCalls,
+        totalToolCallsUsed + currentTurnToolCallsUsed,
+      );
       emitWorkspaceMutations(
         getSuccessfulWorkspaceMutations(normalizedExecutedToolResults),
         workspaceRoot,
@@ -881,6 +1034,7 @@ export async function runConversationLoop<T extends AnyRecord>({
       console.log("⏸️ Suspended tools:", suspendedTools?.length || 0);
       console.log("🔧 Executed Tool Results:", executedToolResults?.length || 0);
       console.log(`📊 Steps: ${stepsUsed}/${maxStepsLimit} - Max reached: ${maxStepsReached}`);
+      console.log(`🔧 Tool calls: ${totalToolCallsUsed}/${maxToolCalls}`);
 
       if (usedLiveSseRendering) {
         setMessages((prev) => {
@@ -1011,46 +1165,6 @@ export async function runConversationLoop<T extends AnyRecord>({
           toolCalls.length,
           "tools - this may indicate looping",
         );
-      }
-
-      if (maxStepsReached && normalizedExecutedToolResults.length > 0) {
-        console.log("⚠️ Agent exploration budget reached");
-
-        if (aiResponse && aiResponse.trim().length > 0) {
-          lastAIResponse = aiResponse;
-        }
-
-        if (maxStepsSynthesisAttempts < 1 && allExecutedToolResults.length > 0) {
-          maxStepsSynthesisAttempts += 1;
-          conversationMessages.push({
-            role: "assistant",
-            content: aiResponse,
-            toolCalls: [],
-          });
-          appendToolResultsToConversation(
-            conversationMessages,
-            allExecutedToolResults,
-          );
-          conversationMessages.push({
-            role: "user",
-            content: [
-              "The tool-action budget is exhausted and tools are disabled for this turn.",
-              "Produce the final answer now using only the evidence above.",
-              "Do not plan more searches, promise to continue, or describe tool calls you would make.",
-              "Clearly distinguish verified findings from anything that remains uncertain.",
-            ].join("\n"),
-            continuationType: "final_synthesis",
-          });
-          console.warn("⚠️ Step limit reached. Requesting one final-answer synthesis turn.");
-          continue;
-        }
-
-        return buildMaxStepsBranchResult({
-          aiResponse: lastAIResponse,
-          conversationHistory: conversationMessages,
-          allExecutedToolResults,
-          usage: latestUsage,
-        });
       }
 
       const previousMessage = conversationMessages[conversationMessages.length - 1];
@@ -1257,67 +1371,10 @@ export async function runConversationLoop<T extends AnyRecord>({
         };
       }
 
-      if (previousHadToolResults) {
-        const toolResultLoopState = getToolResultLoopState({
-          previousHadToolResults,
-          toolResultIterations,
-          userWantsToAct,
-        });
-        toolResultIterations = toolResultLoopState.nextToolResultIterations;
-        console.warn(
-          `⚠️ AI requested more tools after seeing results (iteration ${toolResultIterations} after results)`,
-        );
-
-        if (toolResultLoopState.shouldForceStop) {
-          console.warn(
-            "🛑 FORCING STOP - AI tried to loop after tool results. Returning current response.",
-          );
-
-          conversationMessages.push({
-            role: "assistant",
-            content: aiResponse,
-            toolCalls: [],
-          });
-
-          continueLoop = false;
-          console.groupEnd();
-
-          const { finalResponse, shouldWaitForInput, toolResults } =
-            buildForcedLoopStopResponse({
-              aiResponse,
-              userWantsToAct,
-              conversationMessages,
-              extractToolResults: extractToolResultsFromConversation,
-            });
-
-          return {
-            success: true,
-            response: finalResponse,
-            conversationHistory: conversationMessages,
-            usage: latestUsage,
-            waitingForUserInput: shouldWaitForInput,
-            toolResults,
-          };
-        }
-      } else {
-        toolResultIterations = 0;
-      }
-
       conversationMessages.push({
         role: "assistant",
         content: aiResponse,
         toolCalls: toolCalls,
-      });
-      const pendingToolNames = toolCalls
-        .map((call: AnyRecord) => (typeof call?.name === "string" ? call.name : "unknown_tool"))
-        .filter((name: string) => name.length > 0);
-      const backendContractError =
-        "Backend-only tool execution is enabled, but the backend returned pending tool calls. " +
-        "All agent tools must execute server-side before returning a response.";
-
-      console.error("❌ Backend-only contract violation: pending tool calls returned", {
-        pendingToolNames,
-        count: toolCalls.length,
       });
 
       setMessages((prev) =>
@@ -1333,11 +1390,12 @@ export async function runConversationLoop<T extends AnyRecord>({
 
       console.groupEnd();
       return {
-        success: false,
-        error: backendContractError,
+        success: true,
+        response: aiResponse,
         conversationHistory: conversationMessages,
         usage: latestUsage,
-        pendingToolCalls: toolCalls,
+        toolResults: allExecutedToolResults,
+        ...(streamRecovery ? { streamRecovery } : {}),
       };
     } catch (error: unknown) {
       const err = error as AnyRecord;
@@ -1352,10 +1410,6 @@ export async function runConversationLoop<T extends AnyRecord>({
         error: err.message,
       };
     }
-  }
-
-  if (iterationCount >= maxIterations) {
-    console.warn("⚠️ Max iterations reached - stopping conversation");
   }
 
   console.groupEnd();

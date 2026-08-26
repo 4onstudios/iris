@@ -54,6 +54,28 @@ describe("normalizeToolLifecycle", () => {
     expect(normalized.executedToolResults).toHaveLength(1);
   });
 
+  it("matches a completed result that is missing the pending call ID", () => {
+    const normalized = normalizeToolLifecycle(
+      [
+        {
+          name: "updateWorkingMemory",
+          args: { content: "Verified the fix." },
+          toolCallId: "call_19",
+        },
+      ],
+      [
+        {
+          name: "updateWorkingMemory",
+          args: { content: "Verified the fix." },
+          result: { status: "completed" },
+        },
+      ],
+    );
+
+    expect(normalized.pendingToolCalls).toEqual([]);
+    expect(normalized.executedToolResults).toHaveLength(1);
+  });
+
   it("dedupes pending calls by signature when toolCallId is missing", () => {
     const pending: PendingToolCall[] = [
       {

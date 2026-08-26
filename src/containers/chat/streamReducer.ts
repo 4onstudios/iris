@@ -194,6 +194,7 @@ export const applyStreamEventToState = (
   if (event.type === "tool_call") {
     return {
       ...state,
+      answerText: "",
       streamedToolResults: upsertToolProgress(state.streamedToolResults, {
         tool: normalizeToolName(event.payload?.name),
         name: normalizeToolName(event.payload?.name),

@@ -609,6 +609,7 @@ export const getSharedMonacoEditorOptions = (
     alwaysConsumeMouseWheel: false,
   },
   padding: { top: 10, bottom: 10 },
+  find: { addExtraSpaceOnTop: false },
   renderLineHighlight: "all",
   bracketPairColorization: { enabled: true },
   folding: true,
@@ -832,6 +833,90 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const scrollIndicatorAnimationFrameRef = useRef<number | null>(null);
   const pendingScrollIndicatorLineRef = useRef<number | undefined>(undefined);
   const suppressChangeRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof MutationObserver === "undefined") return;
+
+    const viewportPadding = 8;
+    let animationFrameId: number | null = null;
+
+    const keepCompactHelpInView = () => {
+      animationFrameId = null;
+      const editorContainer = document.querySelector<HTMLElement>("#codeMirrorContainer");
+      const editorRect = editorContainer?.getBoundingClientRect();
+      const bounds = editorRect ?? {
+        top: 0,
+        right: window.innerWidth,
+        bottom: window.innerHeight,
+        left: 0,
+      };
+
+      const minimap = document.querySelector<HTMLElement>(
+        "#codeMirrorContainer .monaco-editor .minimap",
+      );
+      const minimapRect = minimap?.getBoundingClientRect();
+      const rightEdgeBeforeMinimap =
+        minimapRect && editorRect
+          ? Math.max(0, editorRect.right - minimapRect.left)
+          : 0;
+
+      document
+        .querySelectorAll<HTMLElement>(
+          "#codeMirrorContainer .find-widget.visible",
+        )
+        .forEach((findWidget) => {
+          findWidget.style.right = `${rightEdgeBeforeMinimap}px`;
+        });
+
+      document
+        .querySelectorAll<HTMLElement>(
+          ".workbench-hover-container .monaco-hover.workbench-hover.compact",
+        )
+        .forEach((hover) => {
+          const findWidget = document.querySelector<HTMLElement>(
+            "#codeMirrorContainer .find-widget.visible",
+          );
+          const findRect = findWidget?.getBoundingClientRect();
+          hover.style.translate = "";
+          const rect = hover.getBoundingClientRect();
+          const translateX = Math.max(
+            bounds.left + viewportPadding - rect.left,
+            Math.min(0, bounds.right - viewportPadding - rect.right),
+          );
+          const viewportTranslateY = Math.max(
+            bounds.top + viewportPadding - rect.top,
+            Math.min(0, bounds.bottom - viewportPadding - rect.bottom),
+          );
+          const overlapsFindWidget =
+            findRect && rect.bottom > findRect.top && rect.top < findRect.bottom;
+          const collisionTranslateY = overlapsFindWidget
+            ? findRect.top - rect.bottom - viewportPadding
+            : 0;
+          const translateY = Math.min(viewportTranslateY, collisionTranslateY);
+
+          if (translateX !== 0 || translateY !== 0) {
+            hover.style.translate = `${translateX}px ${translateY}px`;
+          }
+        });
+    };
+
+    const scheduleCorrection = () => {
+      if (animationFrameId !== null) return;
+      animationFrameId = requestAnimationFrame(keepCompactHelpInView);
+    };
+
+    const observer = new MutationObserver(scheduleCorrection);
+    observer.observe(document.body, { childList: true, subtree: true });
+    window.addEventListener("resize", scheduleCorrection);
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", scheduleCorrection);
+      if (animationFrameId !== null) {
+        cancelAnimationFrame(animationFrameId);
+      }
+    };
+  }, []);
   const searchHighlightDecorationsRef = useRef<string[]>([]);
   const diffDecorationsRef = useRef<string[]>([]);
   const diffDecorationSignatureRef = useRef("");
@@ -1597,6 +1682,8 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       })
       .catch(() => {
         if (!isCancelled) {
+          // Failed requests (e.g. backend down) back off to the slowest tier.
+          setGitDiffPollBackoffLevel(GIT_DIFF_POLL_MAX_BACKOFF_LEVEL);
           setGitTerminalDiffs((previous) =>
             previous.length === 0 ? previous : [],
           );

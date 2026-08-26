@@ -109,6 +109,14 @@ type ToolResultItem = {
   result?: ToolResultValue | WrappedToolResult | null;
 };
 
+type UserContextAttachment = {
+  id?: string;
+  kind?: string;
+  name?: string;
+  path?: string;
+  previewUrl?: string;
+};
+
 type FileChangeSummary = {
   filePath: string;
   diff: string;
@@ -814,6 +822,21 @@ const ChatMessageContent = ({
   const content = typeof children === "string" ? children : "";
   const thoughts = !isUserSubmitted ? thoughtSteps.join("\n") : "";
   const isActivelyStreaming = isLoading && isStreaming !== false && !isComplete;
+  const userContextAttachments = useMemo<UserContextAttachment[]>(() => {
+    const requestFiles = turn?.request?.files;
+    if (!Array.isArray(requestFiles)) {
+      return [];
+    }
+
+    return requestFiles
+      .filter((entry): entry is UserContextAttachment => Boolean(entry && typeof entry === "object"))
+      .filter((entry) => entry.kind === "image")
+      .filter((entry) =>
+        typeof entry.previewUrl === "string" ||
+        typeof entry.name === "string" ||
+        typeof entry.path === "string",
+      );
+  }, [turn]);
   const hasNativeReasoning = !isUserSubmitted && thoughtSteps.some(
     (step) => typeof step === "string" && step.trim().length > 0,
   );
@@ -1259,14 +1282,49 @@ const ChatMessageContent = ({
         ) : null}
         <div className="markdown-body">
           {isUserSubmitted ? (
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm, remarkBreaks]}
-              components={{
-                p: ({ children }) => <p className="chat-user-message-text">{children}</p>,
-              }}
-            >
-              {renderedMessageContent}
-            </ReactMarkdown>
+            <>
+              <ReactMarkdown
+                remarkPlugins={[remarkGfm, remarkBreaks]}
+                components={{
+                  p: ({ children }) => <p className="chat-user-message-text">{children}</p>,
+                }}
+              >
+                {renderedMessageContent}
+              </ReactMarkdown>
+              {userContextAttachments.length > 0 ? (
+                <div className="chat-user-context-attachments" aria-label="Message attachments">
+                  {userContextAttachments.map((attachment, index) => (
+                    <div
+                      key={attachment.id || `${attachment.previewUrl || "img"}-${index}`}
+                      className="chat-user-context-attachment"
+                      title={attachment.path || attachment.name || "Image context"}
+                    >
+                      {typeof attachment.previewUrl === "string" &&
+                      (attachment.previewUrl.startsWith("data:image/") ||
+                        attachment.previewUrl.startsWith("blob:") ||
+                        attachment.previewUrl.startsWith("http:") ||
+                        attachment.previewUrl.startsWith("https:")) ? (
+                        <img
+                          src={attachment.previewUrl}
+                          alt={attachment.name || "Attached context image"}
+                          className="chat-user-context-attachment-image"
+                        />
+                      ) : (
+                        <div
+                          className="chat-user-context-attachment-placeholder"
+                          aria-label="Attached context image"
+                        >
+                          IMG
+                        </div>
+                      )}
+                      {attachment.name ? (
+                        <span className="chat-user-context-attachment-name">{attachment.name}</span>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </>
           ) : shouldUsePlainStreamingRender ? (
             <pre className="chat-streaming-plain-text">
               <span className="chat-streaming-sentence-list" aria-hidden="true">

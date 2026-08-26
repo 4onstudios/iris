@@ -69,6 +69,26 @@ describe("chatbot stream reducer", () => {
     expect(next.streamedToolResults[0].status).toBe("pending_confirmation");
   });
 
+  it("clears provisional narration when a structured tool call starts", () => {
+    const withNarration = applyStreamEventToState(createInitialStreamReducerState(), {
+      type: "text_delta",
+      text: 'I am checking the file. {"recipient_name":"functions.readFile"}',
+    });
+
+    const withToolCall = applyStreamEventToState(withNarration, {
+      type: "tool_call",
+      payload: {
+        name: "read_file",
+        args: { filePath: "README.md" },
+        toolCallId: "call_1",
+        status: "pending",
+      },
+    });
+
+    expect(withToolCall.answerText).toBe("");
+    expect(withToolCall.streamedToolResults).toHaveLength(1);
+  });
+
   it("strips raw <tool_call> XML that GLM-style models leak into text deltas", () => {
     const initial = createInitialStreamReducerState();
 

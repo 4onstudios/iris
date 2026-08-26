@@ -69,6 +69,7 @@ describe("runConversationLoop", () => {
     return {
       params: {
         initialMessage: "Help me inspect this repo",
+        chatSessionId: "chat-session-1",
         modelId: "gpt-test",
         filesInContext: [],
         workspaceRoot: "/workspace/iris",
@@ -202,6 +203,9 @@ describe("runConversationLoop", () => {
 
     const result = await runConversationLoop(params as any);
 
+    const requestBody = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
+    expect(requestBody.chatSessionId).toBe("chat-session-1");
+
     expect(result).toMatchObject({
       success: true,
       response: "Here is the final answer.",
@@ -215,8 +219,61 @@ describe("runConversationLoop", () => {
     });
   });
 
-  it("fails fast when backend returns pending tool calls", async () => {
+  it("trims older history before sending a context-window-sized request", async () => {
     (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: jest.fn(() => "application/json") },
+      json: jest.fn().mockResolvedValue({ success: true, response: "Continued." }),
+    });
+    const { params } = createParams({
+      conversationMessages: Array.from({ length: 12 }, (_, index) => ({
+        role: index === 11 ? "user" : "assistant",
+        content: "x".repeat(4_000),
+      })),
+    });
+
+    await runConversationLoop(params as any);
+
+    const requestBody = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
+    expect(requestBody.conversationHistory.length).toBeGreaterThanOrEqual(4);
+    expect(requestBody.conversationHistory.length).toBeLessThan(12);
+    expect(requestBody.conversationHistory.at(-1).content).toHaveLength(4_000);
+  });
+
+  it("drops conversation history when file context alone exceeds target budget", async () => {
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: jest.fn(() => "application/json") },
+      json: jest.fn().mockResolvedValue({ success: true, response: "Continued." }),
+    });
+
+    const { params } = createParams({
+      modelId: "openrouter/openai/gpt-5.3-codex",
+      conversationMessages: Array.from({ length: 8 }, (_, index) => ({
+        role: index === 7 ? "user" : "assistant",
+        content: "m".repeat(2_000),
+      })),
+      filesInContext: [
+        {
+          name: "dominant.ts",
+          path: "",
+          content: "x".repeat(80_000),
+          type: "text/typescript",
+        },
+      ],
+    });
+
+    await runConversationLoop(params as any);
+
+    const [, requestInit] = (global.fetch as jest.Mock).mock.calls[0];
+    const requestBody = JSON.parse(String(requestInit?.body || "{}"));
+    expect(requestBody.conversationHistory).toEqual([]);
+  });
+
+  it("renders a terminal backend response without retrying pending tool calls", async () => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce({
       ok: true,
       status: 200,
       headers: {
@@ -233,22 +290,17 @@ describe("runConversationLoop", () => {
         ],
         executedToolResults: [],
       }),
-    });
+      });
 
     const { params } = createParams();
 
     const result = await runConversationLoop(params as any);
 
     expect(result).toMatchObject({
-      success: false,
-      error: expect.stringContaining("Backend-only tool execution is enabled"),
+      success: true,
+      response: "Attempting to continue",
     });
-    expect(result.pendingToolCalls).toEqual([
-      {
-        name: "readFile",
-        args: { filePath: "README.md" },
-      },
-    ]);
+    expect((global.fetch as jest.Mock).mock.calls.length).toBe(1);
   });
 
   it("preserves UNC paths in workspace mutation events", async () => {
@@ -367,6 +419,67 @@ describe("runConversationLoop", () => {
     );
   });
 
+  it("compresses the current file as a last resort when it dominates context payload", async () => {
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: {
+        get: jest.fn(() => "application/json"),
+      },
+      json: jest.fn().mockResolvedValue({
+        success: true,
+        response: "Compressed context sent.",
+        toolCalls: [],
+        executedToolResults: [],
+      }),
+    });
+
+    const filePath = "/workspace/iris/src/current-dominant.ts";
+    const { params } = createParams({
+      modelId: "openrouter/openai/gpt-5.3-codex",
+      currentFilePath: filePath,
+      filesInContext: [
+        {
+          name: "current-dominant.ts",
+          path: filePath,
+          content: "x".repeat(50000),
+          type: "text/typescript",
+          imageDataUrl: "data:image/png;base64," + "a".repeat(1200),
+          previewUrl: "blob://preview-current-dominant",
+        },
+      ],
+    });
+
+    const result = await runConversationLoop(params as any);
+
+    expect(result).toMatchObject({
+      success: true,
+      response: "Compressed context sent.",
+    });
+
+    const [, requestInit] = (global.fetch as jest.Mock).mock.calls[0];
+    const requestBody = JSON.parse(String(requestInit?.body || "{}"));
+
+    expect(requestBody.filesInContext).toEqual([
+      expect.objectContaining({
+        path: filePath,
+        content: null,
+        compressedToPreserveContextBudget: true,
+        skippedReason: "compressed_to_preserve_context_budget",
+      }),
+    ]);
+    expect(requestBody.filesInContext[0]).not.toHaveProperty("imageDataUrl");
+    expect(requestBody.filesInContext[0]).not.toHaveProperty("previewUrl");
+    expect(requestBody.contextSummary).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: `context_file:${filePath}`,
+          preview: expect.stringContaining("payload=compressed to preserve context budget"),
+        }),
+      ]),
+    );
+  });
+
   it("auto-continues once when stream recovery is reported", async () => {
     (global.fetch as jest.Mock)
       .mockResolvedValueOnce({
@@ -419,9 +532,8 @@ describe("runConversationLoop", () => {
     );
   });
 
-  it("requests exactly one max-budget synthesis continuation and returns the final answer", async () => {
-    (global.fetch as jest.Mock)
-      .mockResolvedValueOnce({
+  it("renders a max-budget backend response without requesting a synthesis continuation", async () => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce({
         ok: true,
         status: 200,
         headers: {
@@ -442,56 +554,96 @@ describe("runConversationLoop", () => {
           maxStepsReached: true,
           stepsUsed: 1,
         }),
-      })
-      .mockResolvedValueOnce({
+      });
+
+    const { params } = createParams();
+    const result = await runConversationLoop(params as any);
+
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      success: true,
+      response: "Exploration budget reached after tool execution.",
+      waitingForUserInput: false,
+    });
+  });
+
+  it("renders an empty max-budget backend response without a retry", async () => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce({
         ok: true,
         status: 200,
-        headers: {
-          get: jest.fn(() => "application/json"),
-        },
+        headers: { get: jest.fn(() => "application/json") },
         json: jest.fn().mockResolvedValue({
           success: true,
-          response: "Final synthesized answer from collected tool results.",
+          response: "",
           toolCalls: [],
           executedToolResults: [],
-          maxStepsReached: false,
-          stepsUsed: 1,
+          maxStepsReached: true,
+          stepsUsed: 10,
         }),
       });
 
     const { params } = createParams();
     const result = await runConversationLoop(params as any);
 
-    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({
       success: true,
-      response: "Final synthesized answer from collected tool results.",
-      waitingForUserInput: false,
+      response: "",
     });
+  });
 
-    const secondCall = (global.fetch as jest.Mock).mock.calls[1];
-    const secondBody = JSON.parse(String(secondCall?.[1]?.body || "{}"));
-    const continuationMessages = (secondBody.conversationHistory || []).filter(
-      (msg: any) => msg?.role === "user" && msg?.continuationType === "tool_results",
-    );
+  it("leaves max tool-call budgeting to the backend across recovery requests", async () => {
+    localStorage.setItem("settings.agentMaxSteps", "3");
+    (global.fetch as jest.Mock)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: { get: jest.fn(() => "application/json") },
+        json: jest.fn().mockResolvedValue({
+          success: true,
+          response: "",
+          toolCalls: [],
+          executedToolResults: [
+            { name: "readFile", result: { success: true } },
+            { name: "grepSearch", result: { success: true } },
+          ],
+          toolCallsUsed: 2,
+          maxStepsReached: false,
+          streamRecovery: "partial-recovered",
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: { get: jest.fn(() => "application/json") },
+        json: jest.fn().mockResolvedValue({
+          success: true,
+          response: "",
+          toolCalls: [],
+          executedToolResults: [
+            { name: "readFile", result: { success: true } },
+          ],
+          toolCallsUsed: 1,
+          maxStepsReached: false,
+        }),
+      })
+      ;
 
-    expect(continuationMessages).toHaveLength(1);
-    expect(continuationMessages[0].content).toContain("Tool execution results:");
-    expect(continuationMessages[0].content).toContain("Tool: readFile");
-    expect(continuationMessages[0].content).not.toContain(
-      "The tool-action budget is exhausted and tools are disabled for this turn.",
-    );
-    const synthesisMessage = secondBody.conversationHistory.at(-1);
-    expect(synthesisMessage).toMatchObject({
-      role: "user",
-      continuationType: "final_synthesis",
-    });
-    expect(secondBody.message).toBe(synthesisMessage.content);
-    expect(synthesisMessage.content).toContain(
-      "The tool-action budget is exhausted and tools are disabled for this turn.",
-    );
-    expect(synthesisMessage.content).toContain(
-      "Do not plan more searches, promise to continue, or describe tool calls you would make.",
-    );
+    try {
+      const { params } = createParams();
+      const result = await runConversationLoop(params as any);
+
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+      const requestBodies = (global.fetch as jest.Mock).mock.calls.map((call) =>
+        JSON.parse(String(call?.[1]?.body || "{}")),
+      );
+      expect(requestBodies.map((body) => body.maxSteps)).toEqual([3, 3]);
+      expect(result).toMatchObject({
+        success: true,
+        response: "",
+      });
+    } finally {
+      localStorage.removeItem("settings.agentMaxSteps");
+    }
   });
 });

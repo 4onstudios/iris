@@ -52,6 +52,7 @@ import {
   isPathWithinRoot,
 } from "../../library/workspaceAccess";
 import { resolveApiUrl } from "../../library/agentApi";
+import { createBackoffPoller } from "../../api/pollWithBackoff";
 import {
   getErrorMessage,
   isTauriDirectoryEntry,
@@ -278,11 +279,11 @@ const Explorer = () => {
     });
   }, [fileStructure]);
 
-  const refreshGitStatuses = useCallback(async () => {
+  const refreshGitStatuses = useCallback(async (): Promise<boolean> => {
     const workspacePath = directoryPath || fileStructure?.path;
     if (!workspacePath) {
       setGitStatusByPath({});
-      return;
+      return true;
     }
 
     try {
@@ -328,8 +329,10 @@ const Explorer = () => {
       });
 
       setGitStatusByPath(nextState);
+      return true;
     } catch {
       setGitStatusByPath({});
+      return false;
     }
   }, [directoryPath, fileStructure?.path, isTauriApp]);
 
@@ -340,16 +343,19 @@ const Explorer = () => {
       return;
     }
 
-    const interval = window.setInterval(() => {
-      void refreshGitStatuses();
-    }, 5000);
+    const poller = createBackoffPoller(refreshGitStatuses, {
+      intervalMs: 5000,
+      maxIntervalMs: 60000,
+      immediate: false,
+    });
+    poller.start();
 
     const unsubscribe = eventBus.subscribe(Events.FILE_SAVE, () => {
-      void refreshGitStatuses();
+      poller.trigger();
     });
 
     return () => {
-      window.clearInterval(interval);
+      poller.stop();
       unsubscribe();
     };
   }, [isTauriApp, refreshGitStatuses]);
