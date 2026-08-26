@@ -2,13 +2,34 @@
 
 **The AI-native coding workspace that puts you in control.**
 
-AIRIS is a **privacy-first AI coding workspace** that combines intelligent code assistance with unmatched cost transparency. Powered by large language models, vector search, and advanced observability—with full support for your own API keys.
+AIRIS is a **privacy-first AI coding workspace** that combines intelligent code assistance with smart cost optimization. Powered by large language models, semantic caching, and knowledge graphs—with full support for your own API keys.
+
+## 🚀 Quick Start
+
+**Try it now (2 minutes):**
+
+| Browser | Desktop |
+|---------|---------|
+| Visit [airis.4onstudios.com](https://airis.4onstudios.com/) | [Download for Mac/Windows/Linux](https://github.com/4onstudios/iris/releases) |
+| No installation needed | 3MB lightweight app |
+| Works instantly | Native performance |
+
+Then: **Settings → API Keys** → add your OpenAI/Anthropic/Google key → start coding
+
+## 📚 Documentation & Resources
+
+- **[CONTRIBUTING.md](CONTRIBUTING.md)** — How to contribute (setup, PR guide, areas we need help)
+- **[docs/](docs/)** — Full documentation & guides
+- **[discussions](https://github.com/4onstudios/iris/discussions)** — Ask questions, share ideas
+- **[issues](https://github.com/4onstudios/iris/issues)** — Report bugs, request features
+
+**Feedback?** Star ⭐ the repo if you find AIRIS useful, or [open an issue](https://github.com/4onstudios/iris/issues/new) to share your experience.
 
 ## Why AIRIS?
 
-- 💰 **70-90% cost savings** - Intelligent token optimization through semantic caching and knowledge graphs
+- 💰 **70-90% potential cost savings** - Intelligent token optimization through semantic caching and knowledge graphs
 - 🔐 **Privacy by default** - BYOK model: your keys, your billing, your data (no intermediaries)
-- 📊 **See every dollar** - Real-time dashboard showing token usage, cache performance, and cost savings
+- 🎯 **Full control** - Multi-model support with enterprise API key management
 - ⚡ **Works instantly** - Browser-based (no install) or lightweight desktop app (3MB)
 - 🏢 **Enterprise-ready** - Multi-model support (GPT-4o, Claude, Gemini), team controls, security-first design
 
@@ -28,31 +49,30 @@ AIRIS is your solution if you want AI assistance without the AI bill bloat—or 
 | -------------------------------------------- | -------------------------------------- |
 | ![Model Selection](public/images/models.png) | ![API Keys](public/images/apikeys.png) |
 
-| Privacy                                        | Debug Dashboard                             |
+| Privacy                                        | Diff Review                                 |
 | ---------------------------------------------- | ------------------------------------------- |
-| ![Privacy Settings](public/images/privacy.png) | ![Debug Dashboard](public/images/debug.png) |
+| ![Privacy Settings](public/images/privacy.png) | ![Diff Review](public/images/debug.png)     |
 
 ## 🎯 What is AIRIS?
 
-AIRIS is an **AI-native coding workspace** built for developers and enterprise teams who demand privacy, cost transparency, and control. It combines an intelligent code assistant with real-time observability and intelligent token optimization—all with your own API keys.
+AIRIS is an **AI-native coding workspace** built for developers and enterprise teams who demand privacy, control, and cost efficiency. It combines an intelligent code assistant with smart token optimization—all with your own API keys.
 
 **Your code, your keys, your control.** AIRIS uses a Bring Your Own Key (BYOK) model, so you maintain full control over your LLM provider, billing, and data—no shared platform keys, no vendor lock-in.
 
 Whether you're coding solo or managing a team, AIRIS delivers:
-- **70-90% AI cost reduction** through intelligent token optimization
-- **Built-in transparency** with real-time dashboards showing token usage and savings
+- **Smart token optimization** - Knowledge graphs and caching reduce repetitive context transmission
+- **Multi-model support** - OpenAI, Anthropic, Google, Ollama, OpenRouter all supported
 - **Privacy-first design** with full BYOK enterprise support
 - **Zero installation friction** (works instantly in browser or desktop)
 
 ## ✨ Key Features
 
-### 💰 Dramatic Cost Savings
+### 💰 Cost-Efficient AI Assistance
 
-- **70-90% token cost reduction** through intelligent caching and semantic analysis
-- **Smart context selection** - Only relevant code sent to AI models
-- **LRU caching strategy** - Frequently used contexts stay in cache
+- **Smart context selection** - Only relevant code sent to AI models, reducing token waste
+- **LRU caching strategy** - Frequently used contexts stay in cache across sessions
 - **Knowledge graph relationships** - Understand code dependencies for better context
-- **Real-time cost tracking** - Save ~$31,680/year for 10-person teams
+- **Estimated cost reduction** - 70-90% fewer tokens through intelligent optimization
 
 ### 🔐 Full Control & Privacy
 
@@ -62,15 +82,12 @@ Whether you're coding solo or managing a team, AIRIS delivers:
 - **Enterprise compliance** - Team-scoped API keys, audit logs, security-first design
 - **Desktop key sync** - Desktop app stores credentials locally only (never sent to cloud)
 
-### 📊 Real-Time Observability Dashboard
+### 📊 Smart Context Selection
 
-Press `⌘K` (Mac) or `Ctrl+K` (Windows) to unlock:
-
-- **Metrics** - Token usage, cache hit rates, cost savings in real-time
-- **Knowledge Graph** - Visual representation of your codebase relationships
-- **Live Event Stream** - See every system operation as it happens
-- **Agent Activity** - Track autonomous task execution and progress
-- **Complete Logs** - Full history of all system activities
+- **Knowledge graph** - Internally indexes files, functions, imports for smart context decisions
+- **LRU caching strategy** - Frequently used contexts stay in cache across requests
+- **Intelligent filtering** - Only relevant code sent to AI models, reducing token waste
+- **Semantic analysis** - Pattern detection to understand code structure and relationships
 
 ### 🤖 Intelligent Code Assistance
 
@@ -86,7 +103,7 @@ Press `⌘K` (Mac) or `Ctrl+K` (Windows) to unlock:
   - No installation needed
   - Permission-based file access via File System Access API
   - IndexedDB caching for offline work
-  
+
 - **Native Desktop App** - Download lightweight Tauri app (3MB)
   - macOS, Windows, Linux support
   - Direct file system access
@@ -294,6 +311,30 @@ Precedence order for retry policy:
 3. Environment variables (`IRIS_AGENT_STREAM_RETRY_*`)
 4. Mastra helper defaults
 
+## 🤝 Contributing
+
+We'd love your help! AIRIS is built by the community, and every contribution counts—whether it's code, ideas, bug reports, or documentation.
+
+**Getting started is easy:**
+
+- 👋 **First time?** Look for issues labeled [`good-first-issue`](https://github.com/4onstudios/iris/issues?q=label%3Agood-first-issue)
+- 🐛 **Found a bug?** [Open an issue](https://github.com/4onstudios/iris/issues/new)
+- 💡 **Have an idea?** [Start a discussion](https://github.com/4onstudios/iris/discussions/new)
+- 📖 **Want to contribute?** See [CONTRIBUTING.md](CONTRIBUTING.md) for setup & guidelines
+
+**Ways to contribute:**
+- 💻 Code (features, bug fixes, performance)
+- 📝 Documentation (tutorials, examples, API docs)
+- 🎨 Design (UI/UX improvements)
+- 🧪 Testing (test coverage, edge cases)
+- 🤖 MCP Servers (create integrations)
+
+## 💬 Community
+
+- **Discussions** — [Ask questions, share ideas](https://github.com/4onstudios/iris/discussions)
+- **Issues** — [Report bugs, request features](https://github.com/4onstudios/iris/issues)
+- **Roadmap** — [See what's planned](https://github.com/4onstudios/iris/projects)
+
 ## Attribution
 
 AIRIS is open source and distributed under the ISC license.
@@ -402,11 +443,10 @@ Intelligent code indexing and caching with **enhanced relationship extraction**:
 - **Semantic analysis** - Understands code intent and complexity
 - **Smart caching** - LRU eviction with recency+frequency scoring
 - **Token estimation** - Automatic token counting
-- **Cost tracking** - Real-time savings calculation
 
 ### Context Providers
 
-- **ObservabilityProvider** - Tracks metrics, events, and logs
+- **ObservabilityProvider** - Collects telemetry and event logging
 - **AgentProvider** - Manages agentic task execution
 - **ThemeProvider** - UI theme management
 
@@ -543,33 +583,8 @@ If a preferred external agent does not satisfy the required policy, AIRIS will n
 
 - `⌘B` / `Ctrl+B` - Toggle Sidebar
 - `⌘J` / `Ctrl+J` - Toggle AI Assistant
-- `⌘K` / `Ctrl+K` - Toggle Observability Dashboard
 
-## 💡 How It Saves Tokens
-
-**Without Observability:**
-
-- Each chat message sends entire file context (2000 tokens)
-- 50 messages × 2000 tokens = 100,000 tokens
-- Cost: $2.00/hour
-
-**With Observability:**
-
-- First message: 2000 tokens (cache miss)
-- Next 49 messages: Average 300 tokens (cache hits)
-- Total: 17,700 tokens
-- Cost: $0.35/hour
-- **Savings: 88% = $1.65/hour**
-
-### Real-World Impact
-
-For a team of 10 developers:
-
-- Daily savings: **$132/day**
-- Monthly savings: **~$2,640/month**
-- Annual savings: **~$31,680/year**
-
-## 🛠️ Development
+## ️ Development
 
 ### Project Structure
 
@@ -581,11 +596,12 @@ src/
 │   ├── patternMatcher.ts       # Advanced code pattern detection
 │   └── observabilityHooks.ts   # React hooks for tracking
 ├── contexts/
-│   ├── ObservabilityContext.tsx # Metrics tracking
+│   ├── ObservabilityContext.tsx # Telemetry logging
 │   ├── AgentContext.tsx         # Agent task management
 │   └── ThemeContext.tsx         # Theme management
 ├── components/
-│   ├── ObservabilityDashboard.tsx # Main dashboard UI
+│   ├── TerminalPanel.tsx        # Integrated terminal
+│   ├── CodeEditor.tsx           # Code editor wrapper
 │   └── [other components]
 └── containers/
     ├── ChatBot.tsx            # AI chat interface
@@ -710,44 +726,7 @@ const unsubscribe = eventBus.subscribe(Events.CODE_CHANGE, (data) => {
 });
 ```
 
-## 📈 Observability Features
-
-### Automatic Tracking
-
-- ✅ File opens, closes, saves
-- ✅ Code changes and edits
-- ✅ Token usage per request
-- ✅ Cache hits and misses
-- ✅ AI chat interactions
-- ✅ Agent task execution
-
-### Metrics Provided
-
-- Total requests and token usage
-- Tokens saved via caching
-- Cache hit rate percentage
-- Estimated cost savings
-- Error rate monitoring
-- Response time tracking
-
-### Export & Analysis
-
-Export complete system snapshots as JSON:
-
-- All metrics and statistics
-- Knowledge graph structure
-- Event history
-- Cache performance data
-
-## 🎯 Best Practices
-
-1. **Monitor Cache Hit Rate** - Target >70% for optimal performance
-2. **Review Token Usage** - Use dashboard to identify optimization opportunities
-3. **Export Regular Snapshots** - Track performance over time
-4. **Use Smart Context** - Always query knowledge graph for AI interactions
-5. **Track Agent Tasks** - Use AgentProvider for complex operations
-
-## 🔐 Privacy & Security
+##  Privacy & Security
 
 - All data processed locally
 - No external telemetry by default
