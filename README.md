@@ -593,19 +593,23 @@ src/
 │   ├── eventBus.ts             # Event emitter system
 │   ├── knowledgeGraph.ts       # Token optimization via caching
 │   ├── patternMatcher.ts       # Advanced code pattern detection
-│   └── observabilityHooks.ts   # React hooks for tracking
+│   ├── observabilityHooks.ts   # React hooks for tracking
+│   ├── agentApi.ts             # Agent runtime API client
+│   ├── lsp/                    # Language server protocol integration
+│   └── [20+ other utilities]   # File operations, theme, workspace, etc.
 ├── contexts/
 │   ├── ObservabilityContext.tsx # Telemetry logging
 │   ├── AgentContext.tsx         # Agent task management
 │   └── ThemeContext.tsx         # Theme management
 ├── components/
 │   ├── TerminalPanel.tsx        # Integrated terminal
-│   ├── CodeEditor.tsx           # Code editor wrapper
-│   └── [other components]
+│   ├── DiffEditor.tsx           # Diff view for code review
+│   ├── Settings.tsx             # Configuration UI
+│   └── [20+ other components]   # Chat, editor, UI components
 └── containers/
     ├── ChatBot.tsx            # AI chat interface
-    ├── CodeEditor.tsx         # Code editing
-    └── [other containers]
+    ├── CodeEditor.tsx         # Code editing container
+    └── [other containers]     # Header, sidebar, etc.
 ```
 
 Additional important paths:
@@ -628,7 +632,8 @@ Additional important paths:
 ### Integration Example
 
 ```javascript
-import { useFileTracking, useSmartContext } from "./library/observabilityHooks";
+import { useFileTracking } from "./library/observabilityHooks";
+import { useSmartContext } from "./library/telemetryHooks";
 
 // Track file operations
 const { trackFileOpen, trackCodeChange } = useFileTracking();
