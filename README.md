@@ -107,7 +107,7 @@ Whether you're coding solo or managing a team, AIRIS delivers:
 - **Native Desktop App** - Download Tauri app for Mac, Windows, Linux
   - macOS, Windows, Linux support
   - Direct file system access
-  - Full offline capability
+  - Works offline for file browsing and editing (AI requires internet)
   - ~100x smaller than traditional Electron apps
 
 ## 🏢 Enterprise BYOK & Security
