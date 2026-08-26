@@ -11,7 +11,7 @@ AIRIS is a **privacy-first AI coding workspace** that combines intelligent code 
 | Browser | Desktop |
 |---------|---------|
 | Visit [airis.4onstudios.com](https://airis.4onstudios.com/) | [Download for Mac/Windows/Linux](https://github.com/4onstudios/iris/releases) |
-| No installation needed | 3MB lightweight app |
+| No installation needed | Native desktop app |
 | Works instantly | Native performance |
 
 Then: **Settings → API Keys** → add your OpenAI/Anthropic/Google key → start coding
@@ -30,7 +30,7 @@ Then: **Settings → API Keys** → add your OpenAI/Anthropic/Google key → sta
 - 💰 **70-90% potential cost savings** - Intelligent token optimization through semantic caching and knowledge graphs
 - 🔐 **Privacy by default** - BYOK model: your keys, your billing, your data (no intermediaries)
 - 🎯 **Full control** - Multi-model support with enterprise API key management
-- ⚡ **Works instantly** - Browser-based (no install) or lightweight desktop app (3MB)
+- ⚡ **Works instantly** - Browser-based (no install) or desktop app (Mac/Windows/Linux)
 - 🏢 **Enterprise-ready** - Multi-model support (GPT-4o, Claude, Gemini), team controls, security-first design
 
 AIRIS is your solution if you want AI assistance without the AI bill bloat—or if your organization requires control over API keys and provider billing.
@@ -104,7 +104,7 @@ Whether you're coding solo or managing a team, AIRIS delivers:
   - Permission-based file access via File System Access API
   - IndexedDB caching for offline work
 
-- **Native Desktop App** - Download lightweight Tauri app (3MB)
+- **Native Desktop App** - Download Tauri app for Mac, Windows, Linux
   - macOS, Windows, Linux support
   - Direct file system access
   - Full offline capability
@@ -463,7 +463,6 @@ AIRIS is available as a **native desktop application** for macOS, Windows, and L
 - Native performance with system integration
 - Direct file system access
 - Offline support
-- ~3MB bundle (vs 100MB+ for Electron)
 
 **Quick Start:**
 
