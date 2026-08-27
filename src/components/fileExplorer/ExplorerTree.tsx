@@ -386,7 +386,7 @@ const ExplorerTree = ({
           const isExpanded = Boolean(context?.isExpanded);
           const isRenaming = Boolean(itemPath && renamingPath === itemPath);
           const fileConfig = getFileConfig(itemName);
-          const folderConfig = getFolderConfig(itemName, isExpanded);
+          const folderConfig = isFolder ? getFolderConfig(itemName, isExpanded) : undefined;
           const FileIcon = fileConfig.icon;
           const FolderIcon = isExpanded ? FolderOpen : Folder;
           const status = itemPath
@@ -468,7 +468,7 @@ const ExplorerTree = ({
               >
                 <span className="rct-arrow-slot">{arrow}</span>
                 {isFolder ? (
-                  <span className="folder-icon" style={{ color: folderConfig.color }}>
+                  <span className="folder-icon" style={{ color: folderConfig?.color }}>
                     {folderConfig.iconSource ? (
                       <img className="folder-icon-image" src={folderConfig.iconSource} alt="" />
                     ) : (
