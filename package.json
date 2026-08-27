@@ -19,7 +19,7 @@
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@monaco-editor/react": "^4.7.0",
     "@openrouter/ai-sdk-provider": "^2.10.0",
-    "@stripe/react-stripe-js": "^1.16.5",
+    "@stripe/react-stripe-js": "^6.8.2",
     "@tauri-apps/api": "^2.11.1",
     "@tauri-apps/plugin-cli": "^2.4.1",
     "@tauri-apps/plugin-dialog": "^2.7.1",
