@@ -1927,7 +1927,7 @@ const Explorer = () => {
 
     const isExpanded = expandedFolders.has(node.path);
     const FolderIcon = isExpanded ? FolderOpen : Folder;
-    const folderConfig = getFolderConfig(node.name);
+    const folderConfig = getFolderConfig(node.name, isExpanded);
     const isLoading = node._needsLoad && isExpanded;
     const folderStatus = getNodeStatus(node);
 
@@ -1946,7 +1946,11 @@ const Explorer = () => {
             width={16}
             height={16}
           />
-          <FolderIcon className="folder-icon" width={ICON_SIZE.control} height={ICON_SIZE.control} color={folderConfig.color} />
+          {folderConfig.iconSource ? (
+            <img className="folder-icon folder-icon-image" src={folderConfig.iconSource} alt="" />
+          ) : (
+            <FolderIcon className="folder-icon" width={ICON_SIZE.control} height={ICON_SIZE.control} color={folderConfig.color} />
+          )}
           <span className="folder-name">
             {renamingPath === node.path ? (
               <input

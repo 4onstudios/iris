@@ -273,7 +273,8 @@
   text-align: center;
 }
 
-.file-icon img {
+.file-icon img,
+.folder-icon-image {
   width: var(--app-ui-medium-font-size);
   height: var(--app-ui-medium-font-size);
   object-fit: contain;
