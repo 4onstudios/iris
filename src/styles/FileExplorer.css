@@ -280,6 +280,21 @@
   object-fit: contain;
 }
 
+@media (prefers-contrast: more) {
+  .file-icon,
+  .folder-icon {
+    position: relative;
+    border-radius: 2px;
+    background: var(--color-bg-primary);
+    box-shadow: 0 0 0 1px var(--color-text-primary);
+  }
+
+  .file-icon img,
+  .folder-icon-image {
+    filter: grayscale(1) contrast(1.5);
+  }
+}
+
 .folder-name,
 .file-name {
   color: var(--color-text-primary);

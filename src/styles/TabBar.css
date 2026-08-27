@@ -155,6 +155,18 @@
   object-fit: contain;
 }
 
+@media (prefers-contrast: more) {
+  .tab-file-icon {
+    border-radius: 2px;
+    background: var(--tab-surface-active);
+    box-shadow: 0 0 0 1px var(--tab-text-active);
+  }
+
+  .tab-file-icon img {
+    filter: grayscale(1) contrast(1.5);
+  }
+}
+
 /* Special styling for diff tab names */
 .tab.diff-tab .tab-name {
   font-style: italic;
