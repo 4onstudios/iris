@@ -1,10 +1,6 @@
+@import "./BaseTab.css";
+
 .tab-bar-wrapper {
-  --tab-divider-width: 1px;
-  --tab-active-indicator-height: 2px;
-  --tab-header-height: 30px;
-  --tab-divider-color: color-mix(in srgb, var(--color-border) 76%, transparent);
-  --tab-divider-accent: color-mix(in srgb, var(--color-accent, #0078d4) 68%, var(--color-border) 32%);
-  --tab-divider-focus: color-mix(in srgb, var(--color-accent, #0078d4) 75%, var(--color-border) 25%);
   display: flex;
   align-items: stretch;
   background-color: var(--color-bg-secondary);
@@ -57,8 +53,6 @@
 }
 
 .tab-bar {
-  display: flex;
-  align-items: center;
   flex: 0 1 auto;
   min-width: 0;
   overflow-x: auto;
@@ -112,32 +106,11 @@
 }
 
 .tab {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px;
-  height: 100%;
-  background-color: var(--color-bg-secondary);
-  border-right: var(--tab-divider-width) solid var(--tab-divider-color);
-  cursor: pointer;
   user-select: none;
-  transition: background-color 0.15s ease, color 0.15s ease;
   white-space: nowrap;
-  min-width: 120px;
+  min-width: 140px;
   width: auto;
-  position: relative;
   flex: 0 0 auto;
-}
-
-.tab::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: var(--tab-active-indicator-height);
-  background: transparent;
-  pointer-events: none;
 }
 
 /* Special width for diff tabs to accommodate longer names */
@@ -145,41 +118,34 @@
   width: fit-content;
 }
 
-.tab:hover {
-  background-color: var(--color-bg-hover);
-}
-
-.tab.active {
-  background-color: var(--color-bg-primary);
-}
-
-.tab.active::before {
-  background: var(--tab-divider-accent);
-}
-
 .tab:not(.active):hover::before {
   background: color-mix(in srgb, var(--tab-divider-accent) 45%, transparent);
 }
 
-.tab:focus-visible {
-  outline: var(--tab-divider-width) solid var(--tab-divider-focus);
-  outline-offset: -1px;
-}
 
 .tab-name {
-  font-size: var(--app-ui-body-font-size);
+  font-size: 13px;
   font-family: var(--app-mono-font-family);
   color: var(--color-text-secondary);
-  overflow: visible;
-  text-overflow: clip;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
-  flex: 0 0 auto;
-  min-width: auto;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .tab.active .tab-name {
   color: var(--color-text-primary);
-  font-weight: 500;
+  font-weight: 400;
+}
+
+.tab-file-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--app-icon-size-compact);
+  height: var(--app-icon-size-compact);
+  flex: 0 0 var(--app-icon-size-compact);
 }
 
 /* Special styling for diff tab names */
@@ -201,8 +167,8 @@
   transition: opacity 0.15s ease, color 0.15s ease;
   border-radius: 3px;
   flex-shrink: 0;
-  min-width: 20px;
-  min-height: 20px;
+  min-width: 18px;
+  min-height: 18px;
 }
 
 .tab:hover .tab-close {

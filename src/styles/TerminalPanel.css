@@ -1,3 +1,5 @@
+@import "./BaseTab.css";
+
 /* Terminal Panel - Bottom Panel */
 .terminal-panel {
   display: flex;
@@ -20,9 +22,10 @@
 
 /* Terminal Header */
 .terminal-header {
-  --terminal-tab-divider-width: 1px;
-  --terminal-tab-divider-color: color-mix(in srgb, var(--terminal-border, var(--color-border)) 76%, transparent);
-  --terminal-tab-divider-accent: color-mix(in srgb, var(--color-accent, #0078d4) 68%, var(--terminal-border, var(--color-border)) 32%);
+  --tab-divider-color: color-mix(in srgb, var(--terminal-border, var(--color-border)) 76%, transparent);
+  --tab-surface-background: var(--terminal-header-bg, var(--color-bg-secondary));
+  --tab-surface-hover: var(--terminal-tab-hover, var(--color-bg-hover));
+  --terminal-tab-divider-accent: var(--tab-divider-accent);
   --terminal-control-hover-bg: color-mix(in srgb, var(--color-accent, #0078d4) 12%, transparent);
   --terminal-control-active-bg: color-mix(in srgb, var(--color-accent, #0078d4) 20%, transparent);
   --terminal-control-focus: color-mix(in srgb, var(--color-accent, #0078d4) 75%, var(--terminal-border, var(--color-border)) 25%);
@@ -31,57 +34,43 @@
   align-items: center;
   background: var(--terminal-header-bg, var(--color-bg-secondary));
   border-bottom: none;
-  height: calc(30px * var(--app-ui-zoom));
+  height: var(--tab-header-height);
   flex-shrink: 0;
 }
 
 .terminal-tabs {
-  display: flex;
-  align-items: center;
   gap: 0;
   padding-left: 0;
+  height: 100%;
 }
 
 .terminal-tab {
-  display: flex;
-  align-items: center;
-  gap: calc(4px * var(--app-ui-zoom));
-  padding: 0 calc(10px * var(--app-ui-zoom));
-  height: 100%;
-  background: var(--terminal-header-bg, var(--color-bg-secondary));
-  border: none;
-  border-right: var(--terminal-tab-divider-width) solid var(--terminal-tab-divider-color);
-  cursor: pointer;
-  font-size: var(--app-ui-body-font-size);
-  color: var(--terminal-tab-text);
-  border-radius: 0;
-  transition: background 0.2s ease;
-}
-
-.terminal-tab:hover {
-  background: var(--terminal-tab-hover);
-}
-
-.terminal-tab.active {
-  background: var(--terminal-bg);
-  color: var(--terminal-text);
-  border-bottom: var(--terminal-tab-divider-width) solid var(--terminal-tab-divider-accent);
+  min-width: calc(140px * var(--app-ui-zoom));
 }
 
 .terminal-icon {
-  font-size: var(--app-ui-emphasis-font-size);
-  font-weight: bold;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(16px * var(--app-ui-zoom));
+  height: calc(16px * var(--app-ui-zoom));
+  flex: 0 0 calc(16px * var(--app-ui-zoom));
+  background: var(--color-accent, #0078d4);
+  color: #ffffff;
+  font-size: calc(11px * var(--app-ui-zoom));
+  font-weight: 700;
+  line-height: 1;
 }
 
 .terminal-tab-name {
-  font-size: var(--app-ui-body-font-size);
+  font-size: calc(13px * var(--app-ui-zoom));
 }
 
 .terminal-controls {
   display: flex;
   gap: calc(2px * var(--app-ui-zoom));
   padding-right: calc(8px * var(--app-ui-zoom));
-  border-left: var(--terminal-tab-divider-width) solid var(--terminal-tab-divider-color);
+  border-left: var(--tab-divider-width) solid var(--tab-divider-color);
 }
 
 .terminal-control-btn {

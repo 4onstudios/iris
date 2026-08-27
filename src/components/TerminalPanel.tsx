@@ -2142,9 +2142,9 @@ const TerminalPanel = forwardRef(
       className={`terminal-panel ${isOpen ? "is-open" : "is-closed"}`}
       aria-hidden={!isOpen}
     >
-      <div className="terminal-header">
-        <div className="terminal-tabs">
-          <div className="terminal-tab active">
+      <div className="terminal-header tab-base-root">
+        <div className="terminal-tabs tab-base-strip">
+          <div className="terminal-tab tab-base-item active">
             <span className="terminal-icon">$</span>
             <span className="terminal-tab-name">
               {useRealTerminal ? "Terminal" : "Simulated"}

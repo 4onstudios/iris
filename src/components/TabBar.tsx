@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Exit } from "./icons";
 import { ICON_SIZE } from "../library/iconSizes";
+import { getFileConfig } from "../library/fileTypes";
 import "../styles/TabBar.css";
 
 type TabItem = {
@@ -160,12 +161,16 @@ const TabBar = ({
   };
 
   return (
-    <div className={`tab-bar-wrapper${isFocused ? " pane-focused" : ""}`}>
-      <div className={`tab-bar${showEmptyBar ? " empty" : ""}`} role="tablist" aria-label="Open files">
-        {openTabs.map((tab) => (
-          <div
+    <div className={`tab-bar-wrapper tab-base-root${isFocused ? " pane-focused" : ""}`}>
+      <div className={`tab-bar tab-base-strip${showEmptyBar ? " empty" : ""}`} role="tablist" aria-label="Open files">
+        {openTabs.map((tab) => {
+          const fileConfig = getFileConfig(tab.name || tab.path);
+          const FileIcon = fileConfig.icon;
+
+          return (
+            <div
             key={tab.path}
-            className={`tab ${activeTab === tab.path ? "active" : ""} ${
+            className={`tab tab-base-item ${activeTab === tab.path ? "active" : ""} ${
               tab.isDiff ? "diff-tab" : ""
             }`}
             role="tab"
@@ -195,6 +200,9 @@ const TabBar = ({
               });
             }}
           >
+            <span className="tab-file-icon" style={{ color: fileConfig.color }} aria-hidden="true">
+              <FileIcon width={ICON_SIZE.compact} height={ICON_SIZE.compact} color={fileConfig.color} />
+            </span>
             {tab.isDiff && <span className="tab-diff-icon">⇄</span>}
             <span className="tab-name" title={tab.name || tab.path}>{tab.name}</span>
             {tab.isDiff && <span className="tab-badge">Changes</span>}
@@ -220,7 +228,8 @@ const TabBar = ({
               )}
             </button>
           </div>
-        ))}
+          );
+        })}
       </div>
       <div className="tab-bar-actions">
         {!isRightPane && onSplit && (
