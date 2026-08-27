@@ -32,7 +32,8 @@ if [[ -z "$DMG_PATH" ]]; then
     x86_64) ARCH_SUFFIX="x64" ;;
     *) ARCH_SUFFIX="$ARCH" ;;
   esac
-  DMG_PATH="$DMG_DIR/${APP_BASE_NAME}_0.1.0_${ARCH_SUFFIX}.dmg"
+  APP_VERSION="$(cat "$ROOT_DIR/VERSION" 2>/dev/null || echo "0.1.0")"
+  DMG_PATH="$DMG_DIR/${APP_BASE_NAME}_${APP_VERSION}_${ARCH_SUFFIX}.dmg"
 fi
 
 if [[ -d "/Volumes/$APP_BASE_NAME" ]]; then
@@ -41,9 +42,16 @@ fi
 
 rm -f "$DMG_PATH"
 
+# Size the temporary source image explicitly. hdiutil's automatic size
+# estimate can be too tight for the app bundle plus filesystem overhead
+# and the launcher, causing "no space left" failures during copy.
+APP_SIZE_KB="$(du -sk "$MACOS_DIR" | awk '{print $1}')"
+DMG_SIZE_MB="$(( (APP_SIZE_KB / 1024) * 2 + 128 ))"
+
 hdiutil create \
   -volname "$APP_BASE_NAME" \
   -srcfolder "$MACOS_DIR" \
+  -size "${DMG_SIZE_MB}m" \
   -ov \
   -format UDZO \
   "$DMG_PATH"
