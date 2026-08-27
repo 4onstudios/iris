@@ -25,6 +25,9 @@
   --tab-divider-color: color-mix(in srgb, var(--terminal-border, var(--color-border)) 76%, transparent);
   --tab-surface-background: var(--terminal-header-bg, var(--color-bg-secondary));
   --tab-surface-hover: var(--terminal-tab-hover, var(--color-bg-hover));
+  --tab-surface-active: var(--terminal-bg, var(--color-bg-primary));
+  --tab-text: var(--terminal-tab-text, var(--color-text-secondary));
+  --tab-text-active: var(--terminal-text, var(--color-text-primary));
   --terminal-tab-divider-accent: var(--tab-divider-accent);
   --terminal-control-hover-bg: color-mix(in srgb, var(--color-accent, #0078d4) 12%, transparent);
   --terminal-control-active-bg: color-mix(in srgb, var(--color-accent, #0078d4) 20%, transparent);
