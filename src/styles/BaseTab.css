@@ -1,0 +1,64 @@
+.tab-base-root {
+  --tab-divider-width: 1px;
+  --tab-active-indicator-height: 1px;
+  --tab-header-height: calc(34px * var(--app-ui-zoom));
+  --tab-divider-color: color-mix(in srgb, var(--color-border) 76%, transparent);
+  --tab-divider-accent: color-mix(in srgb, var(--color-accent, #0078d4) 68%, var(--color-border) 32%);
+  --tab-divider-focus: color-mix(in srgb, var(--color-accent, #0078d4) 75%, var(--color-border) 25%);
+  --tab-surface-background: var(--color-bg-secondary);
+  --tab-surface-hover: var(--color-bg-hover);
+  --tab-surface-active: var(--color-bg-primary);
+  --tab-text: var(--color-text-secondary);
+  --tab-text-active: var(--color-text-primary);
+}
+
+.tab-base-strip {
+  display: flex;
+  align-items: center;
+  height: var(--tab-header-height);
+}
+
+.tab-base-item {
+  display: flex;
+  align-items: center;
+  gap: calc(7px * var(--app-ui-zoom));
+  height: 100%;
+  padding: 0 calc(9px * var(--app-ui-zoom)) 0 calc(12px * var(--app-ui-zoom));
+  background: var(--tab-surface-background);
+  border: none;
+  border-right: var(--tab-divider-width) solid var(--tab-divider-color);
+  border-radius: 0;
+  color: var(--tab-text);
+  cursor: pointer;
+  font-family: var(--app-mono-font-family);
+  font-size: calc(13px * var(--app-ui-zoom));
+  position: relative;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.tab-base-item::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--tab-active-indicator-height);
+  background: transparent;
+  pointer-events: none;
+}
+
+.tab-base-item:hover {
+  background: var(--tab-surface-hover);
+}
+
+.tab-base-item.active {
+  background: var(--tab-surface-active);
+  color: var(--tab-text-active);
+}
+
+.tab-base-item.active::before {
+  background: var(--tab-divider-accent);
+}
+
+.tab-base-item:focus-visible {
+  outline: var(--tab-divider-width) solid var(--tab-divider-focus);
+  outline-offset: -1px;
+}

@@ -32,6 +32,7 @@
     "glob": "^13.0.0",
     "isomorphic-git": "^1.41.4",
     "katex": "^0.18.4",
+    "material-icon-theme": "^5.38.1",
     "mixpanel-browser": "^2.82.0",
     "monaco-editor": "^0.56.0",
     "nextra": "^4.6.1",
