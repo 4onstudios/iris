@@ -108,7 +108,7 @@
 .tab {
   user-select: none;
   white-space: nowrap;
-  min-width: 140px;
+  min-width: calc(140px * var(--app-ui-zoom));
   width: auto;
   flex: 0 0 auto;
 }
