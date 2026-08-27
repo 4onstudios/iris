@@ -124,7 +124,6 @@
 
 
 .tab-name {
-  font-size: 13px;
   font-family: var(--app-mono-font-family);
   color: var(--color-text-secondary);
   overflow: hidden;
