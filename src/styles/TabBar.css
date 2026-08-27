@@ -143,9 +143,16 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--app-icon-size-compact);
-  height: var(--app-icon-size-compact);
-  flex: 0 0 var(--app-icon-size-compact);
+  width: calc(14px * var(--app-ui-zoom));
+  height: calc(14px * var(--app-ui-zoom));
+  flex: 0 0 calc(14px * var(--app-ui-zoom));
+}
+
+.tab-file-icon img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 /* Special styling for diff tab names */
