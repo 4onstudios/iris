@@ -55,6 +55,7 @@ const config: webpack.Configuration & { devServer?: DevServerConfiguration } = {
         { from: "./public/images", to: "images" },
         { from: "./public/docs", to: "docs" },
         { from: "./public/loader.js.map", to: "loader.js.map" },
+        { from: "./node_modules/material-icon-theme/icons", to: "material-icon-theme" },
       ],
     }),
     new webpack.DefinePlugin({

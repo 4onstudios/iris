@@ -20,6 +20,7 @@ import { isTauri, fileSystem as tauriFS, dialog } from "../../library/tauri";
 import { ICON_SIZE } from "../../library/iconSizes";
 import {
   getFileConfig,
+  getFolderConfig,
   isBinaryPreviewFile,
   isImageFile,
   resolveFileViewerType,
@@ -1880,7 +1881,11 @@ const Explorer = () => {
           <span className="file-icon" style={{ color: fileConfig.color }}>
             {(() => {
               const Icon = fileConfig.icon;
-              return <Icon width={ICON_SIZE.compact} height={ICON_SIZE.compact} color={fileConfig.color} />;
+              return fileConfig.iconSource ? (
+                <img src={fileConfig.iconSource} alt="" />
+              ) : (
+                <Icon width={ICON_SIZE.compact} height={ICON_SIZE.compact} color={fileConfig.color} />
+              );
             })()}
           </span>
           {renamingPath === node.path ? (
@@ -1922,6 +1927,7 @@ const Explorer = () => {
 
     const isExpanded = expandedFolders.has(node.path);
     const FolderIcon = isExpanded ? FolderOpen : Folder;
+    const folderConfig = getFolderConfig(node.name, isExpanded);
     const isLoading = node._needsLoad && isExpanded;
     const folderStatus = getNodeStatus(node);
 
@@ -1940,7 +1946,11 @@ const Explorer = () => {
             width={16}
             height={16}
           />
-          <FolderIcon className="folder-icon" width={ICON_SIZE.control} height={ICON_SIZE.control} />
+          {folderConfig.iconSource ? (
+            <img className="folder-icon folder-icon-image" src={folderConfig.iconSource} alt="" />
+          ) : (
+            <FolderIcon className="folder-icon" width={ICON_SIZE.control} height={ICON_SIZE.control} color={folderConfig.color} />
+          )}
           <span className="folder-name">
             {renamingPath === node.path ? (
               <input

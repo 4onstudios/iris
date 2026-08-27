@@ -433,24 +433,28 @@ html {
   width: 100%;
   border-collapse: collapse;
   margin: 1.5rem 0 2rem;
-  font-size: 0.9rem;
+  border: 1px solid var(--border);
+  border-top: 2px solid var(--accent);
+  font-size: 0.875rem;
 }
 
 .docs-article th,
 .docs-th {
   text-align: left;
-  padding: 0.6rem 1rem;
+  padding: 0.55rem 0.9rem;
   background: var(--bg3);
   border: 1px solid var(--border);
   color: var(--text);
   font-weight: 600;
-  font-size: 0.8rem;
-  letter-spacing: 0.04em;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .docs-article td,
 .docs-td {
-  padding: 0.6rem 1rem;
+  padding: 0.55rem 0.9rem;
   border: 1px solid var(--border);
   color: var(--text2);
   vertical-align: top;
@@ -1256,7 +1260,8 @@ html {
 .docs-platform-wrap {
   margin: 1.5rem 0 2rem;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-top: 2px solid var(--accent);
+  border-radius: 0;
   overflow: hidden;
 }
 
@@ -1267,13 +1272,16 @@ html {
 }
 
 .docs-platform-table th {
-  padding: 0.65rem 1.1rem;
+  padding: 0.55rem 0.9rem;
   background: var(--bg3);
   border-bottom: 1px solid var(--border);
   text-align: left;
-  font-size: 0.8rem;
+  font-family: var(--mono);
+  font-size: 0.75rem;
   font-weight: 600;
   color: var(--text);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .docs-platform-table th:not(:last-child),
@@ -1282,7 +1290,7 @@ html {
 }
 
 .docs-platform-table td {
-  padding: 0.65rem 1.1rem;
+  padding: 0.55rem 0.9rem;
   border-bottom: 1px solid var(--border);
   color: var(--text2);
   vertical-align: middle;

@@ -8,6 +8,7 @@ import {
   Image,
   Files,
 } from "../components/icons";
+import materialIconThemeManifest from "material-icon-theme/dist/material-icons.json";
 
 export type FileViewerType = "code" | "image" | "video" | "audio" | "pdf";
 
@@ -17,14 +18,56 @@ export type FileConfig = {
   language: string;
   icon: IconComponent;
   color: string;
+  iconSource?: string;
   preview?: boolean;
   viewerType?: Exclude<FileViewerType, "code">;
 };
+
+export type FolderConfig = {
+  color: string;
+  iconSource?: string;
+};
+
+type MaterialIconThemeManifest = {
+  file?: string;
+  folder?: string;
+  folderExpanded?: string;
+  fileExtensions?: Record<string, string>;
+  fileNames?: Record<string, string>;
+  folderNames?: Record<string, string>;
+  folderNamesExpanded?: Record<string, string>;
+  iconDefinitions?: Record<string, { iconPath: string }>;
+};
+
+const materialIconTheme = materialIconThemeManifest as MaterialIconThemeManifest;
+const MATERIAL_ICON_THEME_ASSET_PATH = "/material-icon-theme";
 
 const getExtension = (filename?: string): string => {
   if (!filename) return "";
   const lastDot = filename.lastIndexOf(".");
   return lastDot > 0 ? filename.slice(lastDot + 1).toLowerCase() : "";
+};
+
+const getAssociation = (associations: Record<string, string> | undefined, name: string): string | undefined => {
+  return associations?.[name] || associations?.[name.toLowerCase()];
+};
+
+const getMaterialIconSource = (iconId: string | undefined): string | undefined => {
+  const iconPath = iconId && materialIconTheme.iconDefinitions?.[iconId]?.iconPath;
+  const filename = iconPath?.split("/").pop();
+  return filename ? `${MATERIAL_ICON_THEME_ASSET_PATH}/${filename}` : undefined;
+};
+
+const withMaterialIcon = (config: FileConfig | undefined, iconId: string | undefined): FileConfig => {
+  const materialIconSource = getMaterialIconSource(iconId);
+  return {
+    language: config?.language || "plaintext",
+    icon: config?.icon || Files,
+    color: config?.color || "#666666",
+    iconSource: materialIconSource,
+    preview: config?.preview,
+    viewerType: config?.viewerType,
+  };
 };
 
 const FILE_CONFIGS: Record<string, FileConfig> = {
@@ -203,16 +246,71 @@ const FILE_CONFIGS: Record<string, FileConfig> = {
   rs: { language: "rust", icon: Code, color: "#dea584" },
 };
 
-export const getFileConfig = (filename?: string): FileConfig => {
-  const ext = getExtension(filename);
+const FILE_NAME_CONFIGS: Record<string, FileConfig> = {
+  "cargo.toml": { language: "toml", icon: Gear, color: "#dea584" },
+  "package.json": { language: "json", icon: Gear, color: "#cb3837" },
+  "package-lock.json": { language: "json", icon: Gear, color: "#cb3837" },
+  "node_modules": { language: "folder", icon: Files, color: "#83cd29" },
+  "tsconfig.json": { language: "json", icon: Gear, color: "#3178c6" },
+  "jsconfig.json": { language: "json", icon: Gear, color: "#f7df1e" },
+  ".gitignore": { language: "plaintext", icon: FileText, color: "#f4511e" },
+  ".env": { language: "plaintext", icon: Gear, color: "#ecd53f" },
+  "dockerfile": { language: "docker", icon: Files, color: "#2496ed" },
+  "readme.md": { language: "markdown", icon: FileText, color: "#5c9ded" },
+};
 
-  return (
-    FILE_CONFIGS[ext] || {
-      language: "plaintext",
-      icon: Files,
-      color: "#666666",
-    }
+const FOLDER_CONFIGS: Record<string, FolderConfig> = {
+  src: { color: "#42a5f5" },
+  lib: { color: "#42a5f5" },
+  components: { color: "#ec407a" },
+  api: { color: "#26a69a" },
+  server: { color: "#26a69a" },
+  test: { color: "#fbc02d" },
+  tests: { color: "#fbc02d" },
+  __tests__: { color: "#fbc02d" },
+  config: { color: "#90a4ae" },
+  ".github": { color: "#181616" },
+  docs: { color: "#5c9ded" },
+  public: { color: "#66bb6a" },
+  assets: { color: "#ab47bc" },
+  scripts: { color: "#ffb74d" },
+  build: { color: "#ffb74d" },
+  dist: { color: "#ffb74d" },
+  coverage: { color: "#66bb6a" },
+  database: { color: "#26a69a" },
+  node_modules: { color: "#83cd29" },
+};
+
+export const getFileConfig = (filename?: string): FileConfig => {
+  const basename = filename?.split(/[\\/]/).pop() || "";
+  const normalizedFilename = basename.toLowerCase();
+  const namedConfig = FILE_NAME_CONFIGS[normalizedFilename];
+  const ext = getExtension(filename);
+  const materialIconId =
+    getAssociation(materialIconTheme.fileNames, basename) ||
+    getAssociation(materialIconTheme.fileExtensions, ext) ||
+    materialIconTheme.file;
+
+  return withMaterialIcon(
+    namedConfig || FILE_CONFIGS[ext],
+    materialIconId,
   );
+};
+
+export const getFolderConfig = (folderName?: string, isExpanded = false): FolderConfig => {
+  const normalizedFolderName = folderName?.toLowerCase() || "";
+  const configuredFolder = FOLDER_CONFIGS[normalizedFolderName];
+  const associations = isExpanded
+    ? materialIconTheme.folderNamesExpanded
+    : materialIconTheme.folderNames;
+  const materialIconId =
+    getAssociation(associations, folderName || "") ||
+    (isExpanded ? materialIconTheme.folderExpanded : materialIconTheme.folder);
+
+  return {
+    color: configuredFolder?.color || "var(--color-folder, #dcb67a)",
+    iconSource: getMaterialIconSource(materialIconId),
+  };
 };
 
 export const isTextFile = (filename?: string): boolean => {

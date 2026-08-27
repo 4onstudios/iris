@@ -1002,19 +1002,21 @@
 
 .markdown-body table {
     text-align: left;
-    border-radius: 4px;
+    border-radius: 0;
     overflow: hidden;
     border-collapse: separate;
     border-spacing: 0;
     border: 1px solid var(--color-border);
+    border-top: 2px solid var(--color-accent, #0078d4);
     margin-top: 0;
     margin-bottom: 10px;
     width: 100%;
+    font-size: 0.875em;
 }
 
 .markdown-body table th,
 .markdown-body table td {
-    padding: 3px 5px;
+    padding: 6px 8px;
     border: 1px solid var(--color-border);
     border-top: none;
     border-left: none;
@@ -1028,6 +1030,15 @@
     overflow-wrap: break-word;
     font-weight: 600;
     background: var(--color-overlay-subtle);
+    color: var(--color-text-primary);
+    font-family: var(--app-mono-font-family);
+    font-size: 0.85em;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.markdown-body table tbody tr:hover td {
+    background: var(--color-bg-hover);
 }
 
 .markdown-body table td:last-child,
