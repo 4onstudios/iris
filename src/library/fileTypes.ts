@@ -40,7 +40,7 @@ type MaterialIconThemeManifest = {
 };
 
 const materialIconTheme = materialIconThemeManifest as MaterialIconThemeManifest;
-const MATERIAL_ICON_THEME_ASSET_PATH = "./material-icon-theme";
+const MATERIAL_ICON_THEME_ASSET_PATH = "/material-icon-theme";
 
 const getExtension = (filename?: string): string => {
   if (!filename) return "";
