@@ -273,6 +273,12 @@
   text-align: center;
 }
 
+.file-icon img {
+  width: var(--app-ui-medium-font-size);
+  height: var(--app-ui-medium-font-size);
+  object-fit: contain;
+}
+
 .folder-name,
 .file-name {
   color: var(--color-text-primary);
@@ -555,6 +561,12 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.file-explorer-rct .rct-item-row .file-icon img {
+  width: var(--app-ui-medium-font-size);
+  height: var(--app-ui-medium-font-size);
+  object-fit: contain;
 }
 
 .file-explorer-rct .rct-item-row:hover {

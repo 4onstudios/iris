@@ -201,7 +201,11 @@ const TabBar = ({
             }}
           >
             <span className="tab-file-icon" style={{ color: fileConfig.color }} aria-hidden="true">
-              <FileIcon width={ICON_SIZE.compact} height={ICON_SIZE.compact} color={fileConfig.color} />
+              {fileConfig.iconSource ? (
+                <img src={fileConfig.iconSource} alt="" />
+              ) : (
+                <FileIcon width={ICON_SIZE.compact} height={ICON_SIZE.compact} color={fileConfig.color} />
+              )}
             </span>
             {tab.isDiff && <span className="tab-diff-icon">⇄</span>}
             <span className="tab-name" title={tab.name || tab.path}>{tab.name}</span>

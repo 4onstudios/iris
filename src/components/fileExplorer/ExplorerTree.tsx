@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef } from "react";
 import { ControlledTreeEnvironment, Tree } from "react-complex-tree";
 import { Folder, FolderOpen } from "../icons";
 import { ICON_SIZE } from "../../library/iconSizes";
-import { getFileConfig } from "../../library/fileTypes";
+import { getFileConfig, getFolderConfig } from "../../library/fileTypes";
 import {
   type ExplorerNode,
   type ExplorerNodeType,
@@ -386,6 +386,7 @@ const ExplorerTree = ({
           const isExpanded = Boolean(context?.isExpanded);
           const isRenaming = Boolean(itemPath && renamingPath === itemPath);
           const fileConfig = getFileConfig(itemName);
+          const folderConfig = getFolderConfig(itemName);
           const FileIcon = fileConfig.icon;
           const FolderIcon = isExpanded ? FolderOpen : Folder;
           const status = itemPath
@@ -467,12 +468,16 @@ const ExplorerTree = ({
               >
                 <span className="rct-arrow-slot">{arrow}</span>
                 {isFolder ? (
-                  <span className="folder-icon">
-                    <FolderIcon width={ICON_SIZE.control} height={ICON_SIZE.control} />
+                  <span className="folder-icon" style={{ color: folderConfig.color }}>
+                    <FolderIcon width={ICON_SIZE.control} height={ICON_SIZE.control} color={folderConfig.color} />
                   </span>
                 ) : (
                   <span className="file-icon" style={{ color: fileConfig.color }}>
-                    <FileIcon width={ICON_SIZE.compact} height={ICON_SIZE.compact} color={fileConfig.color} />
+                    {fileConfig.iconSource ? (
+                      <img src={fileConfig.iconSource} alt="" />
+                    ) : (
+                      <FileIcon width={ICON_SIZE.compact} height={ICON_SIZE.compact} color={fileConfig.color} />
+                    )}
                   </span>
                 )}
                 {isRenaming ? (
