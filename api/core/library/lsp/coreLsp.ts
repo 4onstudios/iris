@@ -910,6 +910,12 @@ class CoreLsp extends EventEmitter {
   // Languages whose server failed to start (missing binary, bad config). Cleared
   // on workspace-root change so a newly installed server is picked up.
   private unavailableLanguages: Set<string>;
+  // Incremented on every workspace-root change. A spawn captures the generation
+  // it started under; if that no longer matches when it completes, the spawn
+  // belongs to a stale root and its client must be discarded rather than
+  // registered — clearing `pendingSpawns` alone cannot cancel work already
+  // in flight.
+  private spawnGeneration: number;
   private rootPath: string | null;
   private documentVersions: Map<string, number>;
   private openDocumentLanguages: Map<string, string>;
@@ -924,6 +930,7 @@ class CoreLsp extends EventEmitter {
     this.servers = new Map();
     this.pendingSpawns = new Map();
     this.unavailableLanguages = new Set();
+    this.spawnGeneration = 0;
     this.rootPath = null;
     this.documentVersions = new Map();
     this.openDocumentLanguages = new Map();
@@ -951,6 +958,11 @@ class CoreLsp extends EventEmitter {
   }
 
   private resetServersForRootChange() {
+    // Invalidate any spawn already in flight for the previous root. Clearing
+    // `pendingSpawns` only drops our handle on those promises; they keep
+    // running and would otherwise register a server against the old root.
+    this.spawnGeneration += 1;
+
     this.servers.forEach((client) => {
       try {
         client.kill();
@@ -1010,19 +1022,40 @@ class CoreLsp extends EventEmitter {
       return pending;
     }
 
-    const spawnPromise = this.spawnServerUncached(languageId)
+    const generation = this.spawnGeneration;
+    const spawnPromise = this.spawnServerUncached(languageId, generation)
       .then((client) => {
+        // The workspace root changed while this spawn was in flight, so the
+        // result belongs to a root we no longer track. Tear it down instead of
+        // recording it against the current workspace.
+        if (generation !== this.spawnGeneration) {
+          if (client) {
+            try {
+              client.kill();
+            } catch {
+              // Ignore cleanup failures for an already-discarded client.
+            }
+          }
+          return null;
+        }
+
         if (!client) {
           this.unavailableLanguages.add(languageId);
         }
         return client;
       })
       .catch((error) => {
-        this.unavailableLanguages.add(languageId);
+        if (generation === this.spawnGeneration) {
+          this.unavailableLanguages.add(languageId);
+        }
         throw error;
       })
       .finally(() => {
-        this.pendingSpawns.delete(languageId);
+        // Only retract the entry we installed; a newer generation may have
+        // already stored its own pending spawn under this language.
+        if (this.pendingSpawns.get(languageId) === spawnPromise) {
+          this.pendingSpawns.delete(languageId);
+        }
       });
     this.pendingSpawns.set(languageId, spawnPromise);
     return spawnPromise;
@@ -1032,12 +1065,21 @@ class CoreLsp extends EventEmitter {
     return this.unavailableLanguages.has(languageId);
   }
 
-  private async spawnServerUncached(languageId: string): Promise<LSPClient | null> {
+  private async spawnServerUncached(
+    languageId: string,
+    generation: number,
+  ): Promise<LSPClient | null> {
     try {
       const launchSpec = await serverManager.resolveLaunchSpec(languageId);
 
       if (!launchSpec) {
         console.warn(`No LSP server configured for language: ${languageId}`);
+        return null;
+      }
+
+      // `resolveLaunchSpec` awaits, so the root may have changed already. Bail
+      // out before spawning a process that would target the stale workspace.
+      if (generation !== this.spawnGeneration) {
         return null;
       }
 
@@ -1050,6 +1092,18 @@ class CoreLsp extends EventEmitter {
       const rootUri = pathToFileURL(this.rootPath || process.cwd()).toString();
       await client.initialize(rootUri);
       await serverManager.recordServerStarted(languageId, launchSpec.sha256);
+
+      // Initialization and bookkeeping are the long poles here; re-check
+      // immediately before publishing so a root change during either await
+      // cannot leave a server registered against the previous workspace.
+      if (generation !== this.spawnGeneration) {
+        try {
+          client.kill();
+        } catch {
+          // Ignore cleanup failures for a client we are discarding.
+        }
+        return null;
+      }
 
       client.on("notification", (message: LspMessage & { params?: unknown }) => {
         if (message.method !== "textDocument/publishDiagnostics") {
@@ -2584,6 +2638,9 @@ class CoreLsp extends EventEmitter {
     });
 
     this.servers.clear();
+    // Invalidate in-flight spawns for the same reason as a root change: a
+    // spawn completing after shutdown would otherwise register a live server.
+    this.spawnGeneration += 1;
     this.pendingSpawns.clear();
     this.unavailableLanguages.clear();
     this.documentVersions.clear();
