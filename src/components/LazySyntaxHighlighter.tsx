@@ -514,12 +514,9 @@ const fetchSemanticTokensOnce = async (
       return { response: payload, retryable: false };
     }
 
-    // The server answers `success: false` while the language server is still
-    // initializing, which is exactly the cold-start case worth retrying.
-    const hasTokens =
-      payload?.success === true && Array.isArray(payload.data) && payload.data.length > 0;
-
-    return { response: payload, retryable: !hasTokens };
+    // An empty token array is still a valid successful response (for example,
+    // for an empty file). Only retry while the server reports failure.
+    return { response: payload, retryable: payload?.success !== true };
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
       console.debug(
