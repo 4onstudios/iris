@@ -325,6 +325,7 @@ type SemanticTokenRange = {
 
 type SemanticTokensResponse = {
   success?: boolean;
+  unavailable?: boolean;
   data?: number[];
   legend?: SemanticTokensLegend | null;
 };
@@ -460,17 +461,24 @@ const buildPlainTextHtml = (
     .join("");
 };
 
-// Budget for the semantic-tokens request. Needs to be generous enough to survive
-// a cold-started language server (tsserver on a large project can take 3–8s for
-// the first request). If the budget expires the component stays on the Shiki
-// render until the next code/language change triggers a re-render.
+// Budget for a single semantic-tokens request. A cold-started language server
+// (tsserver/pyright on a large project) can exceed this on the very first call,
+// so a timed-out attempt is retried rather than treated as a permanent failure —
+// otherwise the first file opened from the explorer never gets semantic colours
+// and only the second click (warm server) does.
 const SEMANTIC_TOKENS_TIMEOUT_MS = 4000;
+// Total attempts, including the first. Retries only happen when the attempt
+// failed in a way that a warm server would fix (timeout / transport error).
+const SEMANTIC_TOKENS_MAX_ATTEMPTS = 3;
+const SEMANTIC_TOKENS_RETRY_DELAY_MS = 750;
 
-const fetchSemanticTokens = async (
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+const fetchSemanticTokensOnce = async (
   code: string,
   language: string,
   sourceFilePath?: string,
-): Promise<SemanticTokensResponse | null> => {
+): Promise<{ response: SemanticTokensResponse | null; retryable: boolean }> => {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), SEMANTIC_TOKENS_TIMEOUT_MS);
 
@@ -493,10 +501,22 @@ const fetchSemanticTokens = async (
     });
 
     if (!response.ok) {
-      return null;
+      // 4xx means the request itself is wrong (unsupported language, bad body) —
+      // retrying cannot help. 5xx may be transient.
+      return { response: null, retryable: response.status >= 500 };
     }
 
-    return (await response.json()) as SemanticTokensResponse;
+    const payload = (await response.json()) as SemanticTokensResponse;
+
+    // The server reports `unavailable` when no language server can start for
+    // this workspace at all — retrying would just repeat a guaranteed failure.
+    if (payload?.unavailable === true) {
+      return { response: payload, retryable: false };
+    }
+
+    // An empty token array is still a valid successful response (for example,
+    // for an empty file). Only retry while the server reports failure.
+    return { response: payload, retryable: payload?.success !== true };
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
       console.debug(
@@ -504,10 +524,43 @@ const fetchSemanticTokens = async (
         { language, filePath: sourceFilePath },
       );
     }
-    return null;
+    return { response: null, retryable: true };
   } finally {
     clearTimeout(timeout);
   }
+};
+
+const fetchSemanticTokens = async (
+  code: string,
+  language: string,
+  sourceFilePath?: string,
+  isCancelled?: () => boolean,
+): Promise<SemanticTokensResponse | null> => {
+  let lastResponse: SemanticTokensResponse | null = null;
+
+  for (let attempt = 0; attempt < SEMANTIC_TOKENS_MAX_ATTEMPTS; attempt += 1) {
+    if (isCancelled?.()) {
+      return null;
+    }
+
+    const { response, retryable } = await fetchSemanticTokensOnce(
+      code,
+      language,
+      sourceFilePath,
+    );
+    lastResponse = response ?? lastResponse;
+
+    if (!retryable) {
+      return response;
+    }
+
+    if (attempt < SEMANTIC_TOKENS_MAX_ATTEMPTS - 1) {
+      // Linear backoff gives the language server time to finish initializing.
+      await delay(SEMANTIC_TOKENS_RETRY_DELAY_MS * (attempt + 1));
+    }
+  }
+
+  return lastResponse;
 };
 
 const LazySyntaxHighlighter = ({
@@ -656,7 +709,12 @@ const LazySyntaxHighlighter = ({
         return;
       }
 
-      const semantic = await fetchSemanticTokens(capturedCode, monacoLang, sourceFilePath);
+      const semantic = await fetchSemanticTokens(
+        capturedCode,
+        monacoLang,
+        sourceFilePath,
+        () => cancelled,
+      );
       const semanticData = Array.isArray(semantic?.data) ? semantic.data : [];
       const semanticLegend = semantic?.legend;
 

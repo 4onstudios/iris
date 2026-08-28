@@ -1963,7 +1963,10 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     }
     scheduleDeclarationNameDecorations();
     updateActiveLineIndicator(editor.getPosition()?.lineNumber || 1);
-  }, [markdownContent, currentFile?.path, scheduleDeclarationNameDecorations, updateActiveLineIndicator]);
+    // `editorMountVersion` re-runs this effect once Monaco has actually mounted.
+    // Without it the first file opened from the explorer bails out at the
+    // `editorRef.current` guard above and never gets declaration decorations.
+  }, [markdownContent, currentFile?.path, editorMountVersion, scheduleDeclarationNameDecorations, updateActiveLineIndicator]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -1974,7 +1977,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     clearMonacoScriptMarkers(monacoNs, model);
     scheduleDeclarationNameDecorations();
     updateActiveLineIndicator(editor.getPosition()?.lineNumber || 1);
-  }, [language, scheduleDeclarationNameDecorations, updateActiveLineIndicator]);
+  }, [language, editorMountVersion, scheduleDeclarationNameDecorations, updateActiveLineIndicator]);
 
   useEffect(() => {
     updateActiveLineIndicator(editorRef.current?.getPosition()?.lineNumber || 1);
