@@ -28,10 +28,6 @@ type ModelSelectorProps = {
 };
 
 const TOP_PROGRAMMING_OPENROUTER_IDS = new Set<string>([
-  "openrouter/openai/gpt-5.1-codex-mini",
-  "openrouter/openai/gpt-5.1-codex",
-  "openrouter/openai/gpt-5.1-codex-max",
-  "openrouter/openai/gpt-5.2-codex",
   "openrouter/openai/gpt-5.3-codex",
   "openrouter/deepseek/deepseek-v4-flash",
   "openrouter/moonshotai/kimi-k3",
@@ -50,44 +46,20 @@ const ORIGIN_LABELS: Record<"openrouter" | "direct", string> = {
 const AVAILABLE_MODELS: ModelOption[] = [
   // OpenRouter Codex models with verified tool-calling support, ordered by cost.
   {
-    id: "openrouter/openai/gpt-5.1-codex-mini",
-    name: "GPT-5.1-Codex-Mini (via OpenRouter)",
-    description: "Lowest-cost Codex model with tools and reasoning",
-    provider: "OpenRouter",
-    tier: 1,
-    contextWindow: "400K",
-  },
-  {
-    id: "openrouter/openai/gpt-5.1-codex",
-    name: "GPT-5.1-Codex (via OpenRouter)",
-    description: "Reliable Codex model with tools and reasoning",
-    provider: "OpenRouter",
-    tier: 3,
-    contextWindow: "400K",
-  },
-  {
-    id: "openrouter/openai/gpt-5.1-codex-max",
-    name: "GPT-5.1-Codex-Max (via OpenRouter)",
-    description: "Long-running Codex workflows with tools and reasoning",
-    provider: "OpenRouter",
-    tier: 3,
-    contextWindow: "400K",
-  },
-  {
-    id: "openrouter/openai/gpt-5.2-codex",
-    name: "GPT-5.2-Codex (via OpenRouter)",
-    description: "Advanced Codex model with tools and reasoning",
-    provider: "OpenRouter",
-    tier: 3,
-    contextWindow: "400K",
-  },
-  {
     id: "openrouter/openai/gpt-5.3-codex",
     name: "GPT-5.3-Codex (via OpenRouter)",
     description: "Most capable Codex model with tools and reasoning",
     provider: "OpenRouter",
     tier: 3,
     contextWindow: "400K",
+  },
+   {
+    id: "openrouter/deepseek/deepseek-v4-flash",
+    name: "DeepSeek V4 Flash (via OpenRouter)",
+    description: "Fast coding model with tool-calling support",
+    provider: "OpenRouter",
+    tier: 3,
+    contextWindow: "128K",
   },
   {
     id: "openrouter/moonshotai/kimi-k3",
@@ -96,14 +68,6 @@ const AVAILABLE_MODELS: ModelOption[] = [
     provider: "OpenRouter",
     tier: 3,
     contextWindow: "256K",
-  },
-  {
-    id: "openrouter/deepseek/deepseek-v4-flash",
-    name: "DeepSeek V4 Flash (via OpenRouter)",
-    description: "Fast coding model with tool-calling support",
-    provider: "OpenRouter",
-    tier: 3,
-    contextWindow: "128K",
   },
   {
     id: "openrouter/deepseek/deepseek-chat",

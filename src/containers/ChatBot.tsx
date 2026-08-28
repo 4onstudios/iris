@@ -1141,7 +1141,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, []);
 
-  const [selectedModel, setSelectedModel] = useState("openrouter/openai/gpt-5.1-codex-mini");
+  const [selectedModel, setSelectedModel] = useState("openrouter/openai/gpt-5.3-codex");
   const [filesInContext, setFilesInContext] = useState<AnyRecord[]>([]);
   const [terminalContextEnabled, setTerminalContextEnabled] = useState(true);
   const selectedModelContextWindow = getModelContextWindow(selectedModel);

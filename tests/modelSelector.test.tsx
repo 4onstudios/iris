@@ -151,14 +151,14 @@ describe("ModelSelector", () => {
     const activeOption = container.querySelector(
       ".model-selector-option.active .model-option-name",
     );
-    expect(activeOption?.textContent).toBe("GPT-5.1-Codex (via OpenRouter)");
+    expect(activeOption?.textContent).toBe("DeepSeek V4 Flash (via OpenRouter)");
 
     await act(async () => {
       Simulate.keyDown(searchInput, { key: "Enter" });
     });
 
     expect(onModelChange).toHaveBeenCalledWith(
-      "openrouter/openai/gpt-5.1-codex",
+      "openrouter/deepseek/deepseek-v4-flash",
     );
   });
 
