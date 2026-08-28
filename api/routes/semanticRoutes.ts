@@ -90,9 +90,15 @@ export const registerSemanticRoutes = (router: Router): void => {
         );
 
         if (!semanticTokens) {
+          // Distinguish "the language server can never start here" from a
+          // transient cold-start miss so the client knows not to retry.
+          const unavailable = coreLsp.isLanguageUnavailable(languageId);
           return res.json({
             success: false,
-            error: "No semantic tokens available",
+            unavailable,
+            error: unavailable
+              ? `No language server available for ${languageId} in this workspace`
+              : "No semantic tokens available",
           });
         }
 

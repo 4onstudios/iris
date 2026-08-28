@@ -903,6 +903,13 @@ type LspWorkspaceDiagnosticReportResult = {
 
 class CoreLsp extends EventEmitter {
   private servers: Map<string, LSPClient>;
+  // In-flight spawns, keyed by languageId. Prevents concurrent callers (e.g. the
+  // semantic-tokens route firing while a file is opened) from each starting a
+  // separate language server during cold start.
+  private pendingSpawns: Map<string, Promise<LSPClient | null>>;
+  // Languages whose server failed to start (missing binary, bad config). Cleared
+  // on workspace-root change so a newly installed server is picked up.
+  private unavailableLanguages: Set<string>;
   private rootPath: string | null;
   private documentVersions: Map<string, number>;
   private openDocumentLanguages: Map<string, string>;
@@ -915,6 +922,8 @@ class CoreLsp extends EventEmitter {
   constructor() {
     super();
     this.servers = new Map();
+    this.pendingSpawns = new Map();
+    this.unavailableLanguages = new Set();
     this.rootPath = null;
     this.documentVersions = new Map();
     this.openDocumentLanguages = new Map();
@@ -951,6 +960,8 @@ class CoreLsp extends EventEmitter {
     });
 
     this.servers.clear();
+    this.pendingSpawns.clear();
+    this.unavailableLanguages.clear();
     this.documentVersions.clear();
     this.openDocumentLanguages.clear();
     this.lastDocumentText.clear();
@@ -986,6 +997,42 @@ class CoreLsp extends EventEmitter {
       return this.servers.get(languageId) ?? null;
     }
 
+    // A previous spawn already failed for this language (e.g. the language
+    // server binary is not installed in this workspace). Retrying cannot
+    // succeed until the workspace root changes, and without this guard every
+    // request re-attempts the spawn and floods stderr.
+    if (this.unavailableLanguages.has(languageId)) {
+      return null;
+    }
+
+    const pending = this.pendingSpawns.get(languageId);
+    if (pending) {
+      return pending;
+    }
+
+    const spawnPromise = this.spawnServerUncached(languageId)
+      .then((client) => {
+        if (!client) {
+          this.unavailableLanguages.add(languageId);
+        }
+        return client;
+      })
+      .catch((error) => {
+        this.unavailableLanguages.add(languageId);
+        throw error;
+      })
+      .finally(() => {
+        this.pendingSpawns.delete(languageId);
+      });
+    this.pendingSpawns.set(languageId, spawnPromise);
+    return spawnPromise;
+  }
+
+  isLanguageUnavailable(languageId: string): boolean {
+    return this.unavailableLanguages.has(languageId);
+  }
+
+  private async spawnServerUncached(languageId: string): Promise<LSPClient | null> {
     try {
       const launchSpec = await serverManager.resolveLaunchSpec(languageId);
 
@@ -2537,6 +2584,8 @@ class CoreLsp extends EventEmitter {
     });
 
     this.servers.clear();
+    this.pendingSpawns.clear();
+    this.unavailableLanguages.clear();
     this.documentVersions.clear();
     this.openDocumentLanguages.clear();
     this.lastDocumentText.clear();
