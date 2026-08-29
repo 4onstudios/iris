@@ -156,6 +156,7 @@ const Explorer = () => {
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const fileMenuRef = useRef<HTMLDivElement | null>(null);
   const workspaceRefreshDebounceRef = useRef<number | null>(null);
+  const fileOpenRequestRef = useRef(0);
 
   useLayoutEffect(() => {
     if (!contextMenu) {
@@ -985,6 +986,7 @@ const Explorer = () => {
     }
 
     setSelectedFile(file.path);
+    const openRequestId = ++fileOpenRequestRef.current;
 
     try {
       let content: string | null = null;
@@ -1144,6 +1146,12 @@ const Explorer = () => {
         }
       } else {
         throw new Error("No directory handle");
+      }
+
+      // File reads are asynchronous. Do not let an earlier click replace the
+      // editor with its result after the user has selected another file.
+      if (openRequestId !== fileOpenRequestRef.current) {
+        return;
       }
 
       const fileConfig = getFileConfig(file.name);

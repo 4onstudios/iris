@@ -3147,6 +3147,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
                 ) : (
                   <>
                     <MonacoTabEditor
+                      key={currentFile?.path || "untitled://editor"}
                       tabPath={currentFile?.path || "untitled://editor"}
                       language={monacoLanguage}
                       theme={activeMonacoTheme}

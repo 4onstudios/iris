@@ -2740,7 +2740,7 @@ const App = (props: any) => {
     }
 
     // Check if tab is already open
-    const existingTab = openTabs.find((tab) => tab.path === path);
+    const existingTab = openTabsRef.current.find((tab) => tab.path === path);
 
     // If file is already open, switch to it
     if (existingTab) {
@@ -2749,7 +2749,7 @@ const App = (props: any) => {
       const existingBlobUrl = toBlobObjectUrl(existingTab.blobUrl);
 
       // If tab exists but has no content (undefined/null, not empty string), reload it
-      if (fileContents[path] === undefined && handle) {
+      if (fileContentsRef.current[path] === undefined && handle) {
         try {
           const fileType = getFileType(name);
           const isCodeFile = fileType === "code";
@@ -2821,23 +2821,29 @@ const App = (props: any) => {
           }
 
           // Update the tab with the handle
-          const updatedTabs = openTabs.map((tab) =>
+          const updatedTabs = openTabsRef.current.map((tab) =>
             tab.path === path
               ? {
-                ...tab,
-                handle,
-                ...binaryUrlPatch,
-                preferMarkdownPreview,
-              }
+                  ...tab,
+                  handle,
+                  ...binaryUrlPatch,
+                  preferMarkdownPreview,
+                }
               : tab,
           );
+          openTabsRef.current = updatedTabs;
           setOpenTabs(updatedTabs);
 
           setFileHandles((prev) => ({ ...prev, [path]: handle }));
 
+          const nextContents: Record<string, string> = {
+            ...fileContentsRef.current,
+            [path]: isCodeFile ? fileContent : "",
+          };
+          fileContentsRef.current = nextContents;
           setFileContents((prev) => {
             console.log(`🔄 Reloading tab content for ${path}`);
-            return { ...prev, [path]: isCodeFile ? fileContent : "" };
+            return { ...prev, [path]: nextContents[path] };
           });
 
           // Store original content (including empty files)
@@ -2865,6 +2871,9 @@ const App = (props: any) => {
             preferMarkdownPreview,
           };
 
+          activeTabRef.current = path;
+          currentFileRef.current = updatedTab;
+          isSwitchingTabRef.current = true;
           setCurrentFile(updatedTab);
           setActiveTab(path);
 
@@ -2904,8 +2913,8 @@ const App = (props: any) => {
       }
 
       // CRITICAL DEBUG: Show what content is actually stored for this path
-      if (fileContents[path]) {
-        const storedContent = fileContents[path];
+      if (fileContentsRef.current[path]) {
+        const storedContent = fileContentsRef.current[path];
         console.log(`🔍 CONTENT CHECK for ${path}:`);
         console.log(`   Length: ${storedContent.length} chars`);
         console.log(`   First 100 chars: ${storedContent.substring(0, 100)}`);
@@ -2922,26 +2931,29 @@ const App = (props: any) => {
       }
 
       const existingFileType = getFileType(name);
-      setCurrentFile(
+      const nextCurrentFile =
         existingFileType === "code"
           ? { ...existingTab, preferMarkdownPreview }
-          : { ...existingTab, content: null, preferMarkdownPreview },
-      );
+          : { ...existingTab, content: null, preferMarkdownPreview };
+      activeTabRef.current = path;
+      currentFileRef.current = nextCurrentFile;
+      isSwitchingTabRef.current = true;
+      setCurrentFile(nextCurrentFile);
       setActiveTab(path);
 
       // Auto-detect language from filename
       const detectedLanguage = detectLanguageFromFilename(name);
 
-      if (fileContents[path] !== undefined) {
+      if (fileContentsRef.current[path] !== undefined) {
         const fileType = getFileType(name);
         if (fileType === "code") {
           console.log(
-            `✅ Loading content for ${path}, length: ${fileContents[path].length}`,
+            `✅ Loading content for ${path}, length: ${fileContentsRef.current[path].length}`,
           );
           setState((prevState) => ({
             ...prevState,
             language: detectedLanguage,
-            code: fileContents[path].split("\n"),
+            code: fileContentsRef.current[path].split("\n"),
           }));
         } else {
           setState((prevState) => ({
@@ -3053,7 +3065,12 @@ const App = (props: any) => {
       preferMarkdownPreview,
     };
 
-    setOpenTabs([...openTabs, newTab]);
+    activeTabRef.current = path;
+    currentFileRef.current = newTab;
+    isSwitchingTabRef.current = true;
+    const nextTabs = [...openTabsRef.current.filter((tab) => tab.path !== path), newTab];
+    openTabsRef.current = nextTabs;
+    setOpenTabs(nextTabs);
     setActiveTab(path);
 
     console.log(`📂 Opening new file: ${path}`);
@@ -3062,12 +3079,17 @@ const App = (props: any) => {
       `   First 50 chars: ${fileContent?.substring(0, 50) || "null"}...`,
     );
 
+    const nextContents: Record<string, string> = {
+      ...fileContentsRef.current,
+      [path]: fileContent,
+    };
+    fileContentsRef.current = nextContents;
     setFileContents((prev) => {
       console.log(
         `   Previous fileContents keys: ${Object.keys(prev).join(", ")}`,
       );
 
-      const newContents = { ...prev, [path]: fileContent };
+      const newContents = { ...prev, [path]: nextContents[path] };
       console.log(
         `   Updated fileContents keys: ${Object.keys(newContents).join(", ")}`,
       );
