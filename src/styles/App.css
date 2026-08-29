@@ -677,6 +677,15 @@ body.resizing * {
   white-space: nowrap;
 }
 
+.footer-git-blame {
+  max-width: 220px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.75;
+}
+
 .footer-divider {
   width: 1px;
   height: 14px;
