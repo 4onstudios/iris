@@ -77,6 +77,14 @@ const AVAILABLE_MODELS: ModelOption[] = [
     tier: 2,
     contextWindow: "164K",
   },
+  {
+    id: "openrouter/z-ai/glm-5.3-flash",
+    name: "GLM-5.3 Flash (via OpenRouter)",
+    description: "Fast Z.ai model with reasoning and tool-calling support",
+    provider: "OpenRouter",
+    tier: 2,
+    contextWindow: "128K",
+  },
 
   // Google (direct)
   {
