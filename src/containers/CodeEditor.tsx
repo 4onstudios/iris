@@ -2869,6 +2869,12 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       if (!suppressChangeRef.current && filePath) {
         // Local edits invalidate cached blame for this file so the inline
         // annotation reflects "uncommitted changes" once typing settles.
+        // Advance the request id and clear decorations immediately so any
+        // in-flight blameLine promise from before the edit can't resolve
+        // and briefly flash stale (committed) blame before the debounced
+        // lookup below completes.
+        inlineBlameRequestRef.current += 1;
+        clearInlineBlame();
         gitBlameProvider.invalidate(filePath);
         scheduleInlineBlame(editor.getPosition()?.lineNumber);
       }
