@@ -687,7 +687,8 @@ body.resizing * {
 }
 
 .cm-inline-blame {
-  color: var(--color-text-tertiary);
+  color: var(--color-text-tertiary) !important;
+  opacity: 0.6;
   font-style: italic;
   pointer-events: none;
   user-select: none;
