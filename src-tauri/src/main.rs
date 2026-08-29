@@ -588,6 +588,8 @@ fn main() {
             terminal::resume_terminal_output,
             git::get_git_status,
             git::get_git_file_diff,
+            git::get_git_file_blame,
+            git::get_git_show_commit,
             git::stage_git_file,
             git::unstage_git_file,
             git::discard_git_file,

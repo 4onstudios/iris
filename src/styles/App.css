@@ -677,6 +677,23 @@ body.resizing * {
   white-space: nowrap;
 }
 
+.footer-git-blame {
+  max-width: 220px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.75;
+}
+
+.cm-inline-blame {
+  color: var(--color-text-tertiary) !important;
+  opacity: 0.6;
+  font-style: italic;
+  pointer-events: none;
+  user-select: none;
+}
+
 .footer-divider {
   width: 1px;
   height: 14px;
