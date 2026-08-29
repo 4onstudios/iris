@@ -1231,12 +1231,20 @@ app.get("/api/git/file-blame", requireDesktopAuthIfBundled, async (req: Request,
   }
 });
 
+// Git commit SHAs are 7-40 hex characters. Reject anything else (including
+// strings starting with "-") so `commit` can never be interpreted as a git
+// CLI option when passed through to `git show`.
+const isValidGitCommitSha = (value: string): boolean => /^[0-9a-fA-F]{7,40}$/.test(value);
+
 app.get("/api/git/show-commit", requireDesktopAuthIfBundled, async (req: Request, res: Response) => {
   const filePath = typeof req.query.path === "string" ? req.query.path : "";
   const commit = typeof req.query.commit === "string" ? req.query.commit : "";
 
   if (!filePath || !commit) {
     return res.status(400).json({ error: "Missing file path or commit id" });
+  }
+  if (!isValidGitCommitSha(commit)) {
+    return res.status(400).json({ error: "Invalid commit id" });
   }
 
   try {

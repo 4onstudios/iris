@@ -537,6 +537,16 @@ pub fn get_git_show_commit(file_path: String, commit: String) -> Result<String, 
         return Err("Missing commit id".to_string());
     }
 
+    // Git commit SHAs are 7-40 hex characters. Reject anything else
+    // (including strings starting with "-") so `commit` can never be
+    // interpreted as a git CLI option when passed through to `git show`.
+    let is_valid_sha = commit.len() >= 7
+        && commit.len() <= 40
+        && commit.chars().all(|c| c.is_ascii_hexdigit());
+    if !is_valid_sha {
+        return Err("Invalid commit id".to_string());
+    }
+
     let absolute_path = PathBuf::from(&file_path);
     let workspace_path = absolute_path
         .parent()
