@@ -1100,6 +1100,178 @@ app.get("/api/git/file-diff", requireDesktopAuthIfBundled, async (req: Request, 
   }
 });
 
+type GitBlameLinePayload = {
+  line: number;
+  commit: string;
+  author: string;
+  authorEmail?: string;
+  timestamp: number;
+  summary: string;
+  isUncommitted: boolean;
+};
+
+const UNCOMMITTED_BLAME_OID = "0000000000000000000000000000000000000000";
+
+const parseGitBlamePorcelain = (output: string): GitBlameLinePayload[] => {
+  const lines: GitBlameLinePayload[] = [];
+  const commitMeta = new Map<string, { author: string; authorEmail?: string; timestamp: number; summary: string }>();
+
+  const rawLines = output.split(/\r\n|\r|\n/);
+  let index = 0;
+  let currentCommit = "";
+  let pendingMeta: { author?: string; authorEmail?: string; timestamp?: number; summary?: string } = {};
+
+  while (index < rawLines.length) {
+    const rawLine = rawLines[index];
+    const headerMatch = rawLine.match(/^([0-9a-f]{40})\s+(\d+)\s+(\d+)(?:\s+(\d+))?$/);
+
+    if (headerMatch) {
+      currentCommit = headerMatch[1];
+      const finalLineNumber = Number(headerMatch[3]);
+      pendingMeta = commitMeta.has(currentCommit) ? { ...commitMeta.get(currentCommit) } : {};
+      index += 1;
+
+      while (index < rawLines.length && !rawLines[index].startsWith("\t")) {
+        const metaLine = rawLines[index];
+        if (metaLine.startsWith("author-mail ")) {
+          pendingMeta.authorEmail = metaLine.slice("author-mail ".length).replace(/^<|>$/g, "");
+        } else if (metaLine.startsWith("author-time ")) {
+          pendingMeta.timestamp = Number(metaLine.slice("author-time ".length));
+        } else if (metaLine.startsWith("author ")) {
+          pendingMeta.author = metaLine.slice("author ".length);
+        } else if (metaLine.startsWith("summary ")) {
+          pendingMeta.summary = metaLine.slice("summary ".length);
+        }
+        index += 1;
+      }
+
+      const isUncommitted = currentCommit === UNCOMMITTED_BLAME_OID;
+      const resolvedMeta = {
+        author: isUncommitted ? "You" : (pendingMeta.author ?? "Unknown"),
+        authorEmail: isUncommitted ? undefined : pendingMeta.authorEmail,
+        timestamp: isUncommitted ? 0 : (pendingMeta.timestamp ?? 0),
+        summary: isUncommitted ? "Uncommitted changes" : (pendingMeta.summary ?? ""),
+      };
+      commitMeta.set(currentCommit, resolvedMeta);
+
+      // The line beginning with a tab holds the blamed source content; skip it.
+      if (index < rawLines.length && rawLines[index].startsWith("\t")) {
+        index += 1;
+      }
+
+      lines.push({
+        line: finalLineNumber,
+        commit: currentCommit,
+        author: resolvedMeta.author,
+        authorEmail: resolvedMeta.authorEmail,
+        timestamp: resolvedMeta.timestamp,
+        summary: resolvedMeta.summary,
+        isUncommitted,
+      });
+      continue;
+    }
+
+    index += 1;
+  }
+
+  return lines.sort((a, b) => a.line - b.line);
+};
+
+app.get("/api/git/file-blame", requireDesktopAuthIfBundled, async (req: Request, res: Response) => {
+  const filePath = typeof req.query.path === "string" ? req.query.path : "";
+  const line = typeof req.query.line === "string" ? Number(req.query.line) : undefined;
+
+  if (!filePath) {
+    return res.status(400).json({ error: "Missing file path" });
+  }
+  if (line !== undefined && (!Number.isSafeInteger(line) || line < 1)) {
+    return res.status(400).json({ error: "Invalid line number" });
+  }
+
+  try {
+    const absolutePath = path.resolve(filePath);
+    const { repoRoot } = await resolveWebGitRepoRoot(absolutePath);
+
+    if (!repoRoot) {
+      return res.json({ lines: [], tracked: false, repoRoot: "" });
+    }
+
+    const realAbsolutePath = await fs.realpath(absolutePath).catch(() => absolutePath);
+    if (!isPathInsideRoot(repoRoot, realAbsolutePath)) {
+      return res.status(400).json({ error: "File path is outside the git repository" });
+    }
+
+    const relativePath = toGitPath(path.relative(repoRoot, realAbsolutePath));
+
+    try {
+      const blameArgs = [
+        "-C",
+        repoRoot,
+        "blame",
+        "--line-porcelain",
+        ...(line ? ["-L", `${line},${line}`] : []),
+        "--",
+        relativePath,
+      ];
+      const { stdout } = await execFileAsync("git", blameArgs, {
+        maxBuffer: 10 * 1024 * 1024,
+        encoding: "utf8",
+      });
+
+      return res.json({
+        lines: parseGitBlamePorcelain(stdout),
+        tracked: true,
+        repoRoot,
+      });
+    } catch {
+      return res.json({ lines: [], tracked: false, repoRoot });
+    }
+  } catch {
+    return res.json({ lines: [], tracked: false });
+  }
+});
+
+// Git commit SHAs are 7-40 hex characters. Reject anything else (including
+// strings starting with "-") so `commit` can never be interpreted as a git
+// CLI option when passed through to `git show`.
+const isValidGitCommitSha = (value: string): boolean => /^[0-9a-fA-F]{7,40}$/.test(value);
+
+app.get("/api/git/show-commit", requireDesktopAuthIfBundled, async (req: Request, res: Response) => {
+  const filePath = typeof req.query.path === "string" ? req.query.path : "";
+  const commit = typeof req.query.commit === "string" ? req.query.commit : "";
+
+  if (!filePath || !commit) {
+    return res.status(400).json({ error: "Missing file path or commit id" });
+  }
+  if (!isValidGitCommitSha(commit)) {
+    return res.status(400).json({ error: "Invalid commit id" });
+  }
+
+  try {
+    const absolutePath = path.resolve(filePath);
+    const { repoRoot } = await resolveWebGitRepoRoot(absolutePath);
+
+    if (!repoRoot) {
+      return res.status(404).json({ error: "Not a git repository" });
+    }
+
+    const { stdout } = await execFileAsync("git", [
+      "-C",
+      repoRoot,
+      "show",
+      "--no-color",
+      commit,
+    ], {
+      maxBuffer: 10 * 1024 * 1024,
+      encoding: "utf8",
+    });
+
+    return res.json({ content: stdout });
+  } catch (error) {
+    return res.status(500).json({ error: error instanceof Error ? error.message : "Unable to run git show" });
+  }
+});
+
 app.get("/api/git/branch", requireDesktopAuthIfBundled, async (req: Request, res: Response) => {
   const targetPath = typeof req.query.path === "string" ? req.query.path : "";
 

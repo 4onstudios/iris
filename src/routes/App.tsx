@@ -97,6 +97,7 @@ import {
   shouldShowEmptyWorkspaceState,
 } from "../library/workspaceSummary";
 import { getWorkspaceRoot, getWorkspaceTree } from "../library/workspaceIdentity";
+import { gitBlameProvider, type BlameInfo } from "../library/gitBlame";
 import {
   buildReleaseTagCandidates,
   buildReleaseNotesMarkdown,
@@ -595,6 +596,7 @@ const App = (props: any) => {
   const [gitBranch, setGitBranch] = useState<string | null>(null);
   const { updateCurrentFile, workspaceRoot: contextWorkspaceRoot } = useWorkspace();
   const [editorCursorPosition, setEditorCursorPosition] = useState({ line: 1, col: 1 });
+  const [editorGitBlame, setEditorGitBlame] = useState<BlameInfo | null>(null);
   const [editorSelectionInfo, setEditorSelectionInfo] = useState({ chars: 0, lines: 0 });
   const [editorTotalLines, setEditorTotalLines] = useState(0);
   const [editorOvertypeMode, setEditorOvertypeMode] = useState(false);
@@ -1003,6 +1005,50 @@ const App = (props: any) => {
       currentFileRef.current = activeOpenTab;
     }
   }, [activeTab, state.code]);
+
+  // Keep the status bar aligned with the saved and unsaved contents of the active file.
+  const [gitBlameRevision, setGitBlameRevision] = useState(0);
+  useEffect(() => {
+    if (!activeTab || isDiffTabPath(activeTab)) {
+      setEditorGitBlame(null);
+      return;
+    }
+
+    gitBlameProvider.invalidate(activeTab);
+    setEditorGitBlame(null);
+    setGitBlameRevision((revision) => revision + 1);
+  }, [activeTab, state.code]);
+
+  useEffect(() => {
+    const filePath = activeTab;
+    const line = editorCursorPosition.line;
+
+    if (!filePath || isDiffTabPath(filePath)) {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      gitBlameProvider
+        .blameLine(filePath, line)
+        .then((blame) => {
+          if (cancelled) {
+            return;
+          }
+          setEditorGitBlame(blame);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setEditorGitBlame(null);
+          }
+        });
+    }, 200);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [activeTab, editorCursorPosition.line, gitBlameRevision]);
 
   useEffect(() => {
     if (!activeTab) {
@@ -6267,6 +6313,7 @@ const App = (props: any) => {
             <StatusFooter
               gitBranch={gitBranch}
               editorCursorPosition={editorCursorPosition}
+              editorGitBlame={editorGitBlame}
               editorSelectionInfo={editorSelectionInfo}
               lspStatus={lspStatus}
               lspStatusMessage={lspStatusMessage}

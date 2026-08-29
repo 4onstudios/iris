@@ -1,4 +1,4 @@
-use git2::{build::CheckoutBuilder, DiffOptions, Patch, Repository, Status, StatusOptions};
+use git2::{build::CheckoutBuilder, BlameOptions, DiffOptions, Patch, Repository, Status, StatusOptions};
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -54,6 +54,26 @@ pub struct GitDiffHunk {
 #[serde(rename_all = "camelCase")]
 pub struct GitDiffResponse {
     pub hunks: Vec<GitDiffHunk>,
+    pub tracked: bool,
+    pub repo_root: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBlameLine {
+    pub line: u32,
+    pub commit: String,
+    pub author: String,
+    pub author_email: Option<String>,
+    pub timestamp: i64,
+    pub summary: String,
+    pub is_uncommitted: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBlameResponse {
+    pub lines: Vec<GitBlameLine>,
     pub tracked: bool,
     pub repo_root: String,
 }
@@ -506,6 +526,154 @@ pub fn get_git_file_diff(file_path: String) -> Result<GitDiffResponse, String> {
 
     Ok(GitDiffResponse {
         hunks,
+        tracked: true,
+        repo_root: normalize_path(&repo_root_path),
+    })
+}
+
+#[tauri::command]
+pub fn get_git_show_commit(file_path: String, commit: String) -> Result<String, String> {
+    if commit.trim().is_empty() {
+        return Err("Missing commit id".to_string());
+    }
+
+    // Git commit SHAs are 7-40 hex characters. Reject anything else
+    // (including strings starting with "-") so `commit` can never be
+    // interpreted as a git CLI option when passed through to `git show`.
+    let is_valid_sha = commit.len() >= 7
+        && commit.len() <= 40
+        && commit.chars().all(|c| c.is_ascii_hexdigit());
+    if !is_valid_sha {
+        return Err("Invalid commit id".to_string());
+    }
+
+    let absolute_path = PathBuf::from(&file_path);
+    let workspace_path = absolute_path
+        .parent()
+        .ok_or_else(|| "Unable to resolve file parent directory".to_string())?;
+
+    let (_repo, repo_root_path) = open_repo(
+        workspace_path
+            .to_str()
+            .ok_or_else(|| "Invalid file path".to_string())?,
+    )?;
+
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&repo_root_path)
+        .arg("show")
+        .arg("--no-color")
+        .arg(&commit)
+        .output()
+        .map_err(|err| format!("Unable to run git show: {}", err))?;
+
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).to_string());
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+#[tauri::command]
+pub fn get_git_file_blame(file_path: String, line: Option<u32>) -> Result<GitBlameResponse, String> {
+    if file_path.trim().is_empty() {
+        return Err("Missing file path".to_string());
+    }
+    if matches!(line, Some(0)) {
+        return Err("Invalid line number".to_string());
+    }
+
+    let absolute_path = PathBuf::from(&file_path);
+    let workspace_path = absolute_path
+        .parent()
+        .ok_or_else(|| "Unable to resolve file parent directory".to_string())?;
+
+    let (repo, repo_root_path) = open_repo(
+        workspace_path
+            .to_str()
+            .ok_or_else(|| "Invalid file path".to_string())?,
+    )?;
+
+    let relative_path = resolve_relative_path(&repo_root_path, &file_path)?;
+
+    // A file with no commits yet (e.g. newly added/untracked) has nothing to blame.
+    if repo.head().is_err() {
+        return Ok(GitBlameResponse {
+            lines: Vec::new(),
+            tracked: false,
+            repo_root: normalize_path(&repo_root_path),
+        });
+    }
+
+    let mut blame_options = BlameOptions::new();
+    blame_options.track_copies_same_commit_moves(true);
+    if let Some(line) = line {
+        blame_options.min_line(line as usize).max_line(line as usize);
+    }
+
+    let blame = match repo.blame_file(&relative_path, Some(&mut blame_options)) {
+        Ok(blame) => blame,
+        Err(_) => {
+            return Ok(GitBlameResponse {
+                lines: Vec::new(),
+                tracked: false,
+                repo_root: normalize_path(&repo_root_path),
+            });
+        }
+    };
+
+    let mut lines: Vec<GitBlameLine> = Vec::new();
+
+    for hunk in blame.iter() {
+        let commit_id = hunk.final_commit_id();
+        let is_uncommitted = commit_id.is_zero();
+
+        let (author, author_email, timestamp, summary) = if is_uncommitted {
+            (
+                "You".to_string(),
+                None,
+                0,
+                "Uncommitted changes".to_string(),
+            )
+        } else {
+            let signature = hunk.final_signature();
+            let name = signature
+                .as_ref()
+                .and_then(|sig| sig.name().ok())
+                .unwrap_or("Unknown")
+                .to_string();
+            let email = signature.as_ref().and_then(|sig| sig.email().ok()).map(str::to_string);
+            let when = signature.as_ref().map(|sig| sig.when().seconds()).unwrap_or(0);
+
+            let commit_summary = repo
+                .find_commit(commit_id)
+                .ok()
+                .and_then(|commit| commit.summary().ok().flatten().map(str::to_string))
+                .unwrap_or_default();
+
+            (name, email, when, commit_summary)
+        };
+
+        let start_line = hunk.final_start_line() as u32;
+        let line_count = hunk.lines_in_hunk() as u32;
+
+        for offset in 0..line_count {
+            lines.push(GitBlameLine {
+                line: start_line + offset,
+                commit: commit_id.to_string(),
+                author: author.clone(),
+                author_email: author_email.clone(),
+                timestamp,
+                summary: summary.clone(),
+                is_uncommitted,
+            });
+        }
+    }
+
+    lines.sort_by_key(|entry| entry.line);
+
+    Ok(GitBlameResponse {
+        lines,
         tracked: true,
         repo_root: normalize_path(&repo_root_path),
     })

@@ -1,10 +1,12 @@
 import React from "react";
 
 import { PullRequest } from "./icons";
+import { formatBlameRelativeTime, type BlameInfo } from "../library/gitBlame";
 
 type StatusFooterProps = {
   gitBranch: string | null;
   editorCursorPosition: { line: number; col: number };
+  editorGitBlame: BlameInfo | null;
   editorSelectionInfo: { chars: number; lines: number };
   lspStatus: "off" | "loading" | "ready" | "error";
   lspStatusMessage: string;
@@ -33,6 +35,7 @@ type StatusFooterProps = {
 const StatusFooter = ({
   gitBranch,
   editorCursorPosition,
+  editorGitBlame,
   editorSelectionInfo,
   lspStatus,
   lspStatusMessage,
@@ -69,6 +72,20 @@ const StatusFooter = ({
               aria-hidden="true"
             />
             <span className="footer-git-branch-text">{gitBranch}</span>
+          </span>
+        )}
+        {editorGitBlame && (
+          <span
+            className="footer-item footer-git-blame"
+            title={
+              editorGitBlame.isUncommitted
+                ? "Uncommitted changes"
+                : `${editorGitBlame.author}, ${formatBlameRelativeTime(editorGitBlame.timestamp)}\n${editorGitBlame.summary}`
+            }
+          >
+            {editorGitBlame.isUncommitted
+              ? "Uncommitted changes"
+              : `${editorGitBlame.author} (${formatBlameRelativeTime(editorGitBlame.timestamp)})`}
           </span>
         )}
         <span className="footer-item">
