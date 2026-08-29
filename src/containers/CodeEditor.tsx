@@ -36,6 +36,7 @@ import { getWorkspaceRoot } from "../library/workspaceIdentity";
 import { openDefinitionLocation } from "../library/lsp/navigation";
 import { normalizeFormattingEdits } from "../library/lsp/edits";
 import MonacoTabEditor, { MONACO_LOADING_SPINNER } from "../components/MonacoTabEditor";
+import { gitBlameProvider, formatBlameRelativeTime, type BlameInfo } from "../library/gitBlame";
 
 type LanguageOption = {
   label: string;
@@ -922,6 +923,9 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const diffDecorationSignatureRef = useRef("");
   const activeLineIndicatorDecorationsRef = useRef<string[]>([]);
   const declarationNameDecorationsRef = useRef<string[]>([]);
+  const inlineBlameDecorationsRef = useRef<string[]>([]);
+  const inlineBlameRequestRef = useRef(0);
+  const inlineBlameTimerRef = useRef<number | null>(null);
   const declarationDecorationTimerRef = useRef<number | null>(null);
   const declarationDecorationIdleCallbackRef = useRef<number | null>(null);
   const autoSaveTimerRef = useRef<number | null>(null);
@@ -1581,6 +1585,81 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     );
   }, [activeLineIndicatorColor]);
 
+  const clearInlineBlame = useCallback(() => {
+    const editor = editorRef.current;
+    if (!editor) {
+      return;
+    }
+    inlineBlameDecorationsRef.current = editor.deltaDecorations(inlineBlameDecorationsRef.current, []);
+  }, []);
+
+  const updateInlineBlame = useCallback((lineNumber?: number) => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    const monacoNs = monacoRef.current;
+    const filePath = currentFileRef.current?.path;
+
+    if (!editor || !model || !monacoNs || !lineNumber || lineNumber < 1 || !filePath) {
+      clearInlineBlame();
+      return;
+    }
+
+    const requestId = ++inlineBlameRequestRef.current;
+    gitBlameProvider
+      .blameLine(filePath, lineNumber)
+      .then((blame: BlameInfo | null) => {
+        // Ignore stale responses from a since-superseded cursor move or file switch.
+        if (requestId !== inlineBlameRequestRef.current || currentFileRef.current?.path !== filePath) {
+          return;
+        }
+
+        if (!blame) {
+          clearInlineBlame();
+          return;
+        }
+
+        const label = blame.isUncommitted
+          ? "Uncommitted changes"
+          : `${blame.author}, ${formatBlameRelativeTime(blame.timestamp)} • ${blame.summary}`;
+
+        const clampedLineNumber = Math.min(lineNumber, model.getLineCount());
+        const lineLength = model.getLineMaxColumn(clampedLineNumber);
+        inlineBlameDecorationsRef.current = editor.deltaDecorations(
+          inlineBlameDecorationsRef.current,
+          [
+            {
+              range: new monacoNs.Range(clampedLineNumber, lineLength, clampedLineNumber, lineLength),
+              options: {
+                isWholeLine: false,
+                showIfCollapsed: true,
+                after: {
+                  content: `\u2003${label}`,
+                  inlineClassName: "cm-inline-blame",
+                },
+              },
+            },
+          ],
+        );
+      })
+      .catch(() => {
+        if (requestId === inlineBlameRequestRef.current) {
+          clearInlineBlame();
+        }
+      });
+  }, [clearInlineBlame]);
+
+  const scheduleInlineBlame = useCallback((lineNumber?: number) => {
+    if (inlineBlameTimerRef.current !== null) {
+      window.clearTimeout(inlineBlameTimerRef.current);
+    }
+    // Debounce so rapid cursor movement (e.g. holding an arrow key) doesn't
+    // trigger a blame lookup per line.
+    inlineBlameTimerRef.current = window.setTimeout(() => {
+      inlineBlameTimerRef.current = null;
+      updateInlineBlame(lineNumber);
+    }, 150);
+  }, [updateInlineBlame]);
+
   const scheduleActiveLineIndicator = useCallback((lineNumber?: number) => {
     pendingScrollIndicatorLineRef.current = lineNumber;
 
@@ -1950,6 +2029,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     if (model.getValue() === newCode) {
       scheduleDeclarationNameDecorations();
       updateActiveLineIndicator(editor.getPosition()?.lineNumber || 1);
+      scheduleInlineBlame(editor.getPosition()?.lineNumber || 1);
       return;
     }
     if (initialContentRef.current !== newCode) {
@@ -1963,10 +2043,11 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     }
     scheduleDeclarationNameDecorations();
     updateActiveLineIndicator(editor.getPosition()?.lineNumber || 1);
+    scheduleInlineBlame(editor.getPosition()?.lineNumber || 1);
     // `editorMountVersion` re-runs this effect once Monaco has actually mounted.
     // Without it the first file opened from the explorer bails out at the
     // `editorRef.current` guard above and never gets declaration decorations.
-  }, [markdownContent, currentFile?.path, editorMountVersion, scheduleDeclarationNameDecorations, updateActiveLineIndicator]);
+  }, [markdownContent, currentFile?.path, editorMountVersion, scheduleDeclarationNameDecorations, updateActiveLineIndicator, scheduleInlineBlame]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -2121,6 +2202,9 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       }
       if (lspChangeTimerRef.current !== null) {
         win.clearTimeout(lspChangeTimerRef.current);
+      }
+      if (inlineBlameTimerRef.current !== null) {
+        win.clearTimeout(inlineBlameTimerRef.current);
       }
 
       const openPath = lspOpenPathRef.current;
@@ -2743,6 +2827,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     editor.onDidChangeCursorPosition((event) => {
       setCursorPosition({ line: event.position.lineNumber, col: event.position.column });
       updateActiveLineIndicator(event.position.lineNumber);
+      scheduleInlineBlame(event.position.lineNumber);
     });
 
     editor.onDidFocusEditorText(() => {
@@ -2781,6 +2866,12 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       updateDiffUI();
       scheduleDeclarationNameDecorations();
       const filePath = currentFileRef.current?.path;
+      if (!suppressChangeRef.current && filePath) {
+        // Local edits invalidate cached blame for this file so the inline
+        // annotation reflects "uncommitted changes" once typing settles.
+        gitBlameProvider.invalidate(filePath);
+        scheduleInlineBlame(editor.getPosition()?.lineNumber);
+      }
       if (!suppressChangeRef.current && filePath && isLspTrackablePath(filePath)) {
         if (lspChangeTimerRef.current !== null) {
           window.clearTimeout(lspChangeTimerRef.current);

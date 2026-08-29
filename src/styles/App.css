@@ -686,6 +686,13 @@ body.resizing * {
   opacity: 0.75;
 }
 
+.cm-inline-blame {
+  color: var(--color-text-tertiary);
+  font-style: italic;
+  pointer-events: none;
+  user-select: none;
+}
+
 .footer-divider {
   width: 1px;
   height: 14px;

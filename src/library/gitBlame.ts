@@ -10,6 +10,46 @@ import { resolveApiUrl } from "./agentApi";
 import { tauriImport } from "./tauriImport";
 import { isTauri } from "./tauri";
 
+export const formatBlameRelativeTime = (timestampSeconds: number): string => {
+  if (!timestampSeconds) {
+    return "";
+  }
+
+  const seconds = Math.floor(Date.now() / 1000 - timestampSeconds);
+  const minute = 60;
+  const hour = minute * 60;
+  const day = hour * 24;
+  const week = day * 7;
+  const month = day * 30;
+  const year = day * 365;
+
+  if (seconds < minute) {
+    return "now";
+  }
+  if (seconds < hour) {
+    const value = Math.floor(seconds / minute);
+    return `${value} min${value === 1 ? "" : "s"} ago`;
+  }
+  if (seconds < day) {
+    const value = Math.floor(seconds / hour);
+    return `${value} hr${value === 1 ? "" : "s"} ago`;
+  }
+  if (seconds < week) {
+    const value = Math.floor(seconds / day);
+    return `${value} day${value === 1 ? "" : "s"} ago`;
+  }
+  if (seconds < month) {
+    const value = Math.floor(seconds / week);
+    return `${value} wk${value === 1 ? "" : "s"} ago`;
+  }
+  if (seconds < year) {
+    const value = Math.floor(seconds / month);
+    return `${value} mo${value === 1 ? "" : "s"} ago`;
+  }
+  const value = Math.floor(seconds / year);
+  return `${value} yr${value === 1 ? "" : "s"} ago`;
+};
+
 export type BlameInfo = {
   line: number;
   commit: string;
