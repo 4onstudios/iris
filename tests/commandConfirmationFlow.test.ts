@@ -23,6 +23,7 @@ describe("startSequentialCommandConfirmations", () => {
           toolArgs: { command: "git status -sb" },
         },
       ],
+      assistantMessageId: "assistant-1",
       setMessages: (updater) => {
         messages = typeof updater === "function" ? updater(messages) : updater;
       },
@@ -76,6 +77,7 @@ describe("startSequentialCommandConfirmations", () => {
           toolArgs: { command: "echo second" },
         },
       ],
+      assistantMessageId: "assistant-1",
       setMessages: (updater) => {
         messages = typeof updater === "function" ? updater(messages) : updater;
       },
@@ -112,5 +114,47 @@ describe("startSequentialCommandConfirmations", () => {
         ]),
       }),
     );
+  });
+
+  it("removes only the addressed placeholder before showing a confirmation", () => {
+    let messages: Record<string, unknown>[] = [
+      {
+        id: "addressed-assistant",
+        isUserSubmitted: false,
+        isLoading: true,
+        isStreaming: false,
+        message: "",
+      },
+      {
+        id: "newer-assistant",
+        isUserSubmitted: false,
+        isLoading: true,
+        isStreaming: false,
+        message: "",
+      },
+    ];
+
+    startSequentialCommandConfirmations({
+      confirmationsToHandle: [
+        {
+          confirmationId: "conf-1",
+          command: "git status -sb",
+          toolName: "runTerminalCommand",
+          toolArgs: { command: "git status -sb" },
+        },
+      ],
+      assistantMessageId: "addressed-assistant",
+      setMessages: (updater) => {
+        messages = typeof updater === "function" ? updater(messages) : updater;
+      },
+      onSendMessage: async () => undefined,
+      markConfirmationPending: () => ["id:conf-1"],
+      markResolvedFromKeys: () => undefined,
+      saveTerminalAutoApproveRule: () => undefined,
+      executeCommandConfirmation: async () => ({ result: { success: true } }),
+    });
+
+    expect(messages.some((message) => message.id === "addressed-assistant")).toBe(false);
+    expect(messages.some((message) => message.id === "newer-assistant")).toBe(true);
   });
 });

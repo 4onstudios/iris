@@ -398,7 +398,13 @@ export const buildPendingMessages = ({
   selectedModel: string;
   contextAttachments?: ContextMessageAttachment[];
 }): ChatMessagePayload[] => {
-  const sanitizedBase = clampStalePendingMessages(baseMessages);
+  const sanitizedBase = isRegeneration
+    ? baseMessages.map((message) =>
+        message.id === assistantMessageId && (message.isLoading || message.isStreaming)
+          ? { ...message, isLoading: false, isStreaming: false, isComplete: true }
+          : message,
+      )
+    : clampStalePendingMessages(baseMessages);
   return isRegeneration
     ? continuationMessageId
       ? (() => {
@@ -1053,12 +1059,12 @@ export const useChatConversationController = ({
           const confirmationId = `question-confirm-${Date.now()}`;
 
           setMessages((prev: ChatMessagePayload[]) => {
-            const withoutLoading = prev.filter(
-              (msg: ChatMessagePayload) => !(msg.isLoading && !msg.isUserSubmitted),
+            const withoutAddressedAssistant = prev.filter(
+              (msg: ChatMessagePayload) => msg.id !== assistantMessageId,
             );
 
             return [
-              ...withoutLoading,
+              ...withoutAddressedAssistant,
               {
                 id: confirmationId,
                 type: "command_confirmation",

@@ -28,6 +28,7 @@ type ExecuteCommandConfirmationFn = (args: {
 
 type StartSequentialCommandConfirmationsArgs = {
   confirmationsToHandle: AnyRecord[];
+  assistantMessageId: string;
   setMessages: SetMessagesFn;
   onSendMessage: OnSendMessageFn;
   markConfirmationPending: (confirmation: AnyRecord) => string[];
@@ -154,32 +155,27 @@ function setConfirmationSkippedMessage(setMessages: SetMessagesFn, confirmationI
   );
 }
 
-function clearTrailingAssistantPlaceholders(setMessages: SetMessagesFn) {
-  setMessages((prev: AnyRecord[]) => {
-    const next = [...prev];
-    for (let i = next.length - 1; i >= 0; i -= 1) {
-      const candidate = next[i];
+function clearAssistantPlaceholder(setMessages: SetMessagesFn, assistantMessageId: string) {
+  setMessages((prev: AnyRecord[]) =>
+    prev.filter((candidate) => {
+      if (candidate.id !== assistantMessageId) {
+        return true;
+      }
+
       const messageText = typeof candidate.message === "string" ? candidate.message.trim() : "";
-      const isEmptyAssistantPlaceholder =
+      return !(
         !candidate.isUserSubmitted &&
         candidate.isLoading === true &&
         candidate.isStreaming !== true &&
-        messageText.length === 0;
-
-      if (isEmptyAssistantPlaceholder) {
-        next.splice(i, 1);
-      }
-
-      if (!isEmptyAssistantPlaceholder) {
-        break;
-      }
-    }
-    return next;
-  });
+        messageText.length === 0
+      );
+    }),
+  );
 }
 
 export function startSequentialCommandConfirmations({
   confirmationsToHandle,
+  assistantMessageId,
   setMessages,
   onSendMessage,
   markConfirmationPending,
@@ -333,7 +329,7 @@ export function startSequentialCommandConfirmations({
     ]);
   };
 
-  clearTrailingAssistantPlaceholders(setMessages);
+  clearAssistantPlaceholder(setMessages, assistantMessageId);
   showConfirmationAtIndex(0);
 
   return { success: true, requiresConfirmation: true };

@@ -200,4 +200,44 @@ describe("buildPendingMessages — stale-loading guard", () => {
     expect(staged[staged.length - 1].id).toBe("preallocated-assistant");
     expect(fallback[fallback.length - 1].id).toBe("preallocated-assistant");
   });
+
+  it("preserves newer active turns when reopening an addressed continuation", () => {
+    const result = buildPendingMessages({
+      baseMessages: [
+        {
+          id: "addressed-assistant",
+          message: "partial",
+          isUserSubmitted: false,
+          isLoading: true,
+          isStreaming: true,
+        },
+        {
+          id: "newer-assistant",
+          message: "newer partial",
+          isUserSubmitted: false,
+          isLoading: true,
+          isStreaming: true,
+        },
+      ],
+      isRegeneration: true,
+      continuationMessageId: "addressed-assistant",
+      assistantMessageId: "addressed-assistant",
+      preserveLastMessage: true,
+      hasIncomingToolResults: false,
+      normalizedMessage: "ignored",
+      selectedModel: "gpt-4o",
+    });
+
+    expect(result[0]).toMatchObject({
+      id: "addressed-assistant",
+      isLoading: true,
+      isStreaming: true,
+      isComplete: false,
+    });
+    expect(result[1]).toMatchObject({
+      id: "newer-assistant",
+      isLoading: true,
+      isStreaming: true,
+    });
+  });
 });

@@ -952,6 +952,7 @@ export async function runConversationLoop<T extends AnyRecord>({
 
         return startSequentialCommandConfirmations({
           confirmationsToHandle,
+          assistantMessageId,
           setMessages: setMessages as Dispatch<SetStateAction<AnyRecord[]>>,
           onSendMessage,
           markConfirmationPending,
