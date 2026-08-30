@@ -248,22 +248,24 @@ export const applyStreamStateToMessageList = (
   state: StreamReducerState,
   assistantMessageId?: string,
 ): AnyRecord[] => {
-  const updated = [...prev];
+  const lastIndex = prev.length - 1;
   const assistantIndex = assistantMessageId
-    ? updated.findIndex((message) => message.id === assistantMessageId)
-    : updated.length - 1;
-  if (assistantIndex < 0 || updated[assistantIndex].isUserSubmitted) {
+    ? prev[lastIndex]?.id === assistantMessageId
+      ? lastIndex
+      : prev.findIndex((message) => message.id === assistantMessageId)
+    : lastIndex;
+  if (assistantIndex < 0 || prev[assistantIndex].isUserSubmitted) {
     return prev;
   }
 
   // Never resurrect a finalized message: once completion patches have run,
   // any late/stray stream render must not flip the message back to streaming.
-  if (updated[assistantIndex].isComplete === true) {
+  if (prev[assistantIndex].isComplete === true) {
     return prev;
   }
 
   const nextThoughtSteps = getThoughtStepsForState(state);
-  const previous = updated[assistantIndex];
+  const previous = prev[assistantIndex];
 
   const thoughtStepsUnchanged =
     (previous.thoughtSteps || []).length === nextThoughtSteps.length &&
@@ -279,6 +281,8 @@ export const applyStreamStateToMessageList = (
   ) {
     return prev;
   }
+
+  const updated = [...prev];
 
   // Build content parts with stable references where possible.
   // toCachedToolCallPart uses a WeakMap so the same ChatToolResult object always

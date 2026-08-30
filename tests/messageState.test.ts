@@ -89,4 +89,26 @@ describe("messageState", () => {
     expect(result[0].toolResults).toHaveLength(1);
     expect(result[1].toolResults).toEqual([]);
   });
+
+  it("falls back to the last assistant message when the addressed turn is missing", () => {
+    const result = mergeToolResultsIntoLastAssistantMessage(
+      [
+        { id: "assistant-1", isUserSubmitted: false, toolResults: [] },
+        { id: "assistant-2", isUserSubmitted: false, toolResults: [] },
+      ],
+      [
+        {
+          name: "readFile",
+          args: { filePath: "README.md" },
+          status: "completed",
+          result: { success: true },
+        },
+      ],
+      normalizeAndDedupeToolResults,
+      "trimmed-assistant",
+    );
+
+    expect(result[0].toolResults).toEqual([]);
+    expect(result[1].toolResults).toHaveLength(1);
+  });
 });

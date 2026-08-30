@@ -1141,11 +1141,11 @@ export async function runConversationLoop<T extends AnyRecord>({
       }
 
       if (executedToolResults && executedToolResults.length > 0) {
-        console.log("📊 Processing executed tool results for UI updates");
-        console.log(
-          "📊 Executed tool results data:",
-          JSON.stringify(executedToolResults, null, 2),
-        );
+        if (isDevelopment) {
+          console.log("📊 Processing executed tool results for UI updates", {
+            count: executedToolResults.length,
+          });
+        }
 
         if (isDevelopment && normalizedExecutedToolResults.length !== executedToolResults.length) {
           console.log("🧪 toolResults normalized during stream", {
@@ -1163,10 +1163,17 @@ export async function runConversationLoop<T extends AnyRecord>({
             normalizeAndDedupeToolResults,
             assistantMessageId,
           );
-          const assistantMessage = assistantMessageId
-            ? updated.find((message) => message.id === assistantMessageId)
-            : updated[updated.length - 1];
-          console.log("📊 Setting toolResults on message:", assistantMessage?.toolResults || []);
+          if (isDevelopment) {
+            const assistantMessage =
+              (assistantMessageId
+                ? updated.find((message) => message.id === assistantMessageId)
+                : undefined) || updated[updated.length - 1];
+            console.log("📊 Set tool results on assistant message", {
+              count: Array.isArray(assistantMessage?.toolResults)
+                ? assistantMessage.toolResults.length
+                : 0,
+            });
+          }
           return updated;
         });
       }

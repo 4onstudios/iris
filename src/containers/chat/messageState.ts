@@ -47,9 +47,11 @@ export const mergeToolResultsIntoLastAssistantMessage = <T extends AnyRecord>(
   assistantMessageId?: string | null,
 ): T[] => {
   const updated = [...messages];
-  const assistantIndex = assistantMessageId
+  const lastIndex = updated.length - 1;
+  const addressedIndex = assistantMessageId
     ? updated.findIndex((message) => message.id === assistantMessageId)
-    : updated.length - 1;
+    : -1;
+  const assistantIndex = addressedIndex >= 0 ? addressedIndex : lastIndex;
 
   if (assistantIndex >= 0 && !updated[assistantIndex].isUserSubmitted) {
     const newToolResults = normalizeAndDedupeToolResults([

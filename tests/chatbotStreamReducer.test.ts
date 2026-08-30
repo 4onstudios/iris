@@ -290,4 +290,39 @@ describe("chatbot stream reducer", () => {
     expect(next[0].message).toBe("First turn response");
     expect(next[1].message).toBe("");
   });
+
+  it("avoids scanning when the addressed assistant turn is last", () => {
+    const findIndexSpy = jest.spyOn(Array.prototype, "findIndex");
+    const state = applyStreamEventToState(createInitialStreamReducerState(), {
+      type: "text_delta",
+      text: "Latest turn response",
+    });
+    const messages = [
+      {
+        id: "assistant-1",
+        isUserSubmitted: false,
+        isComplete: true,
+        message: "Earlier response",
+      },
+      {
+        id: "assistant-2",
+        isUserSubmitted: false,
+        isComplete: false,
+        isLoading: true,
+        isStreaming: true,
+        message: "",
+        thoughtSteps: [],
+        toolResults: [],
+      },
+    ];
+
+    try {
+      const next = applyStreamStateToMessageList(messages, state, "assistant-2");
+
+      expect(findIndexSpy).not.toHaveBeenCalled();
+      expect(next[1].message).toBe("Latest turn response");
+    } finally {
+      findIndexSpy.mockRestore();
+    }
+  });
 });
