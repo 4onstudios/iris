@@ -46,14 +46,12 @@ export const mergeToolResultsIntoLastAssistantMessage = <T extends AnyRecord>(
   normalizeAndDedupeToolResults: (toolResults: unknown) => ChatToolResult[],
   assistantMessageId?: string | null,
 ): T[] => {
-  const updated = [...messages];
-  const lastIndex = updated.length - 1;
-  const addressedIndex = assistantMessageId
-    ? updated.findIndex((message) => message.id === assistantMessageId)
-    : -1;
-  const assistantIndex = addressedIndex >= 0 ? addressedIndex : lastIndex;
+  const assistantIndex = assistantMessageId
+    ? messages.findIndex((message) => message.id === assistantMessageId)
+    : messages.length - 1;
 
-  if (assistantIndex >= 0 && !updated[assistantIndex].isUserSubmitted) {
+  if (assistantIndex >= 0 && !messages[assistantIndex].isUserSubmitted) {
+    const updated = [...messages];
     const newToolResults = normalizeAndDedupeToolResults([
       ...((updated[assistantIndex].toolResults as ChatToolResult[] | undefined) || []),
       ...executedToolResults,
@@ -62,6 +60,7 @@ export const mergeToolResultsIntoLastAssistantMessage = <T extends AnyRecord>(
       ...updated[assistantIndex],
       toolResults: newToolResults,
     };
+    return updated;
   }
-  return updated;
+  return messages;
 };

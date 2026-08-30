@@ -90,12 +90,13 @@ describe("messageState", () => {
     expect(result[1].toolResults).toEqual([]);
   });
 
-  it("falls back to the last assistant message when the addressed turn is missing", () => {
+  it("does not merge into a newer turn when the addressed turn is missing", () => {
+    const messages = [
+      { id: "assistant-1", isUserSubmitted: false, toolResults: [] },
+      { id: "assistant-2", isUserSubmitted: false, toolResults: [] },
+    ];
     const result = mergeToolResultsIntoLastAssistantMessage(
-      [
-        { id: "assistant-1", isUserSubmitted: false, toolResults: [] },
-        { id: "assistant-2", isUserSubmitted: false, toolResults: [] },
-      ],
+      messages,
       [
         {
           name: "readFile",
@@ -108,7 +109,8 @@ describe("messageState", () => {
       "trimmed-assistant",
     );
 
+    expect(result).toBe(messages);
     expect(result[0].toolResults).toEqual([]);
-    expect(result[1].toolResults).toHaveLength(1);
+    expect(result[1].toolResults).toEqual([]);
   });
 });
