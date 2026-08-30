@@ -166,7 +166,6 @@ function clearAssistantPlaceholder(setMessages: SetMessagesFn, assistantMessageI
       return !(
         !candidate.isUserSubmitted &&
         candidate.isLoading === true &&
-        candidate.isStreaming !== true &&
         messageText.length === 0
       );
     }),

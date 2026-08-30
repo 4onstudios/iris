@@ -116,20 +116,20 @@ describe("startSequentialCommandConfirmations", () => {
     );
   });
 
-  it("removes only the addressed placeholder before showing a confirmation", () => {
+  it("removes only the addressed streaming placeholder before showing a confirmation", () => {
     let messages: Record<string, unknown>[] = [
       {
         id: "addressed-assistant",
         isUserSubmitted: false,
         isLoading: true,
-        isStreaming: false,
+        isStreaming: true,
         message: "",
       },
       {
         id: "newer-assistant",
         isUserSubmitted: false,
         isLoading: true,
-        isStreaming: false,
+        isStreaming: true,
         message: "",
       },
     ];
