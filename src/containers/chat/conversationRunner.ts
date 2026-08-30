@@ -410,6 +410,7 @@ type RunConversationLoopParams<T extends AnyRecord> = {
     },
   ) => Promise<unknown>;
   newMessages: T[];
+  assistantMessageId: string;
   pendingKeepUndoResumeRef: MutableRefObject<PendingKeepUndoResumeState | null>;
   terminalRef?: any;
   onOpenTerminal?: () => void;
@@ -446,6 +447,7 @@ export async function runConversationLoop<T extends AnyRecord>({
   completionTracker,
   onSendMessage,
   newMessages,
+  assistantMessageId,
   pendingKeepUndoResumeRef,
   terminalRef,
   onOpenTerminal,
@@ -456,10 +458,6 @@ export async function runConversationLoop<T extends AnyRecord>({
   markResolvedFromKeys,
   clearPendingFromKeys,
 }: RunConversationLoopParams<T>): Promise<AnyRecord> {
-  const assistantMessageId =
-    typeof (newMessages[newMessages.length - 1] as AnyRecord | undefined)?.id === "string"
-      ? String((newMessages[newMessages.length - 1] as AnyRecord).id)
-      : undefined;
   let continueLoop = true;
   let emptyPostToolResponseRetries = 0;
   let streamRecoveryContinuationAttempts = 0;
@@ -1109,10 +1107,7 @@ export async function runConversationLoop<T extends AnyRecord>({
             conversationHistory: conversationMessages,
             allExecutedToolResults,
             usage: latestUsage,
-            requestId:
-              typeof (newMessages[newMessages.length - 1] as AnyRecord)?.id === "string"
-                ? String((newMessages[newMessages.length - 1] as AnyRecord).id)
-                : `assistant-${Date.now()}`,
+            requestId: assistantMessageId,
             isKeepUndoSuspension: true,
             shouldWaitForNavigation: shouldWaitForKeepUndoNavigation(firstSuspension),
           });
@@ -1131,10 +1126,7 @@ export async function runConversationLoop<T extends AnyRecord>({
           conversationHistory: conversationMessages,
           allExecutedToolResults,
           usage: latestUsage,
-          requestId:
-            typeof (newMessages[newMessages.length - 1] as AnyRecord)?.id === "string"
-              ? String((newMessages[newMessages.length - 1] as AnyRecord).id)
-              : `assistant-${Date.now()}`,
+          requestId: assistantMessageId,
           isKeepUndoSuspension: false,
           shouldWaitForNavigation: false,
         });

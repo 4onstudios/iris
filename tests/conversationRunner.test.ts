@@ -91,6 +91,7 @@ describe("runConversationLoop", () => {
         completionTracker: createCompletionTracker(),
         onSendMessage: jest.fn(),
         newMessages: messages,
+        assistantMessageId: "assistant-1",
         pendingKeepUndoResumeRef: { current: null },
         terminalRef: undefined,
         onOpenTerminal: undefined,
@@ -645,5 +646,36 @@ describe("runConversationLoop", () => {
     } finally {
       localStorage.removeItem("settings.agentMaxSteps");
     }
+  });
+
+  it("uses the supplied assistant ID for a keep/undo suspension", async () => {
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: jest.fn(() => "application/json") },
+      json: jest.fn().mockResolvedValue({
+        success: true,
+        response: "",
+        suspendedTools: [{ name: "keepChanges", suspendPayload: { question: "Keep changes?" } }],
+        toolCalls: [],
+        executedToolResults: [],
+      }),
+    });
+    const { params } = createParams({
+      assistantMessageId: "continuation-assistant",
+      newMessages: [
+        { id: "continuation-assistant", isUserSubmitted: false, message: "" },
+        { id: "newer-assistant", isUserSubmitted: false, message: "" },
+      ],
+    });
+
+    const result = await runConversationLoop(params as any);
+
+    expect(result).toMatchObject({
+      deferredKeepUndoResume: true,
+      pendingKeepUndoResumeState: {
+        requestId: "continuation-assistant",
+      },
+    });
   });
 });

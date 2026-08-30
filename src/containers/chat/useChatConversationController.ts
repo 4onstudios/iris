@@ -993,6 +993,7 @@ export const useChatConversationController = ({
           completionTracker: new CompletionTracker(),
           onSendMessage,
           newMessages,
+          assistantMessageId,
           pendingKeepUndoResumeRef,
           terminalRef,
           onOpenTerminal,
