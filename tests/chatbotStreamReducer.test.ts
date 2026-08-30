@@ -256,4 +256,38 @@ describe("chatbot stream reducer", () => {
     expect(next[0].isLoading).toBe(false);
     expect(next[0].isStreaming).toBe(false);
   });
+
+  it("updates only the assistant turn addressed by the stream", () => {
+    const state = applyStreamEventToState(createInitialStreamReducerState(), {
+      type: "text_delta",
+      text: "First turn response",
+    });
+    const messages = [
+      {
+        id: "assistant-1",
+        isUserSubmitted: false,
+        isComplete: false,
+        isLoading: true,
+        isStreaming: true,
+        message: "",
+        thoughtSteps: [],
+        toolResults: [],
+      },
+      {
+        id: "assistant-2",
+        isUserSubmitted: false,
+        isComplete: false,
+        isLoading: true,
+        isStreaming: true,
+        message: "",
+        thoughtSteps: [],
+        toolResults: [],
+      },
+    ];
+
+    const next = applyStreamStateToMessageList(messages, state, "assistant-1");
+
+    expect(next[0].message).toBe("First turn response");
+    expect(next[1].message).toBe("");
+  });
 });

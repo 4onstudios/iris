@@ -246,21 +246,24 @@ export const applyStreamEventToState = (
 export const applyStreamStateToMessageList = (
   prev: AnyRecord[],
   state: StreamReducerState,
+  assistantMessageId?: string,
 ): AnyRecord[] => {
   const updated = [...prev];
-  const lastIdx = updated.length - 1;
-  if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
+  const assistantIndex = assistantMessageId
+    ? updated.findIndex((message) => message.id === assistantMessageId)
+    : updated.length - 1;
+  if (assistantIndex < 0 || updated[assistantIndex].isUserSubmitted) {
     return prev;
   }
 
   // Never resurrect a finalized message: once completion patches have run,
   // any late/stray stream render must not flip the message back to streaming.
-  if (updated[lastIdx].isComplete === true) {
+  if (updated[assistantIndex].isComplete === true) {
     return prev;
   }
 
   const nextThoughtSteps = getThoughtStepsForState(state);
-  const previous = updated[lastIdx];
+  const previous = updated[assistantIndex];
 
   const thoughtStepsUnchanged =
     (previous.thoughtSteps || []).length === nextThoughtSteps.length &&
@@ -298,7 +301,7 @@ export const applyStreamStateToMessageList = (
     ...(state.answerText ? [{ kind: "text" as const, content: state.answerText }] : []),
   ];
 
-  updated[lastIdx] = {
+  updated[assistantIndex] = {
     ...previous,
     content: nextContent,
     message: state.answerText,

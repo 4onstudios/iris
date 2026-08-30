@@ -456,6 +456,10 @@ export async function runConversationLoop<T extends AnyRecord>({
   markResolvedFromKeys,
   clearPendingFromKeys,
 }: RunConversationLoopParams<T>): Promise<AnyRecord> {
+  const assistantMessageId =
+    typeof (newMessages[newMessages.length - 1] as AnyRecord | undefined)?.id === "string"
+      ? String((newMessages[newMessages.length - 1] as AnyRecord).id)
+      : undefined;
   let continueLoop = true;
   let emptyPostToolResponseRetries = 0;
   let streamRecoveryContinuationAttempts = 0;
@@ -789,6 +793,7 @@ export async function runConversationLoop<T extends AnyRecord>({
         responseData = await orchestrateAgentSseStream<T>({
           agentResponse: _agentRes,
           setMessages,
+          assistantMessageId,
           runIdHint: activeRunId || undefined,
           replayAfterSequenceHint: replayAfterSequenceCursor,
         });
@@ -1039,13 +1044,15 @@ export async function runConversationLoop<T extends AnyRecord>({
       if (usedLiveSseRendering) {
         setMessages((prev) => {
           const updated = [...prev];
-          const lastIdx = updated.length - 1;
-          if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
+          const assistantIndex = assistantMessageId
+            ? updated.findIndex((message) => message.id === assistantMessageId)
+            : updated.length - 1;
+          if (assistantIndex < 0 || updated[assistantIndex].isUserSubmitted) {
             return prev;
           }
 
-          updated[lastIdx] = {
-            ...updated[lastIdx],
+          updated[assistantIndex] = {
+            ...updated[assistantIndex],
             message: displayResponse,
             thoughtSteps: normalizedThoughtSteps,
             usage: latestUsage,
@@ -1063,10 +1070,12 @@ export async function runConversationLoop<T extends AnyRecord>({
 
       setMessages((prev) => {
         const updated = [...prev];
-        const lastIdx = updated.length - 1;
-        if (lastIdx >= 0 && !updated[lastIdx].isUserSubmitted) {
-          updated[lastIdx] = {
-            ...updated[lastIdx],
+        const assistantIndex = assistantMessageId
+          ? updated.findIndex((message) => message.id === assistantMessageId)
+          : updated.length - 1;
+        if (assistantIndex >= 0 && !updated[assistantIndex].isUserSubmitted) {
+          updated[assistantIndex] = {
+            ...updated[assistantIndex],
             autoFixAttempted,
             autoFixFailureCount,
             reflectionAttemptCount,
@@ -1152,9 +1161,12 @@ export async function runConversationLoop<T extends AnyRecord>({
             prev,
             executedToolResults,
             normalizeAndDedupeToolResults,
+            assistantMessageId,
           );
-          const lastMessage = updated[updated.length - 1];
-          console.log("📊 Setting toolResults on message:", lastMessage?.toolResults || []);
+          const assistantMessage = assistantMessageId
+            ? updated.find((message) => message.id === assistantMessageId)
+            : updated[updated.length - 1];
+          console.log("📊 Setting toolResults on message:", assistantMessage?.toolResults || []);
           return updated;
         });
       }
@@ -1214,7 +1226,7 @@ export async function runConversationLoop<T extends AnyRecord>({
             isComplete: false,
             isLoading: false,
             isStreaming: false,
-          }),
+          }, assistantMessageId),
         );
       }
 
@@ -1259,12 +1271,14 @@ export async function runConversationLoop<T extends AnyRecord>({
 
         setMessages((prev) => {
           const updated = [...prev];
-          const lastIdx = updated.length - 1;
-          if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
+          const assistantIndex = assistantMessageId
+            ? updated.findIndex((message) => message.id === assistantMessageId)
+            : updated.length - 1;
+          if (assistantIndex < 0 || updated[assistantIndex].isUserSubmitted) {
             return prev;
           }
-          updated[lastIdx] = {
-            ...updated[lastIdx],
+          updated[assistantIndex] = {
+            ...updated[assistantIndex],
             isComplete: false,
             isLoading: true,
             isStreaming: false,
@@ -1301,12 +1315,14 @@ export async function runConversationLoop<T extends AnyRecord>({
           // (stream renders skip messages marked complete).
           setMessages((prev) => {
             const updated = [...prev];
-            const lastIdx = updated.length - 1;
-            if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
+            const assistantIndex = assistantMessageId
+              ? updated.findIndex((message) => message.id === assistantMessageId)
+              : updated.length - 1;
+            if (assistantIndex < 0 || updated[assistantIndex].isUserSubmitted) {
               return prev;
             }
-            updated[lastIdx] = {
-              ...updated[lastIdx],
+            updated[assistantIndex] = {
+              ...updated[assistantIndex],
               isComplete: false,
               isLoading: true,
               isStreaming: false,
@@ -1385,7 +1401,7 @@ export async function runConversationLoop<T extends AnyRecord>({
           isComplete: true,
           isLoading: false,
           isStreaming: false,
-        }),
+        }, assistantMessageId),
       );
 
       console.groupEnd();

@@ -22,6 +22,7 @@ type StreamRenderableMessage = {
 type OrchestrateAgentSseStreamParams<T extends StreamRenderableMessage> = {
   agentResponse: Response;
   setMessages: Dispatch<SetStateAction<T[]>>;
+  assistantMessageId?: string;
   runIdHint?: string;
   replayAfterSequenceHint?: number;
 };
@@ -286,6 +287,7 @@ export const orchestrateAgentSseStream = async <
 >({
   agentResponse,
   setMessages,
+  assistantMessageId,
   runIdHint,
   replayAfterSequenceHint,
 }: OrchestrateAgentSseStreamParams<T>): Promise<AnyRecord> => {
@@ -316,7 +318,11 @@ export const orchestrateAgentSseStream = async <
       return;
     }
     setMessages((prev) =>
-      applyStreamStateToMessageList(prev as AnyRecord[], streamState) as T[],
+      applyStreamStateToMessageList(
+        prev as AnyRecord[],
+        streamState,
+        assistantMessageId,
+      ) as T[],
     );
   };
 

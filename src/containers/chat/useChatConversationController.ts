@@ -631,6 +631,10 @@ export const useChatConversationController = ({
               selectedModel,
               contextAttachments: contextAttachments.length > 0 ? contextAttachments : undefined,
             });
+      const assistantMessageId =
+        typeof newMessages[newMessages.length - 1]?.id === "string"
+          ? newMessages[newMessages.length - 1].id
+          : undefined;
 
       if (consumedContextEntryIds.length > 0) {
         consumeContextEntries?.(consumedContextEntryIds);
@@ -1134,7 +1138,7 @@ export const useChatConversationController = ({
                 ...(stopReason ? { stopReason } : {}),
                 ...(streamRecovery ? { streamRecovery } : {}),
               },
-              continuationMessageId,
+              assistantMessageId,
             ),
           );
         } else {
@@ -1158,7 +1162,7 @@ export const useChatConversationController = ({
                 isLoading: false,
                 isStreaming: false,
               },
-              continuationMessageId,
+              assistantMessageId,
             ),
           );
         } else {
@@ -1182,7 +1186,7 @@ export const useChatConversationController = ({
                 isLoading: false,
                 isStreaming: false,
               },
-              continuationMessageId,
+              assistantMessageId,
             ),
           );
         }
