@@ -381,6 +381,7 @@ export const buildPendingMessages = ({
   baseMessages,
   isRegeneration,
   continuationMessageId,
+  assistantMessageId,
   preserveLastMessage,
   hasIncomingToolResults,
   normalizedMessage,
@@ -390,6 +391,7 @@ export const buildPendingMessages = ({
   baseMessages: ChatMessagePayload[];
   isRegeneration: boolean;
   continuationMessageId: string | null;
+  assistantMessageId: string;
   preserveLastMessage: boolean;
   hasIncomingToolResults: boolean;
   normalizedMessage: string;
@@ -443,7 +445,7 @@ export const buildPendingMessages = ({
             ? sanitizedBase
             : sanitizedBase.slice(0, sanitizedBase.length - 1)),
           {
-            id: createMessageId("assistant"),
+            id: assistantMessageId,
             message: "",
             modelId: selectedModel,
             isUserSubmitted: false,
@@ -466,7 +468,7 @@ export const buildPendingMessages = ({
             ]
           : []),
         {
-          id: createMessageId("assistant"),
+          id: assistantMessageId,
           message: "",
           content: [],
           modelId: selectedModel,
@@ -577,6 +579,7 @@ export const useChatConversationController = ({
         typeof options?.continuationMessageId === "string" && options.continuationMessageId.length > 0
           ? options.continuationMessageId
           : null;
+      const assistantMessageId = continuationMessageId || createMessageId("assistant");
 
       const imageContextFiles =
         !isRegeneration && !hasIncomingToolResults
@@ -609,6 +612,7 @@ export const useChatConversationController = ({
           baseMessages: prev,
           isRegeneration,
           continuationMessageId,
+          assistantMessageId,
           preserveLastMessage,
           hasIncomingToolResults,
           normalizedMessage,
@@ -625,17 +629,13 @@ export const useChatConversationController = ({
               baseMessages: messagesRef.current,
               isRegeneration,
               continuationMessageId,
+              assistantMessageId,
               preserveLastMessage,
               hasIncomingToolResults,
               normalizedMessage,
               selectedModel,
               contextAttachments: contextAttachments.length > 0 ? contextAttachments : undefined,
             });
-      const assistantMessageId =
-        typeof newMessages[newMessages.length - 1]?.id === "string"
-          ? newMessages[newMessages.length - 1].id
-          : undefined;
-
       if (consumedContextEntryIds.length > 0) {
         consumeContextEntries?.(consumedContextEntryIds);
       }

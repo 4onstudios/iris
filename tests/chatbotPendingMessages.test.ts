@@ -68,6 +68,7 @@ describe("buildPendingMessages — stale-loading guard", () => {
   const baseArgs = {
     isRegeneration: false,
     continuationMessageId: null,
+    assistantMessageId: "new-assistant",
     preserveLastMessage: false,
     hasIncomingToolResults: false,
     normalizedMessage: "new question",
@@ -156,6 +157,7 @@ describe("buildPendingMessages — stale-loading guard", () => {
       baseMessages,
       isRegeneration: true,
       continuationMessageId: "missing-continuation-id",
+      assistantMessageId: "missing-continuation-id",
       preserveLastMessage: true,
       hasIncomingToolResults: false,
       normalizedMessage: "ignored",
@@ -175,5 +177,27 @@ describe("buildPendingMessages — stale-loading guard", () => {
       isComplete: false,
       isLoading: true,
     });
+  });
+
+  it("reuses the preallocated assistant id across pending-message builds", () => {
+    const args = {
+      baseMessages: [
+        { id: "u1", message: "prompt", isUserSubmitted: true, isComplete: true },
+        { id: "a1", message: "answer", isUserSubmitted: false, isComplete: true },
+      ],
+      isRegeneration: true,
+      continuationMessageId: null,
+      assistantMessageId: "preallocated-assistant",
+      preserveLastMessage: false,
+      hasIncomingToolResults: false,
+      normalizedMessage: "prompt",
+      selectedModel: "gpt-4o",
+    };
+
+    const staged = buildPendingMessages(args);
+    const fallback = buildPendingMessages(args);
+
+    expect(staged[staged.length - 1].id).toBe("preallocated-assistant");
+    expect(fallback[fallback.length - 1].id).toBe("preallocated-assistant");
   });
 });
