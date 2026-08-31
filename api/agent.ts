@@ -2177,7 +2177,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         : "No tools completed before the action budget was exhausted.";
       const stopReasonExplanation =
         stopReason === "repeated_call"
-          ? "The same tool was called with identical arguments several times in a row without succeeding, so tool execution was stopped to avoid an infinite retry loop. Briefly tell the user this happened (which tool, and that repeated identical attempts failed) before summarizing whatever was accomplished."
+          ? "The same tool was called with identical arguments several times in a row, so tool execution was stopped to avoid a repetitive loop. Briefly tell the user this happened (which tool, and that it was called repeatedly with the same arguments) before summarizing whatever was accomplished, based on the actual outcomes in the completed tool results below — do not assume the repeated calls failed."
           : "The server-side tool-action budget is exhausted.";
       const synthesisPrompt = `${prompt}\n\n${stopReasonExplanation} Do not call any tools. Produce the final answer now using only the conversation and completed tool results below. Clearly distinguish verified findings from uncertainty.\n\nCompleted tool results:\n${completedResults}`;
 
