@@ -32,6 +32,7 @@ import {
 } from "../library/localRuntime";
 import {
   MCP_SERVERS_STORAGE_KEY,
+  MAX_MCP_SERVERS,
   loadMcpServersFromStorage,
   saveMcpServersToStorage,
   sanitizeMcpServer,
@@ -1248,6 +1249,11 @@ const Settings = ({
   const applyMcpJsonDraft = () => {
     try {
       const nextServers = jsonToMcpServers(mcpJsonDraft);
+      if (nextServers.length > MAX_MCP_SERVERS) {
+        throw new Error(
+          `Too many MCP servers (${nextServers.length}). A maximum of ${MAX_MCP_SERVERS} servers is supported; remove some entries before saving.`,
+        );
+      }
       persistMcpServers(nextServers);
       setMcpJsonError("");
       setMcpViewMode("list");
