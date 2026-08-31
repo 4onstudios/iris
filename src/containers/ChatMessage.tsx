@@ -198,6 +198,9 @@ type StreamingSentenceChunk = {
   settled: boolean;
 };
 
+export const isBlockCodePayload = (children: React.ReactNode): boolean =>
+  String(children).endsWith("\n");
+
 const splitStreamingSentenceChunks = (raw: string): StreamingSentenceChunk[] => {
   if (typeof raw !== "string" || raw.length === 0) {
     return [];
@@ -1350,12 +1353,10 @@ const ChatMessageContent = ({
                   return <>{children}</>;
                 },
                 // Enhanced code block with file path detection
-                code({ className, children, node, ...props }: any) {
+                code({ className, children, ...props }: any) {
                   const declaredLanguage = getLanguageFromClassName(className);
                   const codeString = String(children).replace(/\n$/, "");
-                  const isBlockCode =
-                    node?.position?.start.line !== undefined &&
-                    node.position.start.line !== node.position.end.line;
+                  const isBlockCode = isBlockCodePayload(children);
 
                   if (isBlockCode) {
                     // Try to extract file path from code

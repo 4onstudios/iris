@@ -57,6 +57,7 @@ jest.mock("react-virtuoso", () => {
 
 import ChatMessage, {
   globalOpenedDiffs,
+  isBlockCodePayload,
   type ChatTurn,
 } from "../src/containers/ChatMessage";
 
@@ -446,6 +447,14 @@ describe("ChatMessage tool activity timeline", () => {
     expect(srAlternative).not.toBeNull();
     expect(srAlternative?.textContent).toContain(streamedText);
     expect(srAlternative?.getAttribute("aria-live")).toBe("off");
+  });
+
+  it("keeps multiline inline code inline", () => {
+    expect(isBlockCodePayload("foo\nbar")).toBe(false);
+  });
+
+  it("renders a one-line indented code block as a code card", () => {
+    expect(isBlockCodePayload("foo\n")).toBe(true);
   });
 
 });
