@@ -223,7 +223,7 @@ If you already have an MCP config in the standard `mcpServers` JSON format (the 
 
 The editor gives you:
 - Syntax highlighting and inline error markers for invalid JSON
-- Auto-formatting ~800ms after you stop typing, plus a manual **Format JSON** button
+- Auto-formatting after 3 minutes of inactivity, plus a manual **Format JSON** button
 - `formatOnPaste`, so pasted config is reformatted immediately
 
 For example, to add the [Blender MCP](https://github.com/ahujasid/blender-mcp) server:

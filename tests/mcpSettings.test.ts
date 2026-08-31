@@ -2,6 +2,7 @@ import {
   loadMcpServersFromStorage,
   saveMcpServersToStorage,
   MCP_SERVERS_STORAGE_KEY,
+  findDuplicateMcpServerNames,
   sanitizeMcpServers,
   type McpServerConfig,
 } from "../src/library/mcpSettings";
@@ -123,5 +124,36 @@ describe("mcp settings sanitization", () => {
       command: "uvx",
       args: ["blender-mcp"],
     });
+  });
+
+  it("finds duplicate trimmed server names", () => {
+    const duplicates = findDuplicateMcpServerNames([
+      {
+        id: "server-1",
+        name: " Filesystem ",
+        command: "node",
+        args: [],
+        env: {},
+        enabled: true,
+      },
+      {
+        id: "server-2",
+        name: "Filesystem",
+        command: "node",
+        args: [],
+        env: {},
+        enabled: true,
+      },
+      {
+        id: "server-3",
+        name: "",
+        command: "node",
+        args: [],
+        env: {},
+        enabled: true,
+      },
+    ]);
+
+    expect(duplicates).toEqual(["Filesystem"]);
   });
 });

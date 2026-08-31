@@ -35,6 +35,7 @@ import {
   loadMcpServersFromStorage,
   saveMcpServersToStorage,
   sanitizeMcpServer,
+  findDuplicateMcpServerNames,
   type McpServerConfig,
 } from "../library/mcpSettings";
 import { defineMonacoThemes, getThemeName } from "../library/monacoTheme";
@@ -1180,6 +1181,13 @@ const Settings = ({
   // { "mcpServers": { "<name>": { "command", "args", "env" } } } JSON shape,
   // used for both the "Edit as JSON" textarea and Developer → Edit Config.
   const mcpServersToJson = (servers: McpServerConfig[]): string => {
+    const duplicateNames = findDuplicateMcpServerNames(servers);
+    if (duplicateNames.length > 0) {
+      throw new Error(
+        `MCP server names must be unique before exporting to JSON. Duplicate name${duplicateNames.length === 1 ? "" : "s"}: ${duplicateNames.join(", ")}.`,
+      );
+    }
+
     const entries: Record<string, { command: string; args: string[]; env?: Record<string, string>; enabled?: boolean }> = {};
     for (const server of servers) {
       const key = server.name?.trim() || server.id;
@@ -1224,6 +1232,14 @@ const Settings = ({
   };
 
   const openMcpJsonView = () => {
+    const duplicateNames = findDuplicateMcpServerNames(mcpServers);
+    if (duplicateNames.length > 0) {
+      setMcpJsonError(
+        `MCP server names must be unique before exporting to JSON. Duplicate name${duplicateNames.length === 1 ? "" : "s"}: ${duplicateNames.join(", ")}.`,
+      );
+      return;
+    }
+
     setMcpJsonDraft(mcpServersToJson(mcpServers));
     setMcpJsonError("");
     setMcpViewMode("json");
@@ -2281,7 +2297,10 @@ const Settings = ({
           </div>
         );
 
-      case "mcp":
+      case "mcp": {
+        const duplicateMcpServerNames = findDuplicateMcpServerNames(mcpServers);
+        const duplicateMcpServerNameSet = new Set(duplicateMcpServerNames);
+
         return (
           <div className="settings-list">
             <p className="settings-shortcut-hint">
@@ -2315,6 +2334,14 @@ const Settings = ({
                 </button>
               )}
             </div>
+
+            {mcpViewMode === "list" && duplicateMcpServerNames.length > 0 && (
+              <p className="api-runtime-status-message error" role="alert">
+                MCP server names must be unique before editing as JSON. Duplicate name
+                {duplicateMcpServerNames.length === 1 ? "" : "s"}:{" "}
+                {duplicateMcpServerNames.join(", ")}.
+              </p>
+            )}
 
             {mcpViewMode === "json" ? (
               <div className="mcp-json-editor">
@@ -2381,6 +2408,7 @@ const Settings = ({
               const isChecking = inspectState?.status === "checking";
               const isConnected = inspectState?.status === "ok";
               const hasError = inspectState?.status === "error";
+              const isDuplicateName = duplicateMcpServerNameSet.has(server.name.trim());
 
               return (
                 <div key={server.id} className="setting-item mcp-server-item">
@@ -2439,11 +2467,13 @@ const Settings = ({
 
                   <div className="mcp-grid">
                     <input
-                      className="setting-text-input"
+                      className={`setting-text-input ${isDuplicateName ? "mcp-name-input--error" : ""}`}
                       type="text"
                       value={server.name}
                       placeholder="Server name"
                       onChange={(e) => updateMcpServer(server.id, { name: e.target.value })}
+                      aria-invalid={isDuplicateName}
+                      aria-describedby={isDuplicateName ? `mcp-name-error-${server.id}` : undefined}
                     />
 
                     <input
@@ -2469,6 +2499,12 @@ const Settings = ({
                       spellCheck={false}
                     />
                   </div>
+
+                  {isDuplicateName && (
+                    <p id={`mcp-name-error-${server.id}`} className="mcp-name-error">
+                      Server names must be unique to export JSON.
+                    </p>
+                  )}
 
                   {inspectState?.message && (
                     <p
@@ -2511,6 +2547,7 @@ const Settings = ({
             )}
           </div>
         );
+      }
 
       default:
         return (
