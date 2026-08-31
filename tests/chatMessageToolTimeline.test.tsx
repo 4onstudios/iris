@@ -448,4 +448,29 @@ describe("ChatMessage tool activity timeline", () => {
     expect(srAlternative?.getAttribute("aria-live")).toBe("off");
   });
 
+  it("renders fenced code cards without nesting their div wrapper in a pre element", async () => {
+    await act(async () => {
+      renderChatMessage(root, {
+        children: "```ts\nconst answer = 42;\n```",
+      });
+
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector(".code-block-container")).not.toBeNull();
+    expect(container.querySelector("pre .code-block-container")).toBeNull();
+  });
+
+  it("renders inline code as inline text rather than a code card", async () => {
+    await act(async () => {
+      renderChatMessage(root, {
+        children: "The value is `block_ads`, not `sound`.",
+      });
+
+      await Promise.resolve();
+    });
+
+    expect(container.querySelectorAll(".code-block-container")).toHaveLength(0);
+    expect(container.querySelectorAll("p code")).toHaveLength(2);
+  });
 });
