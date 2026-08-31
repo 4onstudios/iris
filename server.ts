@@ -13,18 +13,22 @@ import { requireDesktopAuth } from "./api/agent";
 import { getBackendApiRouter } from "./api/backendService";
 import { hydrateDesktopApiKeys } from "./src/agent/acpRuntime";
 
-// Guard against unhandled errors crashing the whole sidecar process. Without
-// these, an uncaught exception or unhandled rejection anywhere in the async
-// agent/streaming pipeline (e.g. a provider error surfacing outside a
-// request's try/catch) terminates the Node process. The desktop app's
-// watchdog then force-restarts the sidecar on a fresh process, silently
-// dropping the in-memory conversation/session state mid-turn. Logging and
-// continuing keeps the server (and active sessions) alive.
+// Node explicitly documents that a process must not resume normal operation
+// after 'uncaughtException' — by the time it fires, shared server state
+// (open sockets, in-flight requests, timers, module-level singletons) can be
+// left inconsistent. Provider/streaming failures should be caught at their
+// own ownership boundary (e.g. within the request handler or agent run) so
+// the process never reaches this global handler in the first place. This
+// handler exists purely as a last-resort safety net: log synchronously, then
+// terminate so the desktop app's watchdog can restart a known-good process
+// instead of continuing to serve requests from a possibly-corrupted one.
 process.on("uncaughtException", (error) => {
-  console.error("[server] Uncaught exception (process kept alive):", error);
+  console.error("[server] Uncaught exception, terminating process:", error);
+  process.exit(1);
 });
 process.on("unhandledRejection", (reason) => {
-  console.error("[server] Unhandled rejection (process kept alive):", reason);
+  console.error("[server] Unhandled rejection, terminating process:", reason);
+  process.exit(1);
 });
 
 type DiffSessionHunkLineType = "context" | "added" | "removed" | "meta";
