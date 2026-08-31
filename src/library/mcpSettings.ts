@@ -138,6 +138,17 @@ export const sanitizeMcpServers = (
     .slice(0, maxServers);
 };
 
+export const findDuplicateMcpServerNames = (servers: McpServerConfig[]): string[] => {
+  const counts = new Map<string, number>();
+
+  for (const server of servers) {
+    const name = server.name.trim();
+    if (name) counts.set(name, (counts.get(name) || 0) + 1);
+  }
+
+  return [...counts].flatMap(([name, count]) => (count > 1 ? [name] : []));
+};
+
 export const toStableMcpFingerprint = (servers: McpServerConfig[]): string => {
   const normalized = servers
     .map((server) => ({
