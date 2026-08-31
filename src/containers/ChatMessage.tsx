@@ -198,7 +198,7 @@ type StreamingSentenceChunk = {
   settled: boolean;
 };
 
-export const isBlockCodePayload = (children: React.ReactNode): boolean =>
+const isBlockCodePayload = (children: React.ReactNode): boolean =>
   String(children).endsWith("\n");
 
 const splitStreamingSentenceChunks = (raw: string): StreamingSentenceChunk[] => {

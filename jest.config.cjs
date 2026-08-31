@@ -12,7 +12,6 @@ module.exports = {
   ],
   moduleNameMapper: {
     "\\.(css|less|scss|sass)$": "<rootDir>/tests/mocks/styleMock.ts",
-    "^react-markdown$": "<rootDir>/tests/mocks/react-markdown.tsx",
     "^remark-breaks$": "<rootDir>/tests/mocks/remark-plugin.ts",
     "^remark-gfm$": "<rootDir>/tests/mocks/remark-plugin.ts",
     "^shiki$": "<rootDir>/tests/mocks/shiki.ts",
