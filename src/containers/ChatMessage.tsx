@@ -1346,12 +1346,18 @@ const ChatMessageContent = ({
               remarkPlugins={[remarkGfm, remarkBreaks, remarkMath]}
               rehypePlugins={[rehypeKatex as any]}
               components={{
+                pre({ children }) {
+                  return <>{children}</>;
+                },
                 // Enhanced code block with file path detection
-                code({ inline, className, children, ...props }: any) {
+                code({ className, children, node, ...props }: any) {
                   const declaredLanguage = getLanguageFromClassName(className);
                   const codeString = String(children).replace(/\n$/, "");
+                  const isBlockCode =
+                    node?.position?.start.line !== undefined &&
+                    node.position.start.line !== node.position.end.line;
 
-                  if (!inline) {
+                  if (isBlockCode) {
                     // Try to extract file path from code
                     const fileInfo = extractFilePathFromCode(codeString);
                     const filePath =
@@ -1466,7 +1472,7 @@ const ChatMessageContent = ({
                   const filePathPattern =
                     /^[\w\-./]+\.(js|jsx|ts|tsx|py|java|swift|kt|go|rs|c|cpp|cs|rb|php|html|css|scss|json|yaml|yml|md|sql|sh)(?::L?\d+(?:-L?\d+)?)?$/;
 
-                  if (inline && filePathPattern.test(inlineCode)) {
+                  if (filePathPattern.test(inlineCode)) {
                     const [path, lineRange] = inlineCode.split(":");
                     return (
                       <span
