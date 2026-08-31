@@ -79,6 +79,35 @@ type UseChatConversationControllerResult = {
   handleQueuedPromptRemove: (index: number) => void;
 };
 
+export const registerActiveRunController = (
+  controllers: Map<string, AbortController>,
+  assistantMessageId: string,
+  controller: AbortController,
+): void => {
+  const previousController = controllers.get(assistantMessageId);
+  if (previousController && previousController !== controller) {
+    previousController.abort();
+  }
+  controllers.set(assistantMessageId, controller);
+};
+
+export const releaseActiveRunController = (
+  controllers: Map<string, AbortController>,
+  assistantMessageId: string,
+  controller: AbortController,
+): boolean => {
+  if (controllers.get(assistantMessageId) === controller) {
+    controllers.delete(assistantMessageId);
+  }
+  return controllers.size > 0;
+};
+
+export const abortActiveRunControllers = (
+  controllers: Map<string, AbortController>,
+): void => {
+  controllers.forEach((controller) => controller.abort());
+};
+
 const waitForCondition = (
   condition: () => boolean,
   timeout: number,
@@ -513,7 +542,7 @@ export const useChatConversationController = ({
   const [isGenerating, setIsGenerating] = useState(false);
   const [queuedPrompts, setQueuedPrompts] = useState<string[]>([]);
   const [activeQueuedPromptIndex, setActiveQueuedPromptIndex] = useState(0);
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const activeRunControllersRef = useRef<Map<string, AbortController>>(new Map());
 
   // currentFile / filesInContext change on every file click (auto-add to
   // context). They are only read at send time, so route them through refs —
@@ -553,7 +582,7 @@ export const useChatConversationController = ({
         return;
       }
 
-      if (isGenerating && !isRegeneration) {
+      if (activeRunControllersRef.current.size > 0 && !isRegeneration) {
         setQueuedPrompts((prev) => [...prev, normalizedMessage]);
         console.log("📬 Prompt queued while generating");
         console.groupEnd();
@@ -651,7 +680,11 @@ export const useChatConversationController = ({
       setIsGenerating(true);
 
       const abortController = new AbortController();
-      abortControllerRef.current = abortController;
+      registerActiveRunController(
+        activeRunControllersRef.current,
+        assistantMessageId,
+        abortController,
+      );
 
       try {
         if (shouldStageTurnStart) {
@@ -1200,8 +1233,13 @@ export const useChatConversationController = ({
         console.groupEnd();
       } finally {
         console.log("🏁 Cleaning up...");
-        setIsGenerating(false);
-        abortControllerRef.current = null;
+        setIsGenerating(
+          releaseActiveRunController(
+            activeRunControllersRef.current,
+            assistantMessageId,
+            abortController,
+          ),
+        );
         console.log("✅ Cleanup complete");
         console.groupEnd();
       }
@@ -1215,7 +1253,6 @@ export const useChatConversationController = ({
       consumeContextEntries,
       enabledSkillIds,
       filterUnseenConfirmations,
-      isGenerating,
       markConfirmationPending,
       markResolvedFromKeys,
       messagesRef,
@@ -1253,10 +1290,7 @@ export const useChatConversationController = ({
   }, [queuedPrompts]);
 
   const onStopGeneration = useCallback(() => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
-    }
+    abortActiveRunControllers(activeRunControllersRef.current);
   }, []);
 
   const handleQueuedPromptSelect = useCallback((index: number) => {

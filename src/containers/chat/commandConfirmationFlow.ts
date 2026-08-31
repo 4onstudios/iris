@@ -163,10 +163,16 @@ function clearAssistantPlaceholder(setMessages: SetMessagesFn, assistantMessageI
       }
 
       const messageText = typeof candidate.message === "string" ? candidate.message.trim() : "";
+      const hasRenderableProgress = [
+        candidate.toolResults,
+        candidate.thoughtSteps,
+        candidate.content,
+      ].some((value) => Array.isArray(value) && value.length > 0);
       return !(
         !candidate.isUserSubmitted &&
         candidate.isLoading === true &&
-        messageText.length === 0
+        messageText.length === 0 &&
+        !hasRenderableProgress
       );
     }),
   );

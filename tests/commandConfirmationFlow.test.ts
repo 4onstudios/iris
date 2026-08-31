@@ -157,4 +157,47 @@ describe("startSequentialCommandConfirmations", () => {
     expect(messages.some((message) => message.id === "addressed-assistant")).toBe(false);
     expect(messages.some((message) => message.id === "newer-assistant")).toBe(true);
   });
+
+  it("preserves an addressed turn with renderable SSE progress", () => {
+    const progressCases: Record<string, unknown>[] = [
+      { toolResults: [{ name: "runTerminalCommand", status: "pending_confirmation" }] },
+      { thoughtSteps: ["Preparing command"] },
+      { content: [{ kind: "tool-call", name: "runTerminalCommand" }] },
+    ];
+
+    for (const progress of progressCases) {
+      let messages: Record<string, unknown>[] = [
+        {
+          id: "addressed-assistant",
+          isUserSubmitted: false,
+          isLoading: true,
+          isStreaming: true,
+          message: "",
+          ...progress,
+        },
+      ];
+
+      startSequentialCommandConfirmations({
+        confirmationsToHandle: [
+          {
+            confirmationId: "conf-1",
+            command: "git status -sb",
+            toolName: "runTerminalCommand",
+            toolArgs: { command: "git status -sb" },
+          },
+        ],
+        assistantMessageId: "addressed-assistant",
+        setMessages: (updater) => {
+          messages = typeof updater === "function" ? updater(messages) : updater;
+        },
+        onSendMessage: async () => undefined,
+        markConfirmationPending: () => ["id:conf-1"],
+        markResolvedFromKeys: () => undefined,
+        saveTerminalAutoApproveRule: () => undefined,
+        executeCommandConfirmation: async () => ({ result: { success: true } }),
+      });
+
+      expect(messages).toContainEqual(expect.objectContaining({ id: "addressed-assistant" }));
+    }
+  });
 });
