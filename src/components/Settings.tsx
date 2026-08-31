@@ -1208,11 +1208,11 @@ const Settings = ({
       throw new Error("Expected an object with a top-level \"mcpServers\" key.");
     }
 
-    const existingByName = new Map(mcpServers.map((server) => [server.name, server]));
+    const existingByName = new Map(mcpServers.map((server) => [server.name?.trim(), server]));
 
     return Object.entries(rawServers as Record<string, unknown>).map(([name, value], index) => {
       const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
-      const existing = existingByName.get(name);
+      const existing = existingByName.get(name.trim());
       const sanitized = sanitizeMcpServer(
         {
           id: existing?.id,
@@ -2308,13 +2308,12 @@ const Settings = ({
             </p>
 
             <div className="api-keys-actions">
-              <div className="mcp-view-toggle" role="tablist" aria-label="MCP view mode">
+              <div className="mcp-view-toggle" role="group" aria-label="MCP view mode">
                 <button
                   type="button"
                   className={`mcp-view-toggle-btn ${mcpViewMode === "list" ? "active" : ""}`}
                   onClick={() => setMcpViewMode("list")}
-                  role="tab"
-                  aria-selected={mcpViewMode === "list"}
+                  aria-pressed={mcpViewMode === "list"}
                 >
                   List
                 </button>
@@ -2322,8 +2321,7 @@ const Settings = ({
                   type="button"
                   className={`mcp-view-toggle-btn ${mcpViewMode === "json" ? "active" : ""}`}
                   onClick={openMcpJsonView}
-                  role="tab"
-                  aria-selected={mcpViewMode === "json"}
+                  aria-pressed={mcpViewMode === "json"}
                 >
                   Edit as JSON
                 </button>
