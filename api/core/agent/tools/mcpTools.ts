@@ -1,6 +1,7 @@
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
 import Ajv from "ajv";
+import type { JSONSchema7 } from "json-schema";
 import os from "os";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
@@ -577,13 +578,28 @@ export const buildMcpTools = async (
         ? JSON.stringify(tool.inputSchema).slice(0, 800)
         : "{}";
 
+      // Expose the MCP server's declared JSON Schema directly to the model's
+      // function-calling API instead of an unconstrained passthrough object.
+      // Previously every MCP tool used `z.object({}).passthrough()`, so the
+      // model had no structured schema to call against and had to *guess*
+      // the parameter shape from a text blob in the description. That caused
+      // repeated invalid tool calls (caught by Ajv validation below) until
+      // the tool-call budget's repeated-call guard kicked in and forced an
+      // abrupt synthesis/response. Passing the real JSON Schema lets
+      // providers that support structured tool calling constrain arguments
+      // correctly on the first attempt.
+      const toolInputSchema =
+        tool.inputSchema && Object.keys(tool.inputSchema).length > 0
+          ? (tool.inputSchema as unknown as JSONSchema7)
+          : z.object({}).passthrough();
+
       registered[key] = createTool({
         id: key,
         description:
           `MCP tool from server '${server.name}' (${server.command}) named '${tool.name}'. ` +
           `Pass the tool arguments directly as fields in the input object and match the declared schema exactly.` +
           `\n\nDeclared input schema:\n${schemaPreview}`,
-        inputSchema: z.object({}).passthrough(),
+        inputSchema: toolInputSchema,
         execute: async (params: Record<string, unknown>) => {
           const input = params || {};
           const validationError = validateMcpToolInput(

@@ -73,6 +73,39 @@ describe("redactMultimodalPayloads", () => {
     expect(messages[0].content.parts[0].data).toBe(data);
   });
 
+  it("handles images nested inside tool-result output.value (e.g. MCP screenshot tool)", () => {
+    const data = "a".repeat(400_000);
+    const messages = [
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "call_1",
+            toolName: "mcp_blender_get_viewport_screenshot",
+            output: {
+              type: "content",
+              value: [
+                { type: "text", text: "Screenshot captured" },
+                { type: "media", data, mediaType: "image/png" },
+              ],
+            },
+          },
+        ],
+      },
+    ];
+
+    const restore = redactMultimodalPayloads(messages);
+
+    const value = (messages[0].content[0] as any).output.value;
+    expect(value[0]).toEqual({ type: "text", text: "Screenshot captured" });
+    expect(value[1].data).toBe("[multimodal image]");
+
+    restore();
+
+    expect(value[1].data).toBe(data);
+  });
+
   it("lets a large normalized image pass Mastra token limiting", async () => {
     const image = new URL("data:image/png;base64," + "a".repeat(400_000));
     const message = {
@@ -98,6 +131,71 @@ describe("redactMultimodalPayloads", () => {
 
     expect(removeByIds).not.toHaveBeenCalled();
     expect(message.content.parts[1].image).toBe(image);
+  });
+
+  it("permanently strips a top-level image part when the model does not support vision", async () => {
+    const image = new URL("data:image/png;base64," + "a".repeat(1_000));
+    const message = {
+      id: "message-1",
+      role: "user",
+      content: {
+        parts: [
+          { type: "text", text: "Describe this image" },
+          { type: "image", image, mediaType: "image/png" },
+        ],
+      },
+    };
+    const processor = new MultimodalTokenLimiterProcessor(1_000, false);
+
+    await processor.processInputStep({
+      messageList: {
+        get: { all: { db: () => [message] } },
+        getAllSystemMessages: () => [],
+        removeByIds: jest.fn(),
+      },
+    } as any);
+
+    expect(message.content.parts[1]).toEqual({
+      type: "text",
+      text: "[Image omitted: the selected model does not support image input]",
+    });
+  });
+
+  it("permanently strips an image nested in a tool-result output.value when the model does not support vision", async () => {
+    const message = {
+      id: "message-1",
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: "call_1",
+          toolName: "mcp_blender_get_viewport_screenshot",
+          output: {
+            type: "content",
+            value: [
+              { type: "text", text: "Screenshot captured" },
+              { type: "media", data: "a".repeat(1_000), mediaType: "image/png" },
+            ],
+          },
+        },
+      ],
+    };
+    const processor = new MultimodalTokenLimiterProcessor(1_000, false);
+
+    await processor.processInputStep({
+      messageList: {
+        get: { all: { db: () => [message] } },
+        getAllSystemMessages: () => [],
+        removeByIds: jest.fn(),
+      },
+    } as any);
+
+    const value = (message.content[0] as any).output.value;
+    expect(value[0]).toEqual({ type: "text", text: "Screenshot captured" });
+    expect(value[1]).toEqual({
+      type: "text",
+      text: "[Image omitted: the selected model does not support image input]",
+    });
   });
 
   it("falls back to compact latest messages when no messages fit budget", async () => {

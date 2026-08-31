@@ -13,6 +13,20 @@ import { requireDesktopAuth } from "./api/agent";
 import { getBackendApiRouter } from "./api/backendService";
 import { hydrateDesktopApiKeys } from "./src/agent/acpRuntime";
 
+// Guard against unhandled errors crashing the whole sidecar process. Without
+// these, an uncaught exception or unhandled rejection anywhere in the async
+// agent/streaming pipeline (e.g. a provider error surfacing outside a
+// request's try/catch) terminates the Node process. The desktop app's
+// watchdog then force-restarts the sidecar on a fresh process, silently
+// dropping the in-memory conversation/session state mid-turn. Logging and
+// continuing keeps the server (and active sessions) alive.
+process.on("uncaughtException", (error) => {
+  console.error("[server] Uncaught exception (process kept alive):", error);
+});
+process.on("unhandledRejection", (reason) => {
+  console.error("[server] Unhandled rejection (process kept alive):", reason);
+});
+
 type DiffSessionHunkLineType = "context" | "added" | "removed" | "meta";
 
 type GitDiffHunkPayload = {

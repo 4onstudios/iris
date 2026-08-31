@@ -131,6 +131,11 @@ const isImagePart = (part: MutableRecord): boolean => {
     return true;
   }
 
+  if (part.type === "media") {
+    const mediaType = typeof part.mediaType === "string" ? part.mediaType : "";
+    return mediaType.startsWith("image/");
+  }
+
   const mediaType =
     typeof part.mediaType === "string"
       ? part.mediaType
@@ -138,6 +143,27 @@ const isImagePart = (part: MutableRecord): boolean => {
         ? part.mimeType
         : "";
   return part.type === "file" && mediaType.startsWith("image/");
+};
+
+/**
+ * Tool-result parts nest their payload inside `output.value` (AI SDK v2
+ * `LanguageModelV2ToolResultOutput` with `type: 'content'`), e.g. an MCP
+ * screenshot tool returns `{ type: 'tool-result', output: { type: 'content',
+ * value: [{ type: 'media', data, mediaType }] } }`. Images here are *not*
+ * top-level content parts, so callers must also inspect this nested array to
+ * find/redact images embedded in tool results.
+ */
+const getToolResultOutputValueParts = (part: MutableRecord): MutableRecord[] => {
+  if (part.type !== "tool-result") {
+    return [];
+  }
+
+  const output = part.output;
+  if (!isRecord(output) || output.type !== "content" || !Array.isArray(output.value)) {
+    return [];
+  }
+
+  return output.value.filter(isRecord);
 };
 
 const redactPartPayload = (
@@ -168,10 +194,17 @@ export const redactMultimodalPayloads = (
     }
 
     for (const part of getMessageParts(message)) {
-      if (!isRecord(part) || !isImagePart(part)) {
+      if (!isRecord(part)) {
         continue;
       }
-      redactPartPayload(part, restorations);
+      if (isImagePart(part)) {
+        redactPartPayload(part, restorations);
+      }
+      for (const nested of getToolResultOutputValueParts(part)) {
+        if (isImagePart(nested)) {
+          redactPartPayload(nested, restorations);
+        }
+      }
     }
   }
 
@@ -182,9 +215,70 @@ export const redactMultimodalPayloads = (
   };
 };
 
+const IMAGE_UNSUPPORTED_PLACEHOLDER_TEXT =
+  "[Image omitted: the selected model does not support image input]";
+
+/**
+ * Permanently converts image content parts (e.g. tool-result screenshots or
+ * user-attached images) into a text placeholder. Used when the target model
+ * does not support image input, to avoid provider-level 400/404 errors such
+ * as OpenRouter's "No endpoints found that support image input".
+ */
+const stripUnsupportedImageParts = (messages: unknown[]): void => {
+  for (const message of messages) {
+    if (!isRecord(message)) {
+      continue;
+    }
+
+    const parts = getMessageParts(message);
+    if (parts.length === 0) {
+      continue;
+    }
+
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i];
+      if (!isRecord(part)) {
+        continue;
+      }
+
+      if (isImagePart(part)) {
+        parts[i] = { type: "text", text: IMAGE_UNSUPPORTED_PLACEHOLDER_TEXT };
+        continue;
+      }
+
+      // Tool-result parts carry images nested inside `output.value[]`; strip
+      // those in place so the surrounding tool-result part (and its other
+      // text entries) are preserved.
+      const nestedParts = getToolResultOutputValueParts(part);
+      if (nestedParts.length === 0) {
+        continue;
+      }
+
+      for (let j = 0; j < nestedParts.length; j += 1) {
+        if (isImagePart(nestedParts[j])) {
+          nestedParts[j] = { type: "text", text: IMAGE_UNSUPPORTED_PLACEHOLDER_TEXT };
+        }
+      }
+      (part.output as MutableRecord).value = nestedParts;
+    }
+  }
+};
+
 export class MultimodalTokenLimiterProcessor extends TokenLimiterProcessor {
+  private readonly supportsVision: boolean;
+
+  constructor(limit: number, supportsVision = true) {
+    super(limit);
+    this.supportsVision = supportsVision;
+  }
+
   override async processInputStep(args: ProcessInputStepArgs): Promise<void> {
     const messages = args.messageList.get.all.db();
+
+    if (!this.supportsVision) {
+      stripUnsupportedImageParts(messages);
+    }
+
     const restore = redactMultimodalPayloads(messages);
 
     try {

@@ -79,6 +79,28 @@ const inferModelLimitByPattern = (modelId: string): number | null => {
   return null;
 };
 
+// Models known to reject image content parts at the provider/endpoint level.
+// Kept as a denylist because most modern flagship models (Gemini, GPT-4o/5,
+// Claude) support vision; only a handful of fast/text-only coding models
+// (DeepSeek, GLM, Kimi, Qwen, Mistral small variants) currently do not.
+const TEXT_ONLY_MODEL_SUBSTRINGS = [
+  "deepseek",
+  "glm",
+  "kimi",
+  "qwen",
+  "mistral",
+  "minimax",
+  "laguna",
+  "codestral",
+];
+
+export const resolveModelSupportsVision = (modelId: string): boolean => {
+  const normalized = (modelId || "").trim().toLowerCase();
+  if (!normalized) return false;
+
+  return !TEXT_ONLY_MODEL_SUBSTRINGS.some((needle) => normalized.includes(needle));
+};
+
 export const resolveModelInputTokenLimit = (
   modelId: string,
   fallback = 64_000,
