@@ -80,25 +80,46 @@ const inferModelLimitByPattern = (modelId: string): number | null => {
 };
 
 // Models known to reject image content parts at the provider/endpoint level.
-// Kept as a denylist because most modern flagship models (Gemini, GPT-4o/5,
-// Claude) support vision; only a handful of fast/text-only coding models
-// (DeepSeek, GLM, Kimi, Qwen, Mistral small variants) currently do not.
-const TEXT_ONLY_MODEL_SUBSTRINGS = [
-  "deepseek",
-  "glm",
-  "kimi",
-  "qwen",
-  "mistral",
-  "minimax",
-  "laguna",
-  "codestral",
-];
+// This is intentionally an *exact-match* denylist (not a family/substring
+// match): several models within these families — e.g. `kimi-k2.5` (see
+// MODEL_INPUT_TOKEN_LIMITS above, which lists it as a supported model) and
+// Qwen "VL" variants — do support image input, so matching on "kimi" or
+// "qwen" alone would silently strip valid images from those requests.
+const TEXT_ONLY_MODEL_IDS = new Set([
+  "openrouter/deepseek/deepseek-chat",
+  "openrouter/deepseek/deepseek-v4-flash",
+  "openrouter/z-ai/glm-5.2",
+  "openrouter/z-ai/glm-4.5-air:free",
+  "openrouter/minimax/minimax-m3",
+  "openrouter/poolside/laguna-xs.2:free",
+  "huggingface/moonshotai/Kimi-K2.7-Code:fastest",
+  "huggingface/Qwen/Qwen3-235B-A22B:fastest",
+  "huggingface/deepseek-ai/DeepSeek-V3-0324:fastest",
+  "huggingface/mistralai/Mistral-Small-3.2-24B-Instruct-2506:fastest",
+]);
+
+// Substrings that, when present, indicate a model is a vision-capable
+// variant even if its family (e.g. "kimi", "qwen") would otherwise be
+// treated as text-only by pattern inference below.
+const VISION_VARIANT_SUBSTRINGS = ["-vl", "vl-", "vl:", "vision", "-vlm", "image"];
+
+// Family substrings used only as a fallback heuristic for models that are
+// *not* covered by an explicit entry above or below. Kept narrow (fast/small
+// text-only coding models) since most flagship models (Gemini, GPT-4o/5,
+// Claude) support vision.
+const TEXT_ONLY_FAMILY_SUBSTRINGS = ["deepseek", "glm", "codestral"];
 
 export const resolveModelSupportsVision = (modelId: string): boolean => {
   const normalized = (modelId || "").trim().toLowerCase();
   if (!normalized) return false;
 
-  return !TEXT_ONLY_MODEL_SUBSTRINGS.some((needle) => normalized.includes(needle));
+  if (TEXT_ONLY_MODEL_IDS.has((modelId || "").trim())) return false;
+
+  if (VISION_VARIANT_SUBSTRINGS.some((needle) => normalized.includes(needle))) {
+    return true;
+  }
+
+  return !TEXT_ONLY_FAMILY_SUBSTRINGS.some((needle) => normalized.includes(needle));
 };
 
 export const resolveModelInputTokenLimit = (
