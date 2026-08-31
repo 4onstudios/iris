@@ -1,5 +1,8 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import Database from "@tauri-apps/plugin-sql";
+import MonacoEditor from "@monaco-editor/react";
+import type { Monaco } from "@monaco-editor/react";
+import type * as MonacoType from "monaco-editor";
 import { Edit, AiAgent, Close, Lightbulb, Key } from "./icons";
 import {
   APP_UI_ZOOM_CONFIG,
@@ -31,8 +34,11 @@ import {
   MCP_SERVERS_STORAGE_KEY,
   loadMcpServersFromStorage,
   saveMcpServersToStorage,
+  sanitizeMcpServer,
   type McpServerConfig,
 } from "../library/mcpSettings";
+import { defineMonacoThemes, getThemeName } from "../library/monacoTheme";
+import { MONACO_LOADING_SPINNER } from "./MonacoTabEditor";
 import { clearLocalChatSessionStorage } from "../library/chatSessionStore";
 import {
   parseTerminalAutoApproveRulesJson,
@@ -939,6 +945,11 @@ const Settings = ({
   const [newMcpType, setNewMcpType] = useState<McpServerType>("command");
   const [newMcpCommand, setNewMcpCommand] = useState("");
   const mcpCommandInputRefs = React.useRef<Record<string, HTMLInputElement | null>>({});
+  const [mcpViewMode, setMcpViewMode] = useState<"list" | "json">("list");
+  const [mcpJsonDraft, setMcpJsonDraft] = useState("");
+  const [mcpJsonError, setMcpJsonError] = useState("");
+  const mcpJsonFormatTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mcpJsonEditorRef = React.useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
 
   const refreshBackendKeyStatus = async ({
     resyncBeforeFetch = false,
@@ -1164,6 +1175,121 @@ const Settings = ({
       args: tokens.slice(1),
     });
   };
+
+  // Converts internal server list to the standard Claude-Desktop-style
+  // { "mcpServers": { "<name>": { "command", "args", "env" } } } JSON shape,
+  // used for both the "Edit as JSON" textarea and Developer → Edit Config.
+  const mcpServersToJson = (servers: McpServerConfig[]): string => {
+    const entries: Record<string, { command: string; args: string[]; env?: Record<string, string>; enabled?: boolean }> = {};
+    for (const server of servers) {
+      const key = server.name?.trim() || server.id;
+      entries[key] = {
+        command: server.command,
+        args: server.args,
+        ...(Object.keys(server.env).length > 0 ? { env: server.env } : {}),
+        ...(server.enabled ? {} : { enabled: false }),
+      };
+    }
+    return JSON.stringify({ mcpServers: entries }, null, 2);
+  };
+
+  const jsonToMcpServers = (json: string): McpServerConfig[] => {
+    const parsed = JSON.parse(json);
+    const rawServers = parsed?.mcpServers;
+    if (!rawServers || typeof rawServers !== "object" || Array.isArray(rawServers)) {
+      throw new Error("Expected an object with a top-level \"mcpServers\" key.");
+    }
+
+    const existingByName = new Map(mcpServers.map((server) => [server.name, server]));
+
+    return Object.entries(rawServers as Record<string, unknown>).map(([name, value], index) => {
+      const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+      const existing = existingByName.get(name);
+      const sanitized = sanitizeMcpServer(
+        {
+          id: existing?.id,
+          name,
+          command: raw.command,
+          args: raw.args,
+          env: raw.env,
+          enabled: raw.enabled,
+        },
+        index,
+      );
+      if (!sanitized) {
+        throw new Error(`Server "${name}" is missing a valid "command".`);
+      }
+      return sanitized;
+    });
+  };
+
+  const openMcpJsonView = () => {
+    setMcpJsonDraft(mcpServersToJson(mcpServers));
+    setMcpJsonError("");
+    setMcpViewMode("json");
+  };
+
+  const applyMcpJsonDraft = () => {
+    try {
+      const nextServers = jsonToMcpServers(mcpJsonDraft);
+      persistMcpServers(nextServers);
+      setMcpJsonError("");
+      setMcpViewMode("list");
+    } catch (error) {
+      setMcpJsonError((error as Error).message || "Invalid JSON.");
+    }
+  };
+
+  // Pretty-prints the given JSON text; returns null (and sets the error
+  // state) if it isn't valid JSON yet, e.g. while the user is mid-edit.
+  const formatJsonString = (raw: string): string | null => {
+    try {
+      const parsed = JSON.parse(raw);
+      setMcpJsonError("");
+      return JSON.stringify(parsed, null, 2);
+    } catch (error) {
+      setMcpJsonError((error as Error).message || "Invalid JSON.");
+      return null;
+    }
+  };
+
+  const formatMcpJsonDraft = () => {
+    const formatted = formatJsonString(mcpJsonDraft);
+    if (formatted !== null) setMcpJsonDraft(formatted);
+  };
+
+  // Auto-formats the JSON editor after 3 minutes of inactivity, mirroring a
+  // debounced-format UX (Monaco already gives us live syntax/schema
+  // validation via error markers while typing).
+  const MCP_JSON_AUTO_FORMAT_DELAY_MS = 3 * 60 * 1000;
+
+  const handleMcpJsonChange = (value: string | undefined) => {
+    const nextValue = value ?? "";
+    setMcpJsonDraft(nextValue);
+
+    if (mcpJsonFormatTimerRef.current) clearTimeout(mcpJsonFormatTimerRef.current);
+    mcpJsonFormatTimerRef.current = setTimeout(() => {
+      const formatted = formatJsonString(nextValue);
+      if (formatted !== null && formatted !== nextValue) {
+        setMcpJsonDraft(formatted);
+      }
+    }, MCP_JSON_AUTO_FORMAT_DELAY_MS);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (mcpJsonFormatTimerRef.current) clearTimeout(mcpJsonFormatTimerRef.current);
+    };
+  }, []);
+
+  const handleMcpJsonEditorMount = useCallback(
+    (editor: MonacoType.editor.IStandaloneCodeEditor, monacoNs: Monaco) => {
+      mcpJsonEditorRef.current = editor;
+      defineMonacoThemes(monacoNs);
+      monacoNs.editor.setTheme(getThemeName("iris", mode));
+    },
+    [mode],
+  );
 
   const inspectMcpServer = async (server: McpServerConfig) => {
     if (!isTauri()) return;
@@ -2163,11 +2289,88 @@ const Settings = ({
             </p>
 
             <div className="api-keys-actions">
-              <button className="api-keys-save-btn" type="button" onClick={openAddMcpDialog}>
-                Add MCP Server
-              </button>
+              <div className="mcp-view-toggle" role="tablist" aria-label="MCP view mode">
+                <button
+                  type="button"
+                  className={`mcp-view-toggle-btn ${mcpViewMode === "list" ? "active" : ""}`}
+                  onClick={() => setMcpViewMode("list")}
+                  role="tab"
+                  aria-selected={mcpViewMode === "list"}
+                >
+                  List
+                </button>
+                <button
+                  type="button"
+                  className={`mcp-view-toggle-btn ${mcpViewMode === "json" ? "active" : ""}`}
+                  onClick={openMcpJsonView}
+                  role="tab"
+                  aria-selected={mcpViewMode === "json"}
+                >
+                  Edit as JSON
+                </button>
+              </div>
+              {mcpViewMode === "list" && (
+                <button className="api-keys-save-btn" type="button" onClick={openAddMcpDialog}>
+                  Add MCP Server
+                </button>
+              )}
             </div>
 
+            {mcpViewMode === "json" ? (
+              <div className="mcp-json-editor">
+                <p className="setting-description">
+                  Paste or edit a standard MCP config, e.g. the same{" "}
+                  <code>{"{ \"mcpServers\": { ... } }"}</code> format used by Claude Desktop / VS
+                  Code (Developer → Edit Config). Saving here replaces your current MCP server
+                  list.
+                </p>
+                <MonacoEditor
+                  height={360}
+                  language="json"
+                  theme={getThemeName("iris", mode)}
+                  value={mcpJsonDraft}
+                  onChange={handleMcpJsonChange}
+                  onMount={handleMcpJsonEditorMount}
+                  className="mcp-json-monaco"
+                  options={{
+                    minimap: { enabled: false },
+                    fontSize: 13,
+                    tabSize: 2,
+                    insertSpaces: true,
+                    scrollBeyondLastLine: false,
+                    wordWrap: "on",
+                    formatOnPaste: true,
+                    lineNumbers: "off",
+                  }}
+                  loading={MONACO_LOADING_SPINNER}
+                />
+                {mcpJsonError && <p className="api-runtime-status-message error">{mcpJsonError}</p>}
+                <div className="mcp-dialog-actions">
+                  <button
+                    className="api-keys-test-btn"
+                    type="button"
+                    onClick={formatMcpJsonDraft}
+                    disabled={!mcpJsonDraft.trim()}
+                  >
+                    Format JSON
+                  </button>
+                  <button
+                    className="settings-danger-btn"
+                    type="button"
+                    onClick={() => {
+                      setMcpViewMode("list");
+                      setMcpJsonError("");
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button className="api-keys-save-btn" type="button" onClick={applyMcpJsonDraft}>
+                    Save JSON
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
             {mcpServers.length === 0 && (
               <div className="settings-empty-state">No MCP servers configured yet.</div>
             )}
@@ -2304,6 +2507,8 @@ const Settings = ({
                 </div>
               );
             })}
+              </>
+            )}
           </div>
         );
 
