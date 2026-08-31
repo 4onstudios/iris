@@ -5,15 +5,15 @@ type AssistantPatch = Partial<AnyRecord>;
 export const patchAssistantMessage = <T extends AnyRecord>(
   messages: T[],
   patch: AssistantPatch,
-  continuationMessageId?: string | null,
+  assistantMessageId?: string | null,
 ): T[] => {
   if (!Array.isArray(messages)) {
     return messages;
   }
 
-  if (continuationMessageId) {
+  if (assistantMessageId) {
     return messages.map((msg) =>
-      msg.id === continuationMessageId
+      msg.id === assistantMessageId
         ? {
             ...msg,
             ...patch,
@@ -44,18 +44,23 @@ export const mergeToolResultsIntoLastAssistantMessage = <T extends AnyRecord>(
   messages: T[],
   executedToolResults: ChatToolResult[],
   normalizeAndDedupeToolResults: (toolResults: unknown) => ChatToolResult[],
+  assistantMessageId?: string | null,
 ): T[] => {
-  const updated = [...messages];
-  const lastIdx = updated.length - 1;
-  if (lastIdx >= 0 && !updated[lastIdx].isUserSubmitted) {
+  const assistantIndex = assistantMessageId
+    ? messages.findIndex((message) => message.id === assistantMessageId)
+    : messages.length - 1;
+
+  if (assistantIndex >= 0 && !messages[assistantIndex].isUserSubmitted) {
+    const updated = [...messages];
     const newToolResults = normalizeAndDedupeToolResults([
-      ...((updated[lastIdx].toolResults as ChatToolResult[] | undefined) || []),
+      ...((updated[assistantIndex].toolResults as ChatToolResult[] | undefined) || []),
       ...executedToolResults,
     ]);
-    updated[lastIdx] = {
-      ...updated[lastIdx],
+    updated[assistantIndex] = {
+      ...updated[assistantIndex],
       toolResults: newToolResults,
     };
+    return updated;
   }
-  return updated;
+  return messages;
 };

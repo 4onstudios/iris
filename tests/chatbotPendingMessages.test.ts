@@ -68,6 +68,7 @@ describe("buildPendingMessages — stale-loading guard", () => {
   const baseArgs = {
     isRegeneration: false,
     continuationMessageId: null,
+    assistantMessageId: "new-assistant",
     preserveLastMessage: false,
     hasIncomingToolResults: false,
     normalizedMessage: "new question",
@@ -156,6 +157,7 @@ describe("buildPendingMessages — stale-loading guard", () => {
       baseMessages,
       isRegeneration: true,
       continuationMessageId: "missing-continuation-id",
+      assistantMessageId: "missing-continuation-id",
       preserveLastMessage: true,
       hasIncomingToolResults: false,
       normalizedMessage: "ignored",
@@ -174,6 +176,68 @@ describe("buildPendingMessages — stale-loading guard", () => {
       isUserSubmitted: false,
       isComplete: false,
       isLoading: true,
+    });
+  });
+
+  it("reuses the preallocated assistant id across pending-message builds", () => {
+    const args = {
+      baseMessages: [
+        { id: "u1", message: "prompt", isUserSubmitted: true, isComplete: true },
+        { id: "a1", message: "answer", isUserSubmitted: false, isComplete: true },
+      ],
+      isRegeneration: true,
+      continuationMessageId: null,
+      assistantMessageId: "preallocated-assistant",
+      preserveLastMessage: false,
+      hasIncomingToolResults: false,
+      normalizedMessage: "prompt",
+      selectedModel: "gpt-4o",
+    };
+
+    const staged = buildPendingMessages(args);
+    const fallback = buildPendingMessages(args);
+
+    expect(staged[staged.length - 1].id).toBe("preallocated-assistant");
+    expect(fallback[fallback.length - 1].id).toBe("preallocated-assistant");
+  });
+
+  it("preserves newer active turns when reopening an addressed continuation", () => {
+    const result = buildPendingMessages({
+      baseMessages: [
+        {
+          id: "addressed-assistant",
+          message: "partial",
+          isUserSubmitted: false,
+          isLoading: true,
+          isStreaming: true,
+        },
+        {
+          id: "newer-assistant",
+          message: "newer partial",
+          isUserSubmitted: false,
+          isLoading: true,
+          isStreaming: true,
+        },
+      ],
+      isRegeneration: true,
+      continuationMessageId: "addressed-assistant",
+      assistantMessageId: "addressed-assistant",
+      preserveLastMessage: true,
+      hasIncomingToolResults: false,
+      normalizedMessage: "ignored",
+      selectedModel: "gpt-4o",
+    });
+
+    expect(result[0]).toMatchObject({
+      id: "addressed-assistant",
+      isLoading: true,
+      isStreaming: true,
+      isComplete: false,
+    });
+    expect(result[1]).toMatchObject({
+      id: "newer-assistant",
+      isLoading: true,
+      isStreaming: true,
     });
   });
 });

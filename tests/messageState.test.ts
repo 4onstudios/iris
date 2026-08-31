@@ -67,4 +67,50 @@ describe("messageState", () => {
       ],
     });
   });
+
+  it("merges tool results into the addressed assistant turn", () => {
+    const result = mergeToolResultsIntoLastAssistantMessage(
+      [
+        { id: "assistant-1", isUserSubmitted: false, toolResults: [] },
+        { id: "assistant-2", isUserSubmitted: false, toolResults: [] },
+      ],
+      [
+        {
+          name: "readFile",
+          args: { filePath: "README.md" },
+          status: "completed",
+          result: { success: true },
+        },
+      ],
+      normalizeAndDedupeToolResults,
+      "assistant-1",
+    );
+
+    expect(result[0].toolResults).toHaveLength(1);
+    expect(result[1].toolResults).toEqual([]);
+  });
+
+  it("does not merge into a newer turn when the addressed turn is missing", () => {
+    const messages = [
+      { id: "assistant-1", isUserSubmitted: false, toolResults: [] },
+      { id: "assistant-2", isUserSubmitted: false, toolResults: [] },
+    ];
+    const result = mergeToolResultsIntoLastAssistantMessage(
+      messages,
+      [
+        {
+          name: "readFile",
+          args: { filePath: "README.md" },
+          status: "completed",
+          result: { success: true },
+        },
+      ],
+      normalizeAndDedupeToolResults,
+      "trimmed-assistant",
+    );
+
+    expect(result).toBe(messages);
+    expect(result[0].toolResults).toEqual([]);
+    expect(result[1].toolResults).toEqual([]);
+  });
 });

@@ -1,5 +1,9 @@
 #!/usr/bin/env sh
 
+# Git hooks run with a minimal PATH that often excludes Homebrew's Node location.
+PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH
+
 if [ -f scripts/precommit-check-temp-artifacts.mjs ]; then
 	node scripts/precommit-check-temp-artifacts.mjs
 fi

@@ -160,6 +160,47 @@ describe("orchestrateAgentSseStream", () => {
     }
   });
 
+  it("renders stream progress into the addressed assistant turn", async () => {
+    const messages: Array<Record<string, unknown>> = [
+      {
+        id: "assistant-1",
+        isUserSubmitted: false,
+        isComplete: false,
+        isLoading: true,
+        isStreaming: true,
+        message: "",
+        thoughtSteps: [],
+        toolResults: [],
+      },
+      {
+        id: "assistant-2",
+        isUserSubmitted: false,
+        isComplete: false,
+        isLoading: true,
+        isStreaming: true,
+        message: "",
+        thoughtSteps: [],
+        toolResults: [],
+      },
+    ];
+    const response = createMockSseResponse([
+      'event: text_delta\ndata: {"text":"First turn response"}\n\n',
+      'event: done\ndata: {"success":true,"response":"First turn response"}\n\n',
+    ]);
+
+    await orchestrateAgentSseStream({
+      agentResponse: response,
+      assistantMessageId: "assistant-1",
+      setMessages: (updater) => {
+        const next = typeof updater === "function" ? updater(messages) : updater;
+        messages.splice(0, messages.length, ...next);
+      },
+    });
+
+    expect(messages[0].message).toBe("First turn response");
+    expect(messages[1].message).toBe("");
+  });
+
   it("does not infer partial recovery when stream ends without recoverable data", async () => {
     const messages: Array<Record<string, unknown>> = [
       { isUserSubmitted: false, message: "", toolResults: [] },

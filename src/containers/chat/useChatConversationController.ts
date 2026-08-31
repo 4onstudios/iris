@@ -79,6 +79,35 @@ type UseChatConversationControllerResult = {
   handleQueuedPromptRemove: (index: number) => void;
 };
 
+export const registerActiveRunController = (
+  controllers: Map<string, AbortController>,
+  assistantMessageId: string,
+  controller: AbortController,
+): void => {
+  const previousController = controllers.get(assistantMessageId);
+  if (previousController && previousController !== controller) {
+    previousController.abort();
+  }
+  controllers.set(assistantMessageId, controller);
+};
+
+export const releaseActiveRunController = (
+  controllers: Map<string, AbortController>,
+  assistantMessageId: string,
+  controller: AbortController,
+): boolean => {
+  if (controllers.get(assistantMessageId) === controller) {
+    controllers.delete(assistantMessageId);
+  }
+  return controllers.size > 0;
+};
+
+export const abortActiveRunControllers = (
+  controllers: Map<string, AbortController>,
+): void => {
+  controllers.forEach((controller) => controller.abort());
+};
+
 const waitForCondition = (
   condition: () => boolean,
   timeout: number,
@@ -381,6 +410,7 @@ export const buildPendingMessages = ({
   baseMessages,
   isRegeneration,
   continuationMessageId,
+  assistantMessageId,
   preserveLastMessage,
   hasIncomingToolResults,
   normalizedMessage,
@@ -390,13 +420,20 @@ export const buildPendingMessages = ({
   baseMessages: ChatMessagePayload[];
   isRegeneration: boolean;
   continuationMessageId: string | null;
+  assistantMessageId: string;
   preserveLastMessage: boolean;
   hasIncomingToolResults: boolean;
   normalizedMessage: string;
   selectedModel: string;
   contextAttachments?: ContextMessageAttachment[];
 }): ChatMessagePayload[] => {
-  const sanitizedBase = clampStalePendingMessages(baseMessages);
+  const sanitizedBase = isRegeneration
+    ? baseMessages.map((message) =>
+        message.id === assistantMessageId && (message.isLoading || message.isStreaming)
+          ? { ...message, isLoading: false, isStreaming: false, isComplete: true }
+          : message,
+      )
+    : clampStalePendingMessages(baseMessages);
   return isRegeneration
     ? continuationMessageId
       ? (() => {
@@ -443,7 +480,7 @@ export const buildPendingMessages = ({
             ? sanitizedBase
             : sanitizedBase.slice(0, sanitizedBase.length - 1)),
           {
-            id: createMessageId("assistant"),
+            id: assistantMessageId,
             message: "",
             modelId: selectedModel,
             isUserSubmitted: false,
@@ -466,7 +503,7 @@ export const buildPendingMessages = ({
             ]
           : []),
         {
-          id: createMessageId("assistant"),
+          id: assistantMessageId,
           message: "",
           content: [],
           modelId: selectedModel,
@@ -505,7 +542,7 @@ export const useChatConversationController = ({
   const [isGenerating, setIsGenerating] = useState(false);
   const [queuedPrompts, setQueuedPrompts] = useState<string[]>([]);
   const [activeQueuedPromptIndex, setActiveQueuedPromptIndex] = useState(0);
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const activeRunControllersRef = useRef<Map<string, AbortController>>(new Map());
 
   // currentFile / filesInContext change on every file click (auto-add to
   // context). They are only read at send time, so route them through refs —
@@ -545,7 +582,7 @@ export const useChatConversationController = ({
         return;
       }
 
-      if (isGenerating && !isRegeneration) {
+      if (activeRunControllersRef.current.size > 0 && !isRegeneration) {
         setQueuedPrompts((prev) => [...prev, normalizedMessage]);
         console.log("📬 Prompt queued while generating");
         console.groupEnd();
@@ -577,6 +614,7 @@ export const useChatConversationController = ({
         typeof options?.continuationMessageId === "string" && options.continuationMessageId.length > 0
           ? options.continuationMessageId
           : null;
+      const assistantMessageId = continuationMessageId || createMessageId("assistant");
 
       const imageContextFiles =
         !isRegeneration && !hasIncomingToolResults
@@ -609,6 +647,7 @@ export const useChatConversationController = ({
           baseMessages: prev,
           isRegeneration,
           continuationMessageId,
+          assistantMessageId,
           preserveLastMessage,
           hasIncomingToolResults,
           normalizedMessage,
@@ -625,13 +664,13 @@ export const useChatConversationController = ({
               baseMessages: messagesRef.current,
               isRegeneration,
               continuationMessageId,
+              assistantMessageId,
               preserveLastMessage,
               hasIncomingToolResults,
               normalizedMessage,
               selectedModel,
               contextAttachments: contextAttachments.length > 0 ? contextAttachments : undefined,
             });
-
       if (consumedContextEntryIds.length > 0) {
         consumeContextEntries?.(consumedContextEntryIds);
       }
@@ -641,7 +680,11 @@ export const useChatConversationController = ({
       setIsGenerating(true);
 
       const abortController = new AbortController();
-      abortControllerRef.current = abortController;
+      registerActiveRunController(
+        activeRunControllersRef.current,
+        assistantMessageId,
+        abortController,
+      );
 
       try {
         if (shouldStageTurnStart) {
@@ -989,6 +1032,7 @@ export const useChatConversationController = ({
           completionTracker: new CompletionTracker(),
           onSendMessage,
           newMessages,
+          assistantMessageId,
           pendingKeepUndoResumeRef,
           terminalRef,
           onOpenTerminal,
@@ -1048,12 +1092,12 @@ export const useChatConversationController = ({
           const confirmationId = `question-confirm-${Date.now()}`;
 
           setMessages((prev: ChatMessagePayload[]) => {
-            const withoutLoading = prev.filter(
-              (msg: ChatMessagePayload) => !(msg.isLoading && !msg.isUserSubmitted),
+            const withoutAddressedAssistant = prev.filter(
+              (msg: ChatMessagePayload) => msg.id !== assistantMessageId,
             );
 
             return [
-              ...withoutLoading,
+              ...withoutAddressedAssistant,
               {
                 id: confirmationId,
                 type: "command_confirmation",
@@ -1134,7 +1178,7 @@ export const useChatConversationController = ({
                 ...(stopReason ? { stopReason } : {}),
                 ...(streamRecovery ? { streamRecovery } : {}),
               },
-              continuationMessageId,
+              assistantMessageId,
             ),
           );
         } else {
@@ -1158,7 +1202,7 @@ export const useChatConversationController = ({
                 isLoading: false,
                 isStreaming: false,
               },
-              continuationMessageId,
+              assistantMessageId,
             ),
           );
         } else {
@@ -1182,15 +1226,20 @@ export const useChatConversationController = ({
                 isLoading: false,
                 isStreaming: false,
               },
-              continuationMessageId,
+              assistantMessageId,
             ),
           );
         }
         console.groupEnd();
       } finally {
         console.log("🏁 Cleaning up...");
-        setIsGenerating(false);
-        abortControllerRef.current = null;
+        setIsGenerating(
+          releaseActiveRunController(
+            activeRunControllersRef.current,
+            assistantMessageId,
+            abortController,
+          ),
+        );
         console.log("✅ Cleanup complete");
         console.groupEnd();
       }
@@ -1204,7 +1253,6 @@ export const useChatConversationController = ({
       consumeContextEntries,
       enabledSkillIds,
       filterUnseenConfirmations,
-      isGenerating,
       markConfirmationPending,
       markResolvedFromKeys,
       messagesRef,
@@ -1242,10 +1290,7 @@ export const useChatConversationController = ({
   }, [queuedPrompts]);
 
   const onStopGeneration = useCallback(() => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
-    }
+    abortActiveRunControllers(activeRunControllersRef.current);
   }, []);
 
   const handleQueuedPromptSelect = useCallback((index: number) => {
