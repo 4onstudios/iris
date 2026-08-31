@@ -448,4 +448,30 @@ describe("ChatMessage tool activity timeline", () => {
     expect(srAlternative?.getAttribute("aria-live")).toBe("off");
   });
 
+  it("keeps multiline inline code inline", async () => {
+    await act(async () => {
+      renderChatMessage(root, {
+        children: "The value is `foo\nbar`.",
+      });
+
+      await Promise.resolve();
+    });
+
+    expect(container.querySelectorAll(".code-block-container")).toHaveLength(0);
+    expect(container.querySelector("p code")?.textContent).toBe("foo bar");
+  });
+
+  it("renders a one-line indented code block as a code card", async () => {
+    await act(async () => {
+      renderChatMessage(root, {
+        children: "    foo",
+      });
+
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector(".code-block-container")).not.toBeNull();
+    expect(container.querySelector("pre .code-block-container")).toBeNull();
+  });
+
 });

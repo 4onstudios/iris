@@ -198,6 +198,9 @@ type StreamingSentenceChunk = {
   settled: boolean;
 };
 
+const isBlockCodePayload = (children: React.ReactNode): boolean =>
+  String(children).endsWith("\n");
+
 const splitStreamingSentenceChunks = (raw: string): StreamingSentenceChunk[] => {
   if (typeof raw !== "string" || raw.length === 0) {
     return [];
@@ -1346,12 +1349,16 @@ const ChatMessageContent = ({
               remarkPlugins={[remarkGfm, remarkBreaks, remarkMath]}
               rehypePlugins={[rehypeKatex as any]}
               components={{
+                pre({ children }) {
+                  return <>{children}</>;
+                },
                 // Enhanced code block with file path detection
-                code({ inline, className, children, ...props }: any) {
+                code({ className, children, ...props }: any) {
                   const declaredLanguage = getLanguageFromClassName(className);
                   const codeString = String(children).replace(/\n$/, "");
+                  const isBlockCode = isBlockCodePayload(children);
 
-                  if (!inline) {
+                  if (isBlockCode) {
                     // Try to extract file path from code
                     const fileInfo = extractFilePathFromCode(codeString);
                     const filePath =
@@ -1466,7 +1473,7 @@ const ChatMessageContent = ({
                   const filePathPattern =
                     /^[\w\-./]+\.(js|jsx|ts|tsx|py|java|swift|kt|go|rs|c|cpp|cs|rb|php|html|css|scss|json|yaml|yml|md|sql|sh)(?::L?\d+(?:-L?\d+)?)?$/;
 
-                  if (inline && filePathPattern.test(inlineCode)) {
+                  if (filePathPattern.test(inlineCode)) {
                     const [path, lineRange] = inlineCode.split(":");
                     return (
                       <span
