@@ -1542,8 +1542,15 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
         return await isRunCancellationRequested(resolvedRunId);
       } catch (error) {
         const err = error as Error;
-        console.warn("[agent] Failed to read run cancellation state:", err.message);
-        throw err;
+        // Fail-closed: if we can't confirm the cancellation state, treat the
+        // run as cancelled rather than letting it continue (fail-open) or
+        // throwing (which would abort the whole in-flight stream/response
+        // with an unhandled 500 on every per-chunk check).
+        console.warn(
+          "[agent] Failed to read run cancellation state, treating run as cancelled:",
+          err.message,
+        );
+        return true;
       }
     };
 
