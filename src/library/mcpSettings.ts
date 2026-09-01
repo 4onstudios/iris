@@ -32,13 +32,14 @@ const splitCommandString = (value: string): string[] => {
   return parts;
 };
 
-const normalizeCommandAndArgs = (
+export const normalizeMcpServerCommandLine = (
   command: string,
   args: string[],
 ): { command: string; args: string[] } => {
-  const tokens = splitCommandString(command);
+  const normalizedCommand = command.trim();
+  const tokens = splitCommandString(normalizedCommand);
   if (tokens.length === 0) {
-    return { command, args };
+    return { command: normalizedCommand, args: [...args] };
   }
 
   return {
@@ -80,14 +81,13 @@ const normalizeMcpServerDraft = (
   const raw = input as Record<string, unknown>;
   const id = safeString(raw.id, 120) || getDefaultId(index);
   const command = safeString(raw.command, MAX_COMMAND_LENGTH);
-  const normalized = normalizeCommandAndArgs(command, sanitizeArgs(raw.args));
   const name = safeString(raw.name, MAX_NAME_LENGTH) || command || "New MCP Server";
 
   return {
     id,
     name,
-    command: normalized.command,
-    args: normalized.args,
+    command,
+    args: sanitizeArgs(raw.args),
     env: sanitizeEnv(raw.env),
     enabled: raw.enabled !== false,
   };
@@ -111,7 +111,6 @@ export const sanitizeMcpServer = (input: unknown, index = 0): McpServerConfig | 
   const raw = input as Record<string, unknown>;
   const command = safeString(raw.command, MAX_COMMAND_LENGTH);
   if (!command) return null;
-  const normalized = normalizeCommandAndArgs(command, sanitizeArgs(raw.args));
 
   const id = safeString(raw.id, 120) || getDefaultId(index);
   const name = safeString(raw.name, MAX_NAME_LENGTH) || command;
@@ -119,8 +118,8 @@ export const sanitizeMcpServer = (input: unknown, index = 0): McpServerConfig | 
   return {
     id,
     name,
-    command: normalized.command,
-    args: normalized.args,
+    command,
+    args: sanitizeArgs(raw.args),
     env: sanitizeEnv(raw.env),
     enabled: raw.enabled !== false,
   };

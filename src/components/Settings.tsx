@@ -35,6 +35,7 @@ import {
   MAX_MCP_SERVERS,
   loadMcpServersFromStorage,
   saveMcpServersToStorage,
+  normalizeMcpServerCommandLine,
   sanitizeMcpServer,
   findDuplicateMcpServerNames,
   type McpServerConfig,
@@ -1089,9 +1090,10 @@ const Settings = ({
     if (normalizedName.length > 0) {
       nextServer.name = normalizedName;
     }
-    const normalizedCommand = (command || "").trim();
-    if (normalizedCommand.length > 0) {
-      nextServer.command = normalizedCommand;
+    const normalizedCommand = normalizeMcpServerCommandLine(command || "", []);
+    if (normalizedCommand.command.length > 0) {
+      nextServer.command = normalizedCommand.command;
+      nextServer.args = normalizedCommand.args;
     }
     persistMcpServers([...mcpServers, nextServer]);
     setMcpInspectById((prev) => ({
@@ -1155,26 +1157,21 @@ const Settings = ({
       .map(([key, value]) => `${key}=${value}`)
       .join("\n");
 
-  const splitCommandLine = (value: string): string[] => {
-    const parts: string[] = [];
-    const regex = /[^\s"']+|"([^"]*)"|'([^']*)'/g;
-    let match: RegExpExecArray | null;
-
-    while ((match = regex.exec(value)) !== null) {
-      parts.push(match[1] ?? match[2] ?? match[0]);
-    }
-
-    return parts;
+  const formatCommandLinePart = (value: string): string => {
+    if (!/\s/.test(value)) return value;
+    if (!value.includes("\"")) return `"${value}"`;
+    if (!value.includes("'")) return `'${value}'`;
+    return value;
   };
 
   const formatCommandLine = (server: McpServerConfig): string =>
-    [server.command, ...server.args].filter(Boolean).join(" ");
+    [server.command, ...server.args].filter(Boolean).map(formatCommandLinePart).join(" ");
 
   const updateMcpCommandLine = (serverId: string, value: string) => {
-    const tokens = splitCommandLine(value.trim());
+    const normalized = normalizeMcpServerCommandLine(value, []);
     updateMcpServer(serverId, {
-      command: tokens[0] || "",
-      args: tokens.slice(1),
+      command: normalized.command,
+      args: normalized.args,
     });
   };
 
@@ -1189,7 +1186,10 @@ const Settings = ({
       );
     }
 
-    const entries: Record<string, { command: string; args: string[]; env?: Record<string, string>; enabled?: boolean }> = {};
+    const entries = Object.create(null) as Record<
+      string,
+      { command: string; args: string[]; env?: Record<string, string>; enabled?: boolean }
+    >;
     for (const server of servers) {
       const key = server.name?.trim() || server.id;
       entries[key] = {
@@ -1316,16 +1316,7 @@ const Settings = ({
   const inspectMcpServer = async (server: McpServerConfig) => {
     if (!isTauri()) return;
 
-    const normalizedTokens = splitCommandLine(
-      [server.command, ...server.args].filter(Boolean).join(" "),
-    );
-    const normalizedServer: McpServerConfig = {
-      ...server,
-      command: normalizedTokens[0] || "",
-      args: normalizedTokens.slice(1),
-    };
-
-    if (!normalizedServer.command.trim()) {
+    if (!server.command.trim()) {
       setMcpInspectById((prev) => ({
         ...prev,
         [server.id]: {
@@ -1347,7 +1338,7 @@ const Settings = ({
       const response = await fetch(resolveApiUrl("/api/agent/mcp/inspect"), {
         method: "POST",
         headers: { "Content-Type": "application/json", ...agentHeaders() },
-        body: JSON.stringify({ server: normalizedServer }),
+        body: JSON.stringify({ server }),
       });
 
       const payload = await response.json().catch(() => ({}));

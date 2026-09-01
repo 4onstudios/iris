@@ -16,12 +16,9 @@ import { hydrateDesktopApiKeys } from "./src/agent/acpRuntime";
 // Node explicitly documents that a process must not resume normal operation
 // after 'uncaughtException' — by the time it fires, shared server state
 // (open sockets, in-flight requests, timers, module-level singletons) can be
-// left inconsistent. Provider/streaming failures should be caught at their
-// own ownership boundary (e.g. within the request handler or agent run) so
-// the process never reaches this global handler in the first place. This
-// handler exists purely as a last-resort safety net: log synchronously, then
-// terminate so the desktop app's watchdog can restart a known-good process
-// instead of continuing to serve requests from a possibly-corrupted one.
+// left inconsistent. Recoverable provider/streaming failures must be caught at
+// their request boundary; these last-resort handlers only make fatal failures
+// visible before terminating for the desktop watchdog restart.
 process.on("uncaughtException", (error) => {
   console.error("[server] Uncaught exception, terminating process:", error);
   process.exit(1);

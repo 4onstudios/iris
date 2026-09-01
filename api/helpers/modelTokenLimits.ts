@@ -79,12 +79,31 @@ const inferModelLimitByPattern = (modelId: string): number | null => {
   return null;
 };
 
+// Models known to accept image content parts at the provider/endpoint level.
+// Keep this exact-match metadata in sync with selectable model metadata rather
+// than inferring from provider/family substrings.
+const VISION_MODEL_IDS = new Set([
+  "openrouter/openai/gpt-5.3-codex",
+  "openrouter/moonshotai/kimi-k2.5",
+  "openrouter/moonshotai/kimi-k3",
+  "openrouter/z-ai/glm-5.3-flash",
+  "openrouter/google/gemini-2.5-pro",
+  "openrouter/google/gemini-2.5-flash",
+  "gemini-2.5-pro",
+  "gemini-3-flash-preview",
+  "gemini-3.1-pro-preview",
+  "gemini-3.5-flash",
+  "gpt-5.2",
+  "gpt-5.2-codex",
+  "gpt-5.3-codex",
+  "gpt-5.4",
+  "claude-haiku-4-5",
+  "claude-opus-4-8",
+  "claude-fable-5",
+  "claude-sonnet-4-6",
+]);
+
 // Models known to reject image content parts at the provider/endpoint level.
-// This is intentionally an *exact-match* denylist (not a family/substring
-// match): several models within these families — e.g. `kimi-k2.5` (see
-// MODEL_INPUT_TOKEN_LIMITS above, which lists it as a supported model) and
-// Qwen "VL" variants — do support image input, so matching on "kimi" or
-// "qwen" alone would silently strip valid images from those requests.
 const TEXT_ONLY_MODEL_IDS = new Set([
   "openrouter/deepseek/deepseek-chat",
   "openrouter/deepseek/deepseek-v4-flash",
@@ -96,30 +115,17 @@ const TEXT_ONLY_MODEL_IDS = new Set([
   "huggingface/Qwen/Qwen3-235B-A22B:fastest",
   "huggingface/deepseek-ai/DeepSeek-V3-0324:fastest",
   "huggingface/mistralai/Mistral-Small-3.2-24B-Instruct-2506:fastest",
-]);
-
-// Substrings that, when present, indicate a model is a vision-capable
-// variant even if its family (e.g. "kimi", "qwen") would otherwise be
-// treated as text-only by pattern inference below.
-const VISION_VARIANT_SUBSTRINGS = ["-vl", "vl-", "vl:", "vision", "-vlm", "image"];
-
-// Family substrings used only as a fallback heuristic for models that are
-// *not* covered by an explicit entry above or below. Kept narrow (fast/small
-// text-only coding models) since most flagship models (Gemini, GPT-4o/5,
-// Claude) support vision.
-const TEXT_ONLY_FAMILY_SUBSTRINGS = ["deepseek", "glm", "codestral"];
+].map((id) => id.toLowerCase()));
 
 export const resolveModelSupportsVision = (modelId: string): boolean => {
   const normalized = (modelId || "").trim().toLowerCase();
   if (!normalized) return false;
 
-  if (TEXT_ONLY_MODEL_IDS.has((modelId || "").trim())) return false;
+  if (VISION_MODEL_IDS.has(normalized)) return true;
+  if (TEXT_ONLY_MODEL_IDS.has(normalized)) return false;
+  if (normalized.startsWith("ollama/") || normalized.startsWith("local/")) return false;
 
-  if (VISION_VARIANT_SUBSTRINGS.some((needle) => normalized.includes(needle))) {
-    return true;
-  }
-
-  return !TEXT_ONLY_FAMILY_SUBSTRINGS.some((needle) => normalized.includes(needle));
+  return true;
 };
 
 export const resolveModelInputTokenLimit = (

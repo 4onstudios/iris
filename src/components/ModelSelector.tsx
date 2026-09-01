@@ -72,6 +72,7 @@ const AVAILABLE_MODELS: ModelOption[] = [
     provider: "OpenRouter",
     tier: 3,
     contextWindow: "256K",
+    supportsVision: true,
   },
   {
     id: "openrouter/deepseek/deepseek-chat",
@@ -88,6 +89,7 @@ const AVAILABLE_MODELS: ModelOption[] = [
     provider: "OpenRouter",
     tier: 2,
     contextWindow: "128K",
+    supportsVision: true,
   },
 
   // Google (direct)

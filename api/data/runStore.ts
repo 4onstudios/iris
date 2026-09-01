@@ -75,11 +75,11 @@ const initializeRunStore = async (): Promise<SqliteDatabase> => {
     driver: sqlite3.Database,
   });
 
-  // Use WAL mode so readers don't block writers (and vice versa), and set a
-  // busy timeout so concurrent writers (e.g. multiple sidecar processes)
-  // retry for a while instead of immediately failing with SQLITE_BUSY.
-  await db.exec("PRAGMA journal_mode = WAL;");
+  // Set the busy timeout before WAL because switching journal modes also needs
+  // a database lock during fresh concurrent sidecar startup.
   await db.exec("PRAGMA busy_timeout = 5000;");
+  // Use WAL mode so readers don't block writers (and vice versa).
+  await db.exec("PRAGMA journal_mode = WAL;");
 
   await db.exec(`
     CREATE TABLE IF NOT EXISTS agent_runs (
