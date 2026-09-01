@@ -339,7 +339,7 @@ const createSharedRegistration = (monacoNs: Monaco): (() => void) => {
   };
 
   const providerDisposable = monacoNs.languages.registerCodeLensProvider(
-    { pattern: "**/*" },
+    { language: "*" },
     provider,
   );
 
