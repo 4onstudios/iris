@@ -13,6 +13,21 @@ import { requireDesktopAuth } from "./api/agent";
 import { getBackendApiRouter } from "./api/backendService";
 import { hydrateDesktopApiKeys } from "./src/agent/acpRuntime";
 
+// Node explicitly documents that a process must not resume normal operation
+// after 'uncaughtException' — by the time it fires, shared server state
+// (open sockets, in-flight requests, timers, module-level singletons) can be
+// left inconsistent. Recoverable provider/streaming failures must be caught at
+// their request boundary; these last-resort handlers only make fatal failures
+// visible before terminating for the desktop watchdog restart.
+process.on("uncaughtException", (error) => {
+  console.error("[server] Uncaught exception, terminating process:", error);
+  process.exit(1);
+});
+process.on("unhandledRejection", (reason) => {
+  console.error("[server] Unhandled rejection, terminating process:", reason);
+  process.exit(1);
+});
+
 type DiffSessionHunkLineType = "context" | "added" | "removed" | "meta";
 
 type GitDiffHunkPayload = {

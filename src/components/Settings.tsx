@@ -1,5 +1,8 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import Database from "@tauri-apps/plugin-sql";
+import MonacoEditor from "@monaco-editor/react";
+import type { Monaco } from "@monaco-editor/react";
+import type * as MonacoType from "monaco-editor";
 import { Edit, AiAgent, Close, Lightbulb, Key } from "./icons";
 import {
   APP_UI_ZOOM_CONFIG,
@@ -29,10 +32,16 @@ import {
 } from "../library/localRuntime";
 import {
   MCP_SERVERS_STORAGE_KEY,
+  MAX_MCP_SERVERS,
   loadMcpServersFromStorage,
   saveMcpServersToStorage,
+  normalizeMcpServerCommandLine,
+  sanitizeMcpServer,
+  findDuplicateMcpServerNames,
   type McpServerConfig,
 } from "../library/mcpSettings";
+import { defineMonacoThemes, getThemeName } from "../library/monacoTheme";
+import { MONACO_LOADING_SPINNER } from "./MonacoTabEditor";
 import { clearLocalChatSessionStorage } from "../library/chatSessionStore";
 import {
   parseTerminalAutoApproveRulesJson,
@@ -939,6 +948,11 @@ const Settings = ({
   const [newMcpType, setNewMcpType] = useState<McpServerType>("command");
   const [newMcpCommand, setNewMcpCommand] = useState("");
   const mcpCommandInputRefs = React.useRef<Record<string, HTMLInputElement | null>>({});
+  const [mcpViewMode, setMcpViewMode] = useState<"list" | "json">("list");
+  const [mcpJsonDraft, setMcpJsonDraft] = useState("");
+  const [mcpJsonError, setMcpJsonError] = useState("");
+  const mcpJsonFormatTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mcpJsonEditorRef = React.useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
 
   const refreshBackendKeyStatus = async ({
     resyncBeforeFetch = false,
@@ -1076,9 +1090,10 @@ const Settings = ({
     if (normalizedName.length > 0) {
       nextServer.name = normalizedName;
     }
-    const normalizedCommand = (command || "").trim();
-    if (normalizedCommand.length > 0) {
-      nextServer.command = normalizedCommand;
+    const normalizedCommand = normalizeMcpServerCommandLine(command || "", []);
+    if (normalizedCommand.command.length > 0) {
+      nextServer.command = normalizedCommand.command;
+      nextServer.args = normalizedCommand.args;
     }
     persistMcpServers([...mcpServers, nextServer]);
     setMcpInspectById((prev) => ({
@@ -1142,42 +1157,185 @@ const Settings = ({
       .map(([key, value]) => `${key}=${value}`)
       .join("\n");
 
-  const splitCommandLine = (value: string): string[] => {
-    const parts: string[] = [];
-    const regex = /[^\s"']+|"([^"]*)"|'([^']*)'/g;
-    let match: RegExpExecArray | null;
-
-    while ((match = regex.exec(value)) !== null) {
-      parts.push(match[1] ?? match[2] ?? match[0]);
-    }
-
-    return parts;
+  const formatCommandLinePart = (value: string): string => {
+    if (!/\s/.test(value)) return value;
+    if (!value.includes("\"")) return `"${value}"`;
+    if (!value.includes("'")) return `'${value}'`;
+    return value;
   };
 
   const formatCommandLine = (server: McpServerConfig): string =>
-    [server.command, ...server.args].filter(Boolean).join(" ");
+    [server.command, ...server.args].filter(Boolean).map(formatCommandLinePart).join(" ");
 
   const updateMcpCommandLine = (serverId: string, value: string) => {
-    const tokens = splitCommandLine(value.trim());
+    const normalized = normalizeMcpServerCommandLine(value, []);
     updateMcpServer(serverId, {
-      command: tokens[0] || "",
-      args: tokens.slice(1),
+      command: normalized.command,
+      args: normalized.args,
     });
   };
+
+  // Converts internal server list to the standard Claude-Desktop-style
+  // { "mcpServers": { "<name>": { "command", "args", "env" } } } JSON shape,
+  // used for both the "Edit as JSON" textarea and Developer → Edit Config.
+  const mcpServersToJson = (servers: McpServerConfig[]): string => {
+    const duplicateNames = findDuplicateMcpServerNames(servers);
+    if (duplicateNames.length > 0) {
+      throw new Error(
+        `MCP server names must be unique before exporting to JSON. Duplicate name${duplicateNames.length === 1 ? "" : "s"}: ${duplicateNames.join(", ")}.`,
+      );
+    }
+
+    const entries = Object.create(null) as Record<
+      string,
+      { command: string; args: string[]; env?: Record<string, string>; enabled?: boolean }
+    >;
+    for (const server of servers) {
+      const key = server.name?.trim() || server.id;
+      entries[key] = {
+        command: server.command,
+        args: server.args,
+        ...(Object.keys(server.env).length > 0 ? { env: server.env } : {}),
+        ...(server.enabled ? {} : { enabled: false }),
+      };
+    }
+    return JSON.stringify({ mcpServers: entries }, null, 2);
+  };
+
+  const jsonToMcpServers = (json: string): McpServerConfig[] => {
+    const parsed = JSON.parse(json);
+    const rawServers = parsed?.mcpServers;
+    if (!rawServers || typeof rawServers !== "object" || Array.isArray(rawServers)) {
+      throw new Error("Expected an object with a top-level \"mcpServers\" key.");
+    }
+
+    const existingByName = new Map(mcpServers.map((server) => [server.name?.trim(), server]));
+
+    return Object.entries(rawServers as Record<string, unknown>).map(([name, value], index) => {
+      const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+      const existing = existingByName.get(name.trim());
+      const sanitized = sanitizeMcpServer(
+        {
+          id: existing?.id,
+          name,
+          command: raw.command,
+          args: raw.args,
+          env: raw.env,
+          enabled: raw.enabled,
+        },
+        index,
+      );
+      if (!sanitized) {
+        throw new Error(`Server "${name}" is missing a valid "command".`);
+      }
+      return sanitized;
+    });
+  };
+
+  const clearMcpJsonFormatTimer = useCallback(() => {
+    if (mcpJsonFormatTimerRef.current) {
+      clearTimeout(mcpJsonFormatTimerRef.current);
+      mcpJsonFormatTimerRef.current = null;
+    }
+  }, []);
+
+  const openMcpJsonView = () => {
+    clearMcpJsonFormatTimer();
+    const duplicateNames = findDuplicateMcpServerNames(mcpServers);
+    if (duplicateNames.length > 0) {
+      setMcpJsonError(
+        `MCP server names must be unique before exporting to JSON. Duplicate name${duplicateNames.length === 1 ? "" : "s"}: ${duplicateNames.join(", ")}.`,
+      );
+      return;
+    }
+
+    setMcpJsonDraft(mcpServersToJson(mcpServers));
+    setMcpJsonError("");
+    setMcpViewMode("json");
+  };
+
+  const applyMcpJsonDraft = () => {
+    try {
+      clearMcpJsonFormatTimer();
+      const nextServers = jsonToMcpServers(mcpJsonDraft);
+      if (nextServers.length > MAX_MCP_SERVERS) {
+        throw new Error(
+          `Too many MCP servers (${nextServers.length}). A maximum of ${MAX_MCP_SERVERS} servers is supported; remove some entries before saving.`,
+        );
+      }
+      const duplicateNames = findDuplicateMcpServerNames(nextServers);
+      if (duplicateNames.length > 0) {
+        throw new Error(
+          `MCP server names must be unique before saving JSON. Duplicate name${duplicateNames.length === 1 ? "" : "s"}: ${duplicateNames.join(", ")}.`,
+        );
+      }
+      persistMcpServers(nextServers);
+      setMcpJsonError("");
+      setMcpViewMode("list");
+    } catch (error) {
+      setMcpJsonError((error as Error).message || "Invalid JSON.");
+    }
+  };
+
+  // Pretty-prints the given JSON text; returns null (and sets the error
+  // state) if it isn't valid JSON yet, e.g. while the user is mid-edit.
+  const formatJsonString = (raw: string): string | null => {
+    try {
+      const parsed = JSON.parse(raw);
+      setMcpJsonError("");
+      return JSON.stringify(parsed, null, 2);
+    } catch (error) {
+      setMcpJsonError((error as Error).message || "Invalid JSON.");
+      return null;
+    }
+  };
+
+  const formatMcpJsonDraft = () => {
+    clearMcpJsonFormatTimer();
+    const formatted = formatJsonString(mcpJsonDraft);
+    if (formatted !== null) setMcpJsonDraft(formatted);
+  };
+
+  // Auto-formats the JSON editor after 3 minutes of inactivity, mirroring a
+  // debounced-format UX (Monaco already gives us live syntax/schema
+  // validation via error markers while typing).
+  const MCP_JSON_AUTO_FORMAT_DELAY_MS = 3 * 60 * 1000;
+
+  const handleMcpJsonChange = (value: string | undefined) => {
+    const nextValue = value ?? "";
+    setMcpJsonDraft(nextValue);
+
+    clearMcpJsonFormatTimer();
+    mcpJsonFormatTimerRef.current = setTimeout(() => {
+      const formatted = formatJsonString(nextValue);
+      if (formatted !== null && formatted !== nextValue) {
+        setMcpJsonDraft(formatted);
+      }
+      mcpJsonFormatTimerRef.current = null;
+    }, MCP_JSON_AUTO_FORMAT_DELAY_MS);
+  };
+
+  useEffect(() => {
+    if (activeTab !== "mcp" || mcpViewMode !== "json") {
+      clearMcpJsonFormatTimer();
+    }
+  }, [activeTab, clearMcpJsonFormatTimer, mcpViewMode]);
+
+  useEffect(() => clearMcpJsonFormatTimer, [clearMcpJsonFormatTimer]);
+
+  const handleMcpJsonEditorMount = useCallback(
+    (editor: MonacoType.editor.IStandaloneCodeEditor, monacoNs: Monaco) => {
+      mcpJsonEditorRef.current = editor;
+      defineMonacoThemes(monacoNs);
+      monacoNs.editor.setTheme(getThemeName("iris", mode));
+    },
+    [mode],
+  );
 
   const inspectMcpServer = async (server: McpServerConfig) => {
     if (!isTauri()) return;
 
-    const normalizedTokens = splitCommandLine(
-      [server.command, ...server.args].filter(Boolean).join(" "),
-    );
-    const normalizedServer: McpServerConfig = {
-      ...server,
-      command: normalizedTokens[0] || "",
-      args: normalizedTokens.slice(1),
-    };
-
-    if (!normalizedServer.command.trim()) {
+    if (!server.command.trim()) {
       setMcpInspectById((prev) => ({
         ...prev,
         [server.id]: {
@@ -1199,7 +1357,7 @@ const Settings = ({
       const response = await fetch(resolveApiUrl("/api/agent/mcp/inspect"), {
         method: "POST",
         headers: { "Content-Type": "application/json", ...agentHeaders() },
-        body: JSON.stringify({ server: normalizedServer }),
+        body: JSON.stringify({ server }),
       });
 
       const payload = await response.json().catch(() => ({}));
@@ -2155,7 +2313,10 @@ const Settings = ({
           </div>
         );
 
-      case "mcp":
+      case "mcp": {
+        const duplicateMcpServerNames = findDuplicateMcpServerNames(mcpServers);
+        const duplicateMcpServerNameSet = new Set(duplicateMcpServerNames);
+
         return (
           <div className="settings-list">
             <p className="settings-shortcut-hint">
@@ -2163,11 +2324,98 @@ const Settings = ({
             </p>
 
             <div className="api-keys-actions">
-              <button className="api-keys-save-btn" type="button" onClick={openAddMcpDialog}>
-                Add MCP Server
-              </button>
+              <div className="mcp-view-toggle" role="group" aria-label="MCP view mode">
+                <button
+                  type="button"
+                  className={`mcp-view-toggle-btn ${mcpViewMode === "list" ? "active" : ""}`}
+                  onClick={() => {
+                    clearMcpJsonFormatTimer();
+                    setMcpViewMode("list");
+                  }}
+                  aria-pressed={mcpViewMode === "list"}
+                >
+                  List
+                </button>
+                <button
+                  type="button"
+                  className={`mcp-view-toggle-btn ${mcpViewMode === "json" ? "active" : ""}`}
+                  onClick={openMcpJsonView}
+                  aria-pressed={mcpViewMode === "json"}
+                >
+                  Edit as JSON
+                </button>
+              </div>
+              {mcpViewMode === "list" && (
+                <button className="api-keys-save-btn" type="button" onClick={openAddMcpDialog}>
+                  Add MCP Server
+                </button>
+              )}
             </div>
 
+            {mcpViewMode === "list" && duplicateMcpServerNames.length > 0 && (
+              <p className="api-runtime-status-message error" role="alert">
+                MCP server names must be unique before editing as JSON. Duplicate name
+                {duplicateMcpServerNames.length === 1 ? "" : "s"}:{" "}
+                {duplicateMcpServerNames.join(", ")}.
+              </p>
+            )}
+
+            {mcpViewMode === "json" ? (
+              <div className="mcp-json-editor">
+                <p className="setting-description">
+                  Paste or edit a standard MCP config, e.g. the same{" "}
+                  <code>{"{ \"mcpServers\": { ... } }"}</code> format used by Claude Desktop / VS
+                  Code (Developer → Edit Config). Saving here replaces your current MCP server
+                  list.
+                </p>
+                <MonacoEditor
+                  height={360}
+                  language="json"
+                  theme={getThemeName("iris", mode)}
+                  value={mcpJsonDraft}
+                  onChange={handleMcpJsonChange}
+                  onMount={handleMcpJsonEditorMount}
+                  className="mcp-json-monaco"
+                  options={{
+                    minimap: { enabled: false },
+                    fontSize: 13,
+                    tabSize: 2,
+                    insertSpaces: true,
+                    scrollBeyondLastLine: false,
+                    wordWrap: "on",
+                    formatOnPaste: true,
+                    lineNumbers: "off",
+                  }}
+                  loading={MONACO_LOADING_SPINNER}
+                />
+                {mcpJsonError && <p className="api-runtime-status-message error">{mcpJsonError}</p>}
+                <div className="mcp-dialog-actions">
+                  <button
+                    className="api-keys-test-btn"
+                    type="button"
+                    onClick={formatMcpJsonDraft}
+                    disabled={!mcpJsonDraft.trim()}
+                  >
+                    Format JSON
+                  </button>
+                  <button
+                    className="settings-danger-btn"
+                    type="button"
+                    onClick={() => {
+                      clearMcpJsonFormatTimer();
+                      setMcpViewMode("list");
+                      setMcpJsonError("");
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button className="api-keys-save-btn" type="button" onClick={applyMcpJsonDraft}>
+                    Save JSON
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
             {mcpServers.length === 0 && (
               <div className="settings-empty-state">No MCP servers configured yet.</div>
             )}
@@ -2178,6 +2426,7 @@ const Settings = ({
               const isChecking = inspectState?.status === "checking";
               const isConnected = inspectState?.status === "ok";
               const hasError = inspectState?.status === "error";
+              const isDuplicateName = duplicateMcpServerNameSet.has(server.name.trim());
 
               return (
                 <div key={server.id} className="setting-item mcp-server-item">
@@ -2236,11 +2485,13 @@ const Settings = ({
 
                   <div className="mcp-grid">
                     <input
-                      className="setting-text-input"
+                      className={`setting-text-input ${isDuplicateName ? "mcp-name-input--error" : ""}`}
                       type="text"
                       value={server.name}
                       placeholder="Server name"
                       onChange={(e) => updateMcpServer(server.id, { name: e.target.value })}
+                      aria-invalid={isDuplicateName}
+                      aria-describedby={isDuplicateName ? `mcp-name-error-${server.id}` : undefined}
                     />
 
                     <input
@@ -2266,6 +2517,12 @@ const Settings = ({
                       spellCheck={false}
                     />
                   </div>
+
+                  {isDuplicateName && (
+                    <p id={`mcp-name-error-${server.id}`} className="mcp-name-error">
+                      Server names must be unique to export JSON.
+                    </p>
+                  )}
 
                   {inspectState?.message && (
                     <p
@@ -2304,8 +2561,11 @@ const Settings = ({
                 </div>
               );
             })}
+              </>
+            )}
           </div>
         );
+      }
 
       default:
         return (

@@ -835,6 +835,17 @@
   gap: 8px;
 }
 
+.mcp-name-input--error {
+  border-color: var(--color-error);
+}
+
+.mcp-name-error {
+  width: 100%;
+  margin: -4px 0 0;
+  color: var(--color-error);
+  font-size: var(--app-ui-small-font-size);
+}
+
 .mcp-env-input {
   min-height: 90px;
   resize: vertical;
@@ -898,6 +909,44 @@
 .mcp-tool-description {
   margin-left: 8px;
   color: var(--color-text-secondary);
+}
+
+.mcp-view-toggle {
+  display: inline-flex;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  overflow: hidden;
+  margin-right: auto;
+}
+
+.mcp-view-toggle-btn {
+  background: transparent;
+  border: none;
+  padding: 6px 14px;
+  font-size: var(--app-ui-small-font-size);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.mcp-view-toggle-btn + .mcp-view-toggle-btn {
+  border-left: 1px solid var(--color-border);
+}
+
+.mcp-view-toggle-btn.active {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.mcp-json-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mcp-json-editor .mcp-json-monaco {
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  overflow: hidden;
 }
 
 .mcp-dialog-backdrop {

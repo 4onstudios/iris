@@ -32,13 +32,14 @@ const splitCommandString = (value: string): string[] => {
   return parts;
 };
 
-const normalizeCommandAndArgs = (
+export const normalizeMcpServerCommandLine = (
   command: string,
   args: string[],
 ): { command: string; args: string[] } => {
-  const tokens = splitCommandString(command);
+  const normalizedCommand = command.trim();
+  const tokens = splitCommandString(normalizedCommand);
   if (tokens.length === 0) {
-    return { command, args };
+    return { command: normalizedCommand, args: [...args] };
   }
 
   return {
@@ -80,14 +81,13 @@ const normalizeMcpServerDraft = (
   const raw = input as Record<string, unknown>;
   const id = safeString(raw.id, 120) || getDefaultId(index);
   const command = safeString(raw.command, MAX_COMMAND_LENGTH);
-  const normalized = normalizeCommandAndArgs(command, sanitizeArgs(raw.args));
   const name = safeString(raw.name, MAX_NAME_LENGTH) || command || "New MCP Server";
 
   return {
     id,
     name,
-    command: normalized.command,
-    args: normalized.args,
+    command,
+    args: sanitizeArgs(raw.args),
     env: sanitizeEnv(raw.env),
     enabled: raw.enabled !== false,
   };
@@ -111,7 +111,6 @@ export const sanitizeMcpServer = (input: unknown, index = 0): McpServerConfig | 
   const raw = input as Record<string, unknown>;
   const command = safeString(raw.command, MAX_COMMAND_LENGTH);
   if (!command) return null;
-  const normalized = normalizeCommandAndArgs(command, sanitizeArgs(raw.args));
 
   const id = safeString(raw.id, 120) || getDefaultId(index);
   const name = safeString(raw.name, MAX_NAME_LENGTH) || command;
@@ -119,8 +118,8 @@ export const sanitizeMcpServer = (input: unknown, index = 0): McpServerConfig | 
   return {
     id,
     name,
-    command: normalized.command,
-    args: normalized.args,
+    command,
+    args: sanitizeArgs(raw.args),
     env: sanitizeEnv(raw.env),
     enabled: raw.enabled !== false,
   };
@@ -136,6 +135,17 @@ export const sanitizeMcpServers = (
     .map((entry, index) => sanitizeMcpServer(entry, index))
     .filter((entry): entry is McpServerConfig => entry !== null)
     .slice(0, maxServers);
+};
+
+export const findDuplicateMcpServerNames = (servers: McpServerConfig[]): string[] => {
+  const counts = new Map<string, number>();
+
+  for (const server of servers) {
+    const name = server.name.trim();
+    if (name) counts.set(name, (counts.get(name) || 0) + 1);
+  }
+
+  return [...counts].flatMap(([name, count]) => (count > 1 ? [name] : []));
 };
 
 export const toStableMcpFingerprint = (servers: McpServerConfig[]): string => {

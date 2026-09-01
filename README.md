@@ -217,6 +217,32 @@ Args: --config /etc/myconfig.json
 Environment: API_KEY=your_key
 ```
 
+#### Editing as JSON (Developer → Edit Config)
+
+If you already have an MCP config in the standard `mcpServers` JSON format (the same shape used by Claude Desktop / VS Code's "Developer → Edit Config"), you don't need to re-enter it field by field. In **Settings → MCP**, click **"Edit as JSON"** to switch from the list view to a Monaco-powered JSON editor (the same editor engine VS Code uses), paste your config, and click **Save JSON**. This replaces your current MCP server list with the servers defined in the JSON.
+
+The editor gives you:
+- Syntax highlighting and inline error markers for invalid JSON
+- Auto-formatting after 3 minutes of inactivity, plus a manual **Format JSON** button
+- `formatOnPaste`, so pasted config is reformatted immediately
+
+For example, to add the [Blender MCP](https://github.com/ahujasid/blender-mcp) server:
+
+```json
+{
+    "mcpServers": {
+        "blender": {
+            "command": "uvx",
+            "args": ["blender-mcp"]
+        }
+    }
+}
+```
+
+Paste that into the JSON editor and save — AIRIS will parse it into a `blender` server with `Command: uvx` and `Args: blender-mcp`, enabled by default. You can switch back to **List** view at any time to toggle it on/off, edit fields individually, or click **Discover Tools** to verify it connects. Note that `uvx` must be installed and on your `PATH` (e.g. via [uv](https://docs.astral.sh/uv/)), and the Blender addon must be running, for the connection to succeed.
+
+The JSON view also works as an export: switching to it shows your current server list serialized in the same `mcpServers` shape, so you can copy it out to share or back up.
+
 #### Testing & Discovering Tools
 
 After adding a server:

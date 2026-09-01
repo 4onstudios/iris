@@ -155,3 +155,6 @@ src-tauri/resources/server-bundle.cjs
 
 # Temporary test files
 *tests/__tmp__
+
+# Generated MCP tools reference (written to workspace root or cwd)
+.mcp-tools.md
