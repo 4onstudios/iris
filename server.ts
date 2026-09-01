@@ -14,24 +14,19 @@ import { getBackendApiRouter } from "./api/backendService";
 import { hydrateDesktopApiKeys } from "./src/agent/acpRuntime";
 
 // Node explicitly documents that a process must not resume normal operation
-// after 'uncaughtException' — by the time it fires, shared server state
-// (open sockets, in-flight requests, timers, module-level singletons) can be
-// left inconsistent. Recoverable provider/streaming failures must be caught at
-// their request boundary; this last-resort handler only makes fatal failures
-// visible before terminating for the desktop watchdog restart.
+// after 'uncaughtException' or 'unhandledRejection' — by the time either
+// fires, shared server state (open sockets, in-flight requests, timers,
+// module-level singletons) can be left inconsistent. Recoverable
+// provider/streaming failures must be caught at their request boundary;
+// these last-resort handlers only make fatal failures visible before
+// terminating for the desktop watchdog restart.
 process.on("uncaughtException", (error) => {
   console.error("[server] Uncaught exception, terminating process:", error);
   process.exit(1);
 });
-// Unlike uncaughtException, an unhandled rejection does not leave the process
-// in an inherently unsafe state (Node only warns, it does not require
-// termination). Background/best-effort paths — e.g. an MCP stdio child
-// process's async read/parse loop when handling a large tool-result payload
-// such as a screenshot — can reject without being awaited by request code.
-// Killing the whole server for those caused spurious desktop watchdog
-// restarts mid-conversation, so we log loudly instead of exiting.
 process.on("unhandledRejection", (reason) => {
-  console.error("[server] Unhandled rejection (not terminating):", reason);
+  console.error("[server] Unhandled rejection, terminating process:", reason);
+  process.exit(1);
 });
 
 type DiffSessionHunkLineType = "context" | "added" | "removed" | "meta";
