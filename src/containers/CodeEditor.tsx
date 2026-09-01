@@ -37,6 +37,15 @@ import { openDefinitionLocation } from "../library/lsp/navigation";
 import { normalizeFormattingEdits } from "../library/lsp/edits";
 import MonacoTabEditor, { MONACO_LOADING_SPINNER } from "../components/MonacoTabEditor";
 import { gitBlameProvider, formatBlameRelativeTime, type BlameInfo } from "../library/gitBlame";
+import {
+  registerMergeConflictCodeLensProvider,
+  notifyMergeConflictThemeChanged,
+} from "../library/mergeConflictCodeLens";
+import {
+  parseMergeConflicts,
+  areMergeConflictBlocksEqual,
+  type MergeConflictBlock,
+} from "../library/mergeConflicts";
 
 type LanguageOption = {
   label: string;
@@ -767,6 +776,20 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const [cursorPosition, setCursorPosition] = useState({ line: 1, col: 1 });
   const [selectionInfo, setSelectionInfo] = useState({ chars: 0, lines: 0 });
   const [totalLines, setTotalLines] = useState(0);
+  const [mergeConflictBlocks, setMergeConflictBlocks] = useState<MergeConflictBlock[]>([]);
+  const mergeConflictBlocksRef = useRef<MergeConflictBlock[]>([]);
+  const [activeMergeConflictIndex, setActiveMergeConflictIndex] = useState(0);
+  // Parses conflict markers from `text` and only replaces the
+  // `mergeConflictBlocks` state (which would otherwise trigger a rerender on
+  // every keystroke, even for conflict-free files) when the block metadata
+  // actually changed. `onDidChangeModelContent` fires per edit, so this keeps
+  // typing from being a document-size-dependent rerender storm.
+  const syncMergeConflictBlocks = useCallback((text: string) => {
+    const parsed = parseMergeConflicts(text);
+    if (!areMergeConflictBlocksEqual(mergeConflictBlocksRef.current, parsed)) {
+      setMergeConflictBlocks(parsed);
+    }
+  }, []);
   const [showLanguageDropdown, setShowLanguageDropdown] = useState(false);
   const [showRuler, setShowRuler] = useState(false);
   const [isModified, setIsModified] = useState(false);
@@ -940,10 +963,25 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const lspChangeTimerRef = useRef<number | null>(null);
   const lspOpenPathRef = useRef<string | null>(null);
   const lspNavigationProvidersRef = useRef<MonacoType.IDisposable[]>([]);
+  const mergeConflictCodeLensProviderRef = useRef<MonacoType.IDisposable | null>(null);
   const resizeLayoutFrameRef = useRef<number | null>(null);
   const lastEditorLayoutSizeRef = useRef<{ width: number; height: number } | null>(null);
   const diffUIUpdateDebounceRef = useRef<number | null>(null);
   const [editorMountVersion, setEditorMountVersion] = useState(0);
+
+  useEffect(() => {
+    return () => {
+      mergeConflictCodeLensProviderRef.current?.dispose();
+      mergeConflictCodeLensProviderRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    mergeConflictBlocksRef.current = mergeConflictBlocks;
+    setActiveMergeConflictIndex((prev) =>
+      mergeConflictBlocks.length === 0 ? 0 : Math.min(prev, mergeConflictBlocks.length - 1),
+    );
+  }, [mergeConflictBlocks]);
 
   // Memoize derived strings so they aren't recomputed on every render.
   // These are used by effects and JSX below; computing them once per content
@@ -1330,8 +1368,19 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   const getDiffAnchorLine = (hunk: DiffSessionHunk) => Math.max(1, hunk?.modifiedRangeStart || hunk?.newStart || 1);
 
-  const revealDiffAtIndex = useCallback((index: number): boolean => {
-    const targetDiffs = diffsRef.current || [];
+  const revealMergeConflictAtIndex = useCallback((index: number) => {
+    const editor = editorRef.current;
+    const blocks = mergeConflictBlocksRef.current;
+    if (!editor || blocks.length === 0) return;
+    const clamped = ((index % blocks.length) + blocks.length) % blocks.length;
+    const lineNumber = blocks[clamped].startLine;
+    editor.setPosition({ lineNumber, column: 1 });
+    editor.revealLineInCenter(lineNumber);
+    editor.focus();
+    setActiveMergeConflictIndex(clamped);
+  }, []);
+
+  const revealDiffAtIndex = useCallback((index: number): boolean => {    const targetDiffs = diffsRef.current || [];
     const targetIndex = clampDiffIndex(index, targetDiffs);
     const editor = editorRef.current;
     if (targetIndex < 0 || !editor) {
@@ -1864,6 +1913,18 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
     defineMonacoThemes(monaco);
     monaco.editor.setTheme(activeMonacoTheme);
+    // Overview-ruler/minimap merge-conflict marks are resolved from CSS
+    // custom properties, not `var(...)`, so switching themes doesn't
+    // repaint them on its own — force a CodeLens refresh here. This effect
+    // is a descendant of ThemeProvider, and React flushes passive effects
+    // bottom-up (children before ancestors), so if we called
+    // notifyMergeConflictThemeChanged synchronously here it would run
+    // before ThemeProvider's own effect has written the new CSS custom
+    // properties to the document root, sampling stale colors. Defer to a
+    // rAF so it runs after all passive effects (including the ancestor's)
+    // have committed.
+    const rafId = requestAnimationFrame(() => notifyMergeConflictThemeChanged(monaco));
+    return () => cancelAnimationFrame(rafId);
   }, [activeMonacoTheme, monaco]);
 
   useEffect(() => {
@@ -1877,6 +1938,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
         const changedThemeId = normalizeEditorTheme(value as string);
         setEditorThemeId(changedThemeId);
         monacoRef.current?.editor.setTheme(getThemeName(resolveEditorTheme(changedThemeId, appThemeMode), appThemeMode));
+        if (monacoRef.current) notifyMergeConflictThemeChanged(monacoRef.current);
       }
 
       // Handle auto-save toggle
@@ -1932,6 +1994,13 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   useEffect(() => {
     monacoRef.current?.editor.setTheme(activeMonacoTheme);
+    // See the comment on the defineMonacoThemes effect above: defer past
+    // this render's passive-effect flush so ThemeProvider's ancestor effect
+    // (which writes the new CSS custom properties) has already committed.
+    const rafId = requestAnimationFrame(() => {
+      if (monacoRef.current) notifyMergeConflictThemeChanged(monacoRef.current);
+    });
+    return () => cancelAnimationFrame(rafId);
   }, [activeMonacoTheme]);
 
   const handleEditorBeforeMount = useCallback((monacoNs: Monaco) => {
@@ -2242,6 +2311,14 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     onDirtyStateChange?.(path, isModified);
   }, [currentFile?.isDiff, currentFile?.path, isModified, onDirtyStateChange]);
 
+  // Recompute conflict-marker blocks when switching files (the content-change
+  // listener only fires on this model's own edits, not on model swaps).
+  useEffect(() => {
+    const model = editorRef.current?.getModel();
+    syncMergeConflictBlocks(model ? model.getValue() : "");
+    setActiveMergeConflictIndex(0);
+  }, [currentFile?.path, editorMountVersion, syncMergeConflictBlocks]);
+
   useEffect(() => {
     const editor = editorRef.current;
     if (!editor) return;
@@ -2353,14 +2430,22 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     monacoRef.current = monacoNs;
     setEditorMountVersion((version) => version + 1);
 
+    // Merge-conflict CodeLens ("Accept Current/Incoming/Both Changes") is
+    // registered once per Monaco instance — Monaco has no built-in Git
+    // merge awareness, so this parses conflict markers itself.
+    mergeConflictCodeLensProviderRef.current?.dispose();
+    mergeConflictCodeLensProviderRef.current = registerMergeConflictCodeLensProvider(monacoNs);
+
     const dismissOverlayMessage = () => {
       dismissEditorOverlayMessage(editorContainerRef.current);
     };
 
     const model = editor.getModel();
     if (model) {
-      initialContentRef.current = model.getValue();
+      const modelValue = model.getValue();
+      initialContentRef.current = modelValue;
       setTotalLines(model.getLineCount());
+      syncMergeConflictBlocks(modelValue);
       monacoNs.editor.setModelLanguage(model, mapLanguageToMonaco(language.value));
       model.updateOptions({ tabSize, insertSpaces });
       clearMonacoScriptMarkers(monacoNs, model);
@@ -2859,8 +2944,9 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     editor.onDidChangeModelContent(() => {
       const currentModel = editor.getModel();
       if (!currentModel) return;
+      const newCode = currentModel.getValue();
       setTotalLines(currentModel.getLineCount());
-      const newCode = editor.getValue();
+      syncMergeConflictBlocks(newCode);
       if (!suppressChangeRef.current) onChange?.(null, { isUserInput: true }, newCode);
       if (initialContentRef.current !== null) setIsModified(newCode !== initialContentRef.current);
       updateDiffUI();
@@ -3255,6 +3341,32 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
                       loading={MONACO_LOADING_SPINNER}
                     />
                     <div ref={overlayRef} className="cm-inline-diff-overlay-layer monaco-inline-overlay" />
+                    {mergeConflictBlocks.length > 0 && (
+                      <div className="merge-conflict-navigator">
+                        <span className="merge-conflict-navigator-count" role="status">
+                          {activeMergeConflictIndex + 1} of {mergeConflictBlocks.length} Conflict
+                          {mergeConflictBlocks.length === 1 ? "" : "s"}
+                        </span>
+                        <button
+                          type="button"
+                          className="merge-conflict-navigator-button"
+                          onClick={() => revealMergeConflictAtIndex(activeMergeConflictIndex - 1)}
+                          title="Previous Conflict"
+                          aria-label="Previous Conflict"
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          className="merge-conflict-navigator-button"
+                          onClick={() => revealMergeConflictAtIndex(activeMergeConflictIndex + 1)}
+                          title="Next Conflict"
+                          aria-label="Next Conflict"
+                        >
+                          ↓
+                        </button>
+                      </div>
+                    )}
                   </>
                 )}
               </div>
