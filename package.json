@@ -37,7 +37,7 @@
     "monaco-editor": "^0.56.0",
     "nextra": "^4.6.1",
     "nextra-theme-docs": "^4.6.1",
-    "puppeteer": "^24.37.5",
+    "puppeteer": "^25.9.0",
     "pyright": "^1.1.413",
     "react": "^18.3.1",
     "react-complex-tree": "^2.6.3",
