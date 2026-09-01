@@ -20,6 +20,21 @@ describe("model input token limits", () => {
     expect(resolveModelSupportsVision("gpt-4o-mini")).toBe(true);
   });
 
+  it("normalizes routed provider aliases before checking vision metadata", () => {
+    expect(resolveModelSupportsVision("openai/gpt-5.3-codex")).toBe(true);
+    expect(resolveModelSupportsVision("openai/gpt-5.3-codex-other")).toBe(true);
+    expect(resolveModelSupportsVision("google/gemini-2.5-pro")).toBe(true);
+    expect(resolveModelSupportsVision("claude-sonnet-4-6-other")).toBe(true);
+    expect(resolveModelSupportsVision("anthropic/claude-sonnet-4-6")).toBe(true);
+  });
+
+  it("normalizes raw OpenRouter slugs before checking vision metadata", () => {
+    expect(resolveModelSupportsVision("openrouter/google/gemini-2.5-pro-other")).toBe(true);
+    expect(resolveModelSupportsVision("z-ai/glm-5.3-flash")).toBe(true);
+    expect(resolveModelSupportsVision("moonshotai/kimi-k3")).toBe(true);
+    expect(resolveModelSupportsVision("deepseek/deepseek-v4-flash")).toBe(false);
+  });
+
   it("fails closed for unclassified text-only or unknown model IDs", () => {
     expect(resolveModelSupportsVision("openrouter/openai/gpt-oss-20b:free")).toBe(false);
     expect(resolveModelSupportsVision("openrouter/example/new-text-only-model")).toBe(false);

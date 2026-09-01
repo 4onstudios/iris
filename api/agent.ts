@@ -1543,7 +1543,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       } catch (error) {
         const err = error as Error;
         console.warn("[agent] Failed to read run cancellation state:", err.message);
-        return false;
+        throw err;
       }
     };
 

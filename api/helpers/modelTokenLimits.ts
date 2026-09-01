@@ -105,11 +105,51 @@ const VISION_MODEL_IDS = new Set([
   "claude-sonnet-4-6",
 ]);
 
-export const resolveModelSupportsVision = (modelId: string): boolean => {
-  const normalized = (modelId || "").trim().toLowerCase();
-  if (!normalized) return false;
+const stripProviderSuffix = (modelId: string): string => {
+  return modelId.endsWith("-other")
+    ? modelId.slice(0, -"-other".length)
+    : modelId;
+};
 
-  return VISION_MODEL_IDS.has(normalized);
+const getVisionModelIdCandidates = (modelId: string): string[] => {
+  const normalized = stripProviderSuffix((modelId || "").trim().toLowerCase());
+  if (!normalized) return [];
+
+  const candidates = new Set<string>([normalized]);
+
+  if (normalized.startsWith("openrouter/")) {
+    candidates.add(normalized.slice("openrouter/".length));
+  }
+
+  if (normalized.startsWith("openai/")) {
+    candidates.add(normalized.slice("openai/".length));
+  }
+
+  if (normalized.startsWith("google/")) {
+    candidates.add(normalized.slice("google/".length));
+  }
+
+  if (normalized.startsWith("anthropic/")) {
+    candidates.add(normalized.slice("anthropic/".length));
+  }
+
+  if (
+    normalized.includes("/") &&
+    !normalized.startsWith("openrouter/") &&
+    !normalized.startsWith("ollama/") &&
+    !normalized.startsWith("local/") &&
+    !normalized.startsWith("huggingface/")
+  ) {
+    candidates.add(`openrouter/${normalized}`);
+  }
+
+  return Array.from(candidates);
+};
+
+export const resolveModelSupportsVision = (modelId: string): boolean => {
+  return getVisionModelIdCandidates(modelId).some((candidate) =>
+    VISION_MODEL_IDS.has(candidate),
+  );
 };
 
 export const resolveModelInputTokenLimit = (
