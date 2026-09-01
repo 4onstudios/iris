@@ -45,7 +45,8 @@ const resolveConflictInEditor = (
       candidate.getModel()?.uri.toString() === args.modelUri,
   );
   const targetEditor =
-    matchingEditors.find((candidate) => candidate.hasTextFocus()) ?? matchingEditors[0];
+    matchingEditors.find((candidate: MonacoType.editor.ICodeEditor) => candidate.hasTextFocus()) ??
+    matchingEditors[0];
   const model = targetEditor?.getModel();
   if (!targetEditor || !model) {
     return;
