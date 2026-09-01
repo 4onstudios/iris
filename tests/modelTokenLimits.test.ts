@@ -15,6 +15,11 @@ describe("model input token limits", () => {
     expect(resolveModelSupportsVision("openrouter/deepseek/deepseek-v4-flash")).toBe(false);
   });
 
+  it("keeps direct OpenAI vision models multimodal under fail-closed metadata", () => {
+    expect(resolveModelSupportsVision("gpt-4o")).toBe(true);
+    expect(resolveModelSupportsVision("gpt-4o-mini")).toBe(true);
+  });
+
   it("fails closed for unclassified text-only or unknown model IDs", () => {
     expect(resolveModelSupportsVision("openrouter/openai/gpt-oss-20b:free")).toBe(false);
     expect(resolveModelSupportsVision("openrouter/example/new-text-only-model")).toBe(false);

@@ -1537,8 +1537,15 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       await persistLifecycle("cancelled", "cancelled", "cancelled", { phase });
     };
 
-    const isCancelled = async (): Promise<boolean> =>
-      await isRunCancellationRequested(resolvedRunId);
+    const isCancelled = async (): Promise<boolean> => {
+      try {
+        return await isRunCancellationRequested(resolvedRunId);
+      } catch (error) {
+        const err = error as Error;
+        console.warn("[agent] Failed to read run cancellation state:", err.message);
+        return false;
+      }
+    };
 
     await persistLifecycle("queued", "none", "request_received", {
       hasConversationHistory: Array.isArray(conversationHistory) && conversationHistory.length > 0,
