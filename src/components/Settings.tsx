@@ -1232,7 +1232,15 @@ const Settings = ({
     });
   };
 
+  const clearMcpJsonFormatTimer = useCallback(() => {
+    if (mcpJsonFormatTimerRef.current) {
+      clearTimeout(mcpJsonFormatTimerRef.current);
+      mcpJsonFormatTimerRef.current = null;
+    }
+  }, []);
+
   const openMcpJsonView = () => {
+    clearMcpJsonFormatTimer();
     const duplicateNames = findDuplicateMcpServerNames(mcpServers);
     if (duplicateNames.length > 0) {
       setMcpJsonError(
@@ -1248,10 +1256,17 @@ const Settings = ({
 
   const applyMcpJsonDraft = () => {
     try {
+      clearMcpJsonFormatTimer();
       const nextServers = jsonToMcpServers(mcpJsonDraft);
       if (nextServers.length > MAX_MCP_SERVERS) {
         throw new Error(
           `Too many MCP servers (${nextServers.length}). A maximum of ${MAX_MCP_SERVERS} servers is supported; remove some entries before saving.`,
+        );
+      }
+      const duplicateNames = findDuplicateMcpServerNames(nextServers);
+      if (duplicateNames.length > 0) {
+        throw new Error(
+          `MCP server names must be unique before saving JSON. Duplicate name${duplicateNames.length === 1 ? "" : "s"}: ${duplicateNames.join(", ")}.`,
         );
       }
       persistMcpServers(nextServers);
@@ -1276,6 +1291,7 @@ const Settings = ({
   };
 
   const formatMcpJsonDraft = () => {
+    clearMcpJsonFormatTimer();
     const formatted = formatJsonString(mcpJsonDraft);
     if (formatted !== null) setMcpJsonDraft(formatted);
   };
@@ -1289,20 +1305,23 @@ const Settings = ({
     const nextValue = value ?? "";
     setMcpJsonDraft(nextValue);
 
-    if (mcpJsonFormatTimerRef.current) clearTimeout(mcpJsonFormatTimerRef.current);
+    clearMcpJsonFormatTimer();
     mcpJsonFormatTimerRef.current = setTimeout(() => {
       const formatted = formatJsonString(nextValue);
       if (formatted !== null && formatted !== nextValue) {
         setMcpJsonDraft(formatted);
       }
+      mcpJsonFormatTimerRef.current = null;
     }, MCP_JSON_AUTO_FORMAT_DELAY_MS);
   };
 
   useEffect(() => {
-    return () => {
-      if (mcpJsonFormatTimerRef.current) clearTimeout(mcpJsonFormatTimerRef.current);
-    };
-  }, []);
+    if (activeTab !== "mcp" || mcpViewMode !== "json") {
+      clearMcpJsonFormatTimer();
+    }
+  }, [activeTab, clearMcpJsonFormatTimer, mcpViewMode]);
+
+  useEffect(() => clearMcpJsonFormatTimer, [clearMcpJsonFormatTimer]);
 
   const handleMcpJsonEditorMount = useCallback(
     (editor: MonacoType.editor.IStandaloneCodeEditor, monacoNs: Monaco) => {
@@ -2309,7 +2328,10 @@ const Settings = ({
                 <button
                   type="button"
                   className={`mcp-view-toggle-btn ${mcpViewMode === "list" ? "active" : ""}`}
-                  onClick={() => setMcpViewMode("list")}
+                  onClick={() => {
+                    clearMcpJsonFormatTimer();
+                    setMcpViewMode("list");
+                  }}
                   aria-pressed={mcpViewMode === "list"}
                 >
                   List
@@ -2380,6 +2402,7 @@ const Settings = ({
                     className="settings-danger-btn"
                     type="button"
                     onClick={() => {
+                      clearMcpJsonFormatTimer();
                       setMcpViewMode("list");
                       setMcpJsonError("");
                     }}
