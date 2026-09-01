@@ -15,22 +15,25 @@
   font-weight: 600;
 }
 
-/* Merge-conflict block highlighting (VS Code style): green for the
-   "current" (ours/HEAD) side, blue for the "incoming" (theirs) side. */
+/* Merge-conflict block highlighting (VS Code style): a "current" (ours/
+   HEAD) color and an "incoming" (theirs) color, mapped to the theme's diff
+   palette so they adapt to light/dark/custom themes instead of being
+   hardcoded. "current" reuses the diff-added green, "incoming" reuses the
+   diff-modified blue — the same association VS Code's diff/merge UI uses. */
 .iris-merge-conflict-current {
-  background-color: rgba(80, 200, 120, 0.2);
+  background-color: color-mix(in srgb, var(--color-diff-added, #3FB950) 20%, transparent);
 }
 
 .iris-merge-conflict-current-marker {
-  background-color: rgba(80, 200, 120, 0.35);
+  background-color: color-mix(in srgb, var(--color-diff-added, #3FB950) 35%, transparent);
 }
 
 .iris-merge-conflict-incoming {
-  background-color: rgba(64, 140, 255, 0.2);
+  background-color: color-mix(in srgb, var(--color-diff-modified, #569CD6) 20%, transparent);
 }
 
 .iris-merge-conflict-incoming-marker {
-  background-color: rgba(64, 140, 255, 0.35);
+  background-color: color-mix(in srgb, var(--color-diff-modified, #569CD6) 35%, transparent);
 }
 
 /* Floating "N of M Conflicts" navigator, VS Code's merge-editor style:
@@ -46,12 +49,12 @@
   gap: 6px;
   padding: 4px 8px;
   border-radius: 4px;
-  background-color: var(--color-bg-elevated, #2d2d30);
-  border: 1px solid var(--color-border, #454545);
-  color: var(--color-text-primary, #cccccc);
+  background-color: var(--color-bg-tertiary);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-primary);
   font-size: 12px;
   line-height: 1.4;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 2px 6px var(--color-shadow, rgba(0, 0, 0, 0.3));
   pointer-events: auto;
 }
 
@@ -76,7 +79,7 @@
 }
 
 .merge-conflict-navigator-button:hover {
-  background-color: rgba(255, 255, 255, 0.1);
+  background-color: var(--color-overlay-hover, rgba(255, 255, 255, 0.1));
 }
 
 @keyframes searchHighlightFade {

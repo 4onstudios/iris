@@ -101,10 +101,23 @@ const resolveConflictInEditor = (
 };
 
 // Whole-line background decorations for conflict blocks, VS Code style:
-// green for "current" (ours/HEAD), blue for "incoming" (theirs). Keyed by
+// a "current" (ours/HEAD) color and an "incoming" (theirs) color. Keyed by
 // model URI so multiple open editors/tabs don't clobber each other's
 // decoration ids.
 const modelDecorationIds = new Map<string, string[]>();
+
+// Overview ruler/minimap marks need a resolved color string, not a `var(...)`
+// reference (Monaco paints them on canvas), so read the current theme's
+// computed diff colors at decoration-build time. This re-resolves on every
+// refresh (each keystroke/theme toggle), so switching themes updates the
+// marks the next time the CodeLens provider recomputes.
+const readCssColorVar = (name: string, fallback: string): string => {
+  if (typeof document === "undefined") {
+    return fallback;
+  }
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return value || fallback;
+};
 
 const refreshConflictDecorations = (
   monacoNs: Monaco,
@@ -117,21 +130,26 @@ const refreshConflictDecorations = (
   // VS Code marks conflict regions in the overview ruler (the colored strip
   // next to the scrollbar) and the minimap, in addition to inline
   // highlighting, so conflicts anywhere in the file are visible without
-  // scrolling to them. Mirror that here with the same green/blue split.
+  // scrolling to them. Mirror that here, reusing the theme's diff-added
+  // (current) and diff-modified (incoming) colors so it adapts to
+  // light/dark/custom themes instead of a hardcoded green/blue.
+  const currentColor = readCssColorVar("--color-diff-added", "#3FB950");
+  const incomingColor = readCssColorVar("--color-diff-modified", "#569CD6");
+
   const currentOverviewRuler: MonacoType.editor.IModelDecorationOverviewRulerOptions = {
-    color: "rgba(80, 200, 120, 0.8)",
+    color: currentColor,
     position: monacoNs.editor.OverviewRulerLane.Full,
   };
   const incomingOverviewRuler: MonacoType.editor.IModelDecorationOverviewRulerOptions = {
-    color: "rgba(64, 140, 255, 0.8)",
+    color: incomingColor,
     position: monacoNs.editor.OverviewRulerLane.Full,
   };
   const currentMinimap: MonacoType.editor.IModelDecorationMinimapOptions = {
-    color: "rgba(80, 200, 120, 0.8)",
+    color: currentColor,
     position: monacoNs.editor.MinimapPosition.Inline,
   };
   const incomingMinimap: MonacoType.editor.IModelDecorationMinimapOptions = {
-    color: "rgba(64, 140, 255, 0.8)",
+    color: incomingColor,
     position: monacoNs.editor.MinimapPosition.Inline,
   };
 
