@@ -248,12 +248,14 @@ const createSharedRegistration = (monacoNs: Monaco): (() => void) => {
 
   monacoNs.editor.getModels().forEach(attachContentListener);
   const createModelDisposable = monacoNs.editor.onDidCreateModel(attachContentListener);
-  const disposeModelDisposable = monacoNs.editor.onWillDisposeModel((model) => {
-    const key = model.uri.toString();
-    contentListenerDisposables.get(key)?.dispose();
-    contentListenerDisposables.delete(key);
-    clearConflictDecorations(model);
-  });
+  const disposeModelDisposable = monacoNs.editor.onWillDisposeModel(
+    (model: MonacoType.editor.ITextModel) => {
+      const key = model.uri.toString();
+      contentListenerDisposables.get(key)?.dispose();
+      contentListenerDisposables.delete(key);
+      clearConflictDecorations(model);
+    },
+  );
 
   return () => {
     providerDisposable.dispose();
