@@ -181,15 +181,26 @@ const refreshConflictDecorations = (
         },
       });
     }
-    decorations.push({
-      range: new monacoNs.Range(block.separatorLine, 1, block.endLine, 1),
-      options: {
-        isWholeLine: true,
-        className: "iris-merge-conflict-incoming-marker",
-        overviewRuler: incomingOverviewRuler,
-        minimap: incomingMinimap,
+    decorations.push(
+      {
+        range: new monacoNs.Range(block.separatorLine, 1, block.separatorLine, 1),
+        options: {
+          isWholeLine: true,
+          className: "iris-merge-conflict-incoming-marker",
+          overviewRuler: incomingOverviewRuler,
+          minimap: incomingMinimap,
+        },
       },
-    });
+      {
+        range: new monacoNs.Range(block.endLine, 1, block.endLine, 1),
+        options: {
+          isWholeLine: true,
+          className: "iris-merge-conflict-incoming-marker",
+          overviewRuler: incomingOverviewRuler,
+          minimap: incomingMinimap,
+        },
+      },
+    );
     if (block.incomingLines.length > 0) {
       decorations.push({
         range: new monacoNs.Range(block.separatorLine + 1, 1, block.endLine - 1, 1),
