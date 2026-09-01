@@ -114,11 +114,37 @@ const refreshConflictDecorations = (
   const modelUri = model.uri.toString();
   const previousIds = modelDecorationIds.get(modelUri) ?? [];
 
+  // VS Code marks conflict regions in the overview ruler (the colored strip
+  // next to the scrollbar) and the minimap, in addition to inline
+  // highlighting, so conflicts anywhere in the file are visible without
+  // scrolling to them. Mirror that here with the same green/blue split.
+  const currentOverviewRuler: MonacoType.editor.IModelDecorationOverviewRulerOptions = {
+    color: "rgba(80, 200, 120, 0.8)",
+    position: monacoNs.editor.OverviewRulerLane.Full,
+  };
+  const incomingOverviewRuler: MonacoType.editor.IModelDecorationOverviewRulerOptions = {
+    color: "rgba(64, 140, 255, 0.8)",
+    position: monacoNs.editor.OverviewRulerLane.Full,
+  };
+  const currentMinimap: MonacoType.editor.IModelDecorationMinimapOptions = {
+    color: "rgba(80, 200, 120, 0.8)",
+    position: monacoNs.editor.MinimapPosition.Inline,
+  };
+  const incomingMinimap: MonacoType.editor.IModelDecorationMinimapOptions = {
+    color: "rgba(64, 140, 255, 0.8)",
+    position: monacoNs.editor.MinimapPosition.Inline,
+  };
+
   const newDecorations: MonacoType.editor.IModelDeltaDecoration[] = blocks.flatMap((block) => {
     const decorations: MonacoType.editor.IModelDeltaDecoration[] = [
       {
         range: new monacoNs.Range(block.startLine, 1, block.startLine, 1),
-        options: { isWholeLine: true, className: "iris-merge-conflict-current-marker" },
+        options: {
+          isWholeLine: true,
+          className: "iris-merge-conflict-current-marker",
+          overviewRuler: currentOverviewRuler,
+          minimap: currentMinimap,
+        },
       },
       {
         range: new monacoNs.Range(
@@ -127,15 +153,30 @@ const refreshConflictDecorations = (
           (block.baseLine ?? block.separatorLine) - 1,
           1,
         ),
-        options: { isWholeLine: true, className: "iris-merge-conflict-current" },
+        options: {
+          isWholeLine: true,
+          className: "iris-merge-conflict-current",
+          overviewRuler: currentOverviewRuler,
+          minimap: currentMinimap,
+        },
       },
       {
         range: new monacoNs.Range(block.separatorLine, 1, block.endLine, 1),
-        options: { isWholeLine: true, className: "iris-merge-conflict-incoming-marker" },
+        options: {
+          isWholeLine: true,
+          className: "iris-merge-conflict-incoming-marker",
+          overviewRuler: incomingOverviewRuler,
+          minimap: incomingMinimap,
+        },
       },
       {
         range: new monacoNs.Range(block.separatorLine + 1, 1, block.endLine - 1, 1),
-        options: { isWholeLine: true, className: "iris-merge-conflict-incoming" },
+        options: {
+          isWholeLine: true,
+          className: "iris-merge-conflict-incoming",
+          overviewRuler: incomingOverviewRuler,
+          minimap: incomingMinimap,
+        },
       },
     ];
     return decorations;

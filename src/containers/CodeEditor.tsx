@@ -38,6 +38,7 @@ import { normalizeFormattingEdits } from "../library/lsp/edits";
 import MonacoTabEditor, { MONACO_LOADING_SPINNER } from "../components/MonacoTabEditor";
 import { gitBlameProvider, formatBlameRelativeTime, type BlameInfo } from "../library/gitBlame";
 import { registerMergeConflictCodeLensProvider } from "../library/mergeConflictCodeLens";
+import { parseMergeConflicts, type MergeConflictBlock } from "../library/mergeConflicts";
 
 type LanguageOption = {
   label: string;
@@ -768,6 +769,9 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const [cursorPosition, setCursorPosition] = useState({ line: 1, col: 1 });
   const [selectionInfo, setSelectionInfo] = useState({ chars: 0, lines: 0 });
   const [totalLines, setTotalLines] = useState(0);
+  const [mergeConflictBlocks, setMergeConflictBlocks] = useState<MergeConflictBlock[]>([]);
+  const mergeConflictBlocksRef = useRef<MergeConflictBlock[]>([]);
+  const [activeMergeConflictIndex, setActiveMergeConflictIndex] = useState(0);
   const [showLanguageDropdown, setShowLanguageDropdown] = useState(false);
   const [showRuler, setShowRuler] = useState(false);
   const [isModified, setIsModified] = useState(false);
@@ -953,6 +957,13 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       mergeConflictCodeLensProviderRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    mergeConflictBlocksRef.current = mergeConflictBlocks;
+    setActiveMergeConflictIndex((prev) =>
+      mergeConflictBlocks.length === 0 ? 0 : Math.min(prev, mergeConflictBlocks.length - 1),
+    );
+  }, [mergeConflictBlocks]);
 
   // Memoize derived strings so they aren't recomputed on every render.
   // These are used by effects and JSX below; computing them once per content
@@ -1339,8 +1350,19 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   const getDiffAnchorLine = (hunk: DiffSessionHunk) => Math.max(1, hunk?.modifiedRangeStart || hunk?.newStart || 1);
 
-  const revealDiffAtIndex = useCallback((index: number): boolean => {
-    const targetDiffs = diffsRef.current || [];
+  const revealMergeConflictAtIndex = useCallback((index: number) => {
+    const editor = editorRef.current;
+    const blocks = mergeConflictBlocksRef.current;
+    if (!editor || blocks.length === 0) return;
+    const clamped = ((index % blocks.length) + blocks.length) % blocks.length;
+    const lineNumber = blocks[clamped].startLine;
+    editor.setPosition({ lineNumber, column: 1 });
+    editor.revealLineInCenter(lineNumber);
+    editor.focus();
+    setActiveMergeConflictIndex(clamped);
+  }, []);
+
+  const revealDiffAtIndex = useCallback((index: number): boolean => {    const targetDiffs = diffsRef.current || [];
     const targetIndex = clampDiffIndex(index, targetDiffs);
     const editor = editorRef.current;
     if (targetIndex < 0 || !editor) {
@@ -2251,6 +2273,14 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     onDirtyStateChange?.(path, isModified);
   }, [currentFile?.isDiff, currentFile?.path, isModified, onDirtyStateChange]);
 
+  // Recompute conflict-marker blocks when switching files (the content-change
+  // listener only fires on this model's own edits, not on model swaps).
+  useEffect(() => {
+    const model = editorRef.current?.getModel();
+    setMergeConflictBlocks(model ? parseMergeConflicts(model.getValue()) : []);
+    setActiveMergeConflictIndex(0);
+  }, [currentFile?.path, editorMountVersion]);
+
   useEffect(() => {
     const editor = editorRef.current;
     if (!editor) return;
@@ -2376,6 +2406,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     if (model) {
       initialContentRef.current = model.getValue();
       setTotalLines(model.getLineCount());
+      setMergeConflictBlocks(parseMergeConflicts(model.getValue()));
       monacoNs.editor.setModelLanguage(model, mapLanguageToMonaco(language.value));
       model.updateOptions({ tabSize, insertSpaces });
       clearMonacoScriptMarkers(monacoNs, model);
@@ -2875,6 +2906,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       const currentModel = editor.getModel();
       if (!currentModel) return;
       setTotalLines(currentModel.getLineCount());
+      setMergeConflictBlocks(parseMergeConflicts(currentModel.getValue()));
       const newCode = editor.getValue();
       if (!suppressChangeRef.current) onChange?.(null, { isUserInput: true }, newCode);
       if (initialContentRef.current !== null) setIsModified(newCode !== initialContentRef.current);
@@ -3270,6 +3302,32 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
                       loading={MONACO_LOADING_SPINNER}
                     />
                     <div ref={overlayRef} className="cm-inline-diff-overlay-layer monaco-inline-overlay" />
+                    {mergeConflictBlocks.length > 0 && (
+                      <div className="merge-conflict-navigator" role="status">
+                        <span className="merge-conflict-navigator-count">
+                          {activeMergeConflictIndex + 1} of {mergeConflictBlocks.length} Conflict
+                          {mergeConflictBlocks.length === 1 ? "" : "s"}
+                        </span>
+                        <button
+                          type="button"
+                          className="merge-conflict-navigator-button"
+                          onClick={() => revealMergeConflictAtIndex(activeMergeConflictIndex - 1)}
+                          title="Previous Conflict"
+                          aria-label="Previous Conflict"
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          className="merge-conflict-navigator-button"
+                          onClick={() => revealMergeConflictAtIndex(activeMergeConflictIndex + 1)}
+                          title="Next Conflict"
+                          aria-label="Next Conflict"
+                        >
+                          ↓
+                        </button>
+                      </div>
+                    )}
                   </>
                 )}
               </div>

@@ -33,6 +33,52 @@
   background-color: rgba(64, 140, 255, 0.35);
 }
 
+/* Floating "N of M Conflicts" navigator, VS Code's merge-editor style:
+   a small pill anchored to the top-right of the editor with prev/next
+   controls, visible only while the open file still has conflict markers. */
+.merge-conflict-navigator {
+  position: absolute;
+  top: 8px;
+  right: 24px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background-color: var(--color-bg-elevated, #2d2d30);
+  border: 1px solid var(--color-border, #454545);
+  color: var(--color-text-primary, #cccccc);
+  font-size: 12px;
+  line-height: 1.4;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+  pointer-events: auto;
+}
+
+.merge-conflict-navigator-count {
+  white-space: nowrap;
+}
+
+.merge-conflict-navigator-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.merge-conflict-navigator-button:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
 @keyframes searchHighlightFade {
   0% {
     background-color: rgba(255, 255, 0, 0.4);
