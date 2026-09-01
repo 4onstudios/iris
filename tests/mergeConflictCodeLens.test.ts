@@ -133,7 +133,7 @@ const makeFakeMonaco = () => {
   }) => ({
     getModel: () => e.model,
     getOption: (_opt: string) => e.readOnly,
-    hasTextFocus: () => e.focused,
+    hasWidgetFocus: () => e.focused,
     executeEdits: e.executeEdits,
   });
 

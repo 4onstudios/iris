@@ -1915,8 +1915,16 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     monaco.editor.setTheme(activeMonacoTheme);
     // Overview-ruler/minimap merge-conflict marks are resolved from CSS
     // custom properties, not `var(...)`, so switching themes doesn't
-    // repaint them on its own — force a CodeLens refresh here.
-    notifyMergeConflictThemeChanged(monaco);
+    // repaint them on its own — force a CodeLens refresh here. This effect
+    // is a descendant of ThemeProvider, and React flushes passive effects
+    // bottom-up (children before ancestors), so if we called
+    // notifyMergeConflictThemeChanged synchronously here it would run
+    // before ThemeProvider's own effect has written the new CSS custom
+    // properties to the document root, sampling stale colors. Defer to a
+    // rAF so it runs after all passive effects (including the ancestor's)
+    // have committed.
+    const rafId = requestAnimationFrame(() => notifyMergeConflictThemeChanged(monaco));
+    return () => cancelAnimationFrame(rafId);
   }, [activeMonacoTheme, monaco]);
 
   useEffect(() => {
@@ -1986,7 +1994,13 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   useEffect(() => {
     monacoRef.current?.editor.setTheme(activeMonacoTheme);
-    if (monacoRef.current) notifyMergeConflictThemeChanged(monacoRef.current);
+    // See the comment on the defineMonacoThemes effect above: defer past
+    // this render's passive-effect flush so ThemeProvider's ancestor effect
+    // (which writes the new CSS custom properties) has already committed.
+    const rafId = requestAnimationFrame(() => {
+      if (monacoRef.current) notifyMergeConflictThemeChanged(monacoRef.current);
+    });
+    return () => cancelAnimationFrame(rafId);
   }, [activeMonacoTheme]);
 
   const handleEditorBeforeMount = useCallback((monacoNs: Monaco) => {
@@ -3328,8 +3342,8 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
                     />
                     <div ref={overlayRef} className="cm-inline-diff-overlay-layer monaco-inline-overlay" />
                     {mergeConflictBlocks.length > 0 && (
-                      <div className="merge-conflict-navigator" role="status">
-                        <span className="merge-conflict-navigator-count">
+                      <div className="merge-conflict-navigator">
+                        <span className="merge-conflict-navigator-count" role="status">
                           {activeMergeConflictIndex + 1} of {mergeConflictBlocks.length} Conflict
                           {mergeConflictBlocks.length === 1 ? "" : "s"}
                         </span>

@@ -38,14 +38,17 @@ const resolveConflictInEditor = (
   // differing read-only state, e.g. only one pane is rate-limited), so among
   // matches prefer whichever editor currently has focus rather than the
   // first match — otherwise an action could silently no-op in the writable
-  // pane or edit through the read-only one.
+  // pane or edit through the read-only one. Use hasWidgetFocus rather than
+  // hasTextFocus: clicking a CodeLens link focuses the lens widget, not the
+  // text area, so hasTextFocus would be false for the very pane whose lens
+  // was just clicked.
   const editors = monacoNs.editor.getEditors();
   const matchingEditors = editors.filter(
     (candidate: MonacoType.editor.ICodeEditor) =>
       candidate.getModel()?.uri.toString() === args.modelUri,
   );
   const targetEditor =
-    matchingEditors.find((candidate: MonacoType.editor.ICodeEditor) => candidate.hasTextFocus()) ??
+    matchingEditors.find((candidate: MonacoType.editor.ICodeEditor) => candidate.hasWidgetFocus()) ??
     matchingEditors[0];
   const model = targetEditor?.getModel();
   if (!targetEditor || !model) {
