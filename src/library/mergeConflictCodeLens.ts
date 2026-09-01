@@ -164,7 +164,9 @@ const refreshConflictDecorations = (
           minimap: currentMinimap,
         },
       },
-      {
+    ];
+    if (block.currentLines.length > 0) {
+      decorations.push({
         range: new monacoNs.Range(
           block.startLine + 1,
           1,
@@ -177,17 +179,19 @@ const refreshConflictDecorations = (
           overviewRuler: currentOverviewRuler,
           minimap: currentMinimap,
         },
+      });
+    }
+    decorations.push({
+      range: new monacoNs.Range(block.separatorLine, 1, block.endLine, 1),
+      options: {
+        isWholeLine: true,
+        className: "iris-merge-conflict-incoming-marker",
+        overviewRuler: incomingOverviewRuler,
+        minimap: incomingMinimap,
       },
-      {
-        range: new monacoNs.Range(block.separatorLine, 1, block.endLine, 1),
-        options: {
-          isWholeLine: true,
-          className: "iris-merge-conflict-incoming-marker",
-          overviewRuler: incomingOverviewRuler,
-          minimap: incomingMinimap,
-        },
-      },
-      {
+    });
+    if (block.incomingLines.length > 0) {
+      decorations.push({
         range: new monacoNs.Range(block.separatorLine + 1, 1, block.endLine - 1, 1),
         options: {
           isWholeLine: true,
@@ -195,8 +199,8 @@ const refreshConflictDecorations = (
           overviewRuler: incomingOverviewRuler,
           minimap: incomingMinimap,
         },
-      },
-    ];
+      });
+    }
     return decorations;
   });
 
