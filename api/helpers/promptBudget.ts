@@ -4,7 +4,10 @@ export type ConversationMessageLike = {
   continuationType?: string;
 };
 
-export { resolveModelInputTokenLimit } from "./modelTokenLimits";
+export {
+  resolveModelInputTokenLimit,
+  resolveModelSupportsVision,
+} from "./modelTokenLimits";
 
 type PromptBudgetBuildOptions<T extends ConversationMessageLike> = {
   effectiveMessage: string;

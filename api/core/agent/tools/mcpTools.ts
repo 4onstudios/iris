@@ -1,6 +1,7 @@
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
 import Ajv from "ajv";
+import type { JSONSchema7 } from "json-schema";
 import os from "os";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
@@ -132,37 +133,6 @@ const buildAugmentedPath = (): string => {
   return Array.from(new Set(pathParts.join(":").split(":"))).join(":");
 };
 
-const splitCommandString = (value: string): string[] => {
-  const parts: string[] = [];
-  const regex = /[^\s"']+|"([^"]*)"|'([^']*)'/g;
-  let match: RegExpExecArray | null;
-
-  while ((match = regex.exec(value)) !== null) {
-    parts.push(match[1] ?? match[2] ?? match[0]);
-  }
-
-  return parts;
-};
-
-const normalizeCommandAndArgs = (
-  command: string,
-  args: string[],
-): { command: string; args: string[] } => {
-  const commandParts = splitCommandString(command.trim());
-
-  if (commandParts.length === 0) {
-    return { command: command.trim(), args: [...args] };
-  }
-
-  const normalizedCommand = commandParts[0];
-  const inlineArgs = commandParts.slice(1);
-
-  return {
-    command: normalizedCommand,
-    args: [...inlineArgs, ...args],
-  };
-};
-
 type CommandCandidate = {
   command: string;
   prependArgs?: string[];
@@ -217,7 +187,6 @@ const createTransportParams = (
   server: McpServerConfig,
   workspacePath: string,
 ): StdioServerParameters => {
-  const normalized = normalizeCommandAndArgs(server.command, server.args);
   const env = {
     ...process.env,
     ...server.env,
@@ -225,8 +194,8 @@ const createTransportParams = (
   env.PATH = buildAugmentedPath();
 
   return {
-    command: normalized.command,
-    args: normalized.args,
+    command: server.command.trim(),
+    args: [...server.args],
     env,
     cwd: workspacePath,
     stderr: "pipe",
@@ -237,30 +206,25 @@ const connectClient = async (
   server: McpServerConfig,
   workspacePath: string,
 ): Promise<{ client: Client; transport: StdioClientTransport }> => {
-  const normalized = normalizeCommandAndArgs(server.command, server.args);
-  const commandCandidates = getCommandCandidates(normalized.command);
+  const command = server.command.trim();
+  const args = [...server.args];
+  const commandCandidates = getCommandCandidates(command);
   const attempted: string[] = [];
   let lastError: Error | null = null;
 
   for (const candidate of commandCandidates) {
-    const candidateTokens = splitCommandString(candidate.command);
-    const candidateCommand = candidateTokens[0] || candidate.command;
-    const candidateInlineArgs = candidateTokens.slice(1);
     const client = new Client({ name: "iris-mcp", version: "1.0.0" });
     const transport = new StdioClientTransport({
       ...createTransportParams(server, workspacePath),
-      command: candidateCommand,
+      command: candidate.command,
       args: [
-        ...candidateInlineArgs,
         ...(candidate.prependArgs || []),
-        ...normalized.args,
+        ...args,
       ],
     });
 
     attempted.push(
-      `${candidateCommand}${
-        candidateInlineArgs.length > 0 ? ` ${candidateInlineArgs.join(" ")}` : ""
-      }${
+      `${candidate.command}${
         (candidate.prependArgs || []).length > 0
           ? ` ${(candidate.prependArgs || []).join(" ")}`
           : ""
@@ -285,7 +249,7 @@ const connectClient = async (
   // Some desktop launch contexts have constrained PATH/environment.
   // If direct spawn failed with ENOENT, retry through a login shell.
   if (lastError && /ENOENT/i.test(lastError.message || "")) {
-    const shellCommand = toShellCommand(normalized.command, normalized.args);
+    const shellCommand = toShellCommand(command, args);
     const shellCandidates = ["/bin/zsh", "/bin/bash"];
 
     for (const shellPath of shellCandidates) {
@@ -577,13 +541,28 @@ export const buildMcpTools = async (
         ? JSON.stringify(tool.inputSchema).slice(0, 800)
         : "{}";
 
+      // Expose the MCP server's declared JSON Schema directly to the model's
+      // function-calling API instead of an unconstrained passthrough object.
+      // Previously every MCP tool used `z.object({}).passthrough()`, so the
+      // model had no structured schema to call against and had to *guess*
+      // the parameter shape from a text blob in the description. That caused
+      // repeated invalid tool calls (caught by Ajv validation below) until
+      // the tool-call budget's repeated-call guard kicked in and forced an
+      // abrupt synthesis/response. Passing the real JSON Schema lets
+      // providers that support structured tool calling constrain arguments
+      // correctly on the first attempt.
+      const toolInputSchema =
+        tool.inputSchema && Object.keys(tool.inputSchema).length > 0
+          ? (tool.inputSchema as unknown as JSONSchema7)
+          : z.object({}).passthrough();
+
       registered[key] = createTool({
         id: key,
         description:
           `MCP tool from server '${server.name}' (${server.command}) named '${tool.name}'. ` +
           `Pass the tool arguments directly as fields in the input object and match the declared schema exactly.` +
           `\n\nDeclared input schema:\n${schemaPreview}`,
-        inputSchema: z.object({}).passthrough(),
+        inputSchema: toolInputSchema,
         execute: async (params: Record<string, unknown>) => {
           const input = params || {};
           const validationError = validateMcpToolInput(

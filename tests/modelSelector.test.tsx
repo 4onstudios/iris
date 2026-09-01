@@ -197,6 +197,8 @@ describe("ModelSelector", () => {
     ).find((el) => el.textContent?.includes("Kimi K3 (via OpenRouter)"));
 
     expect(kimiK3Option).not.toBeNull();
+    expect(kimiK3Option?.querySelector(".model-option-vision-badge")).not.toBeNull();
+    expect(kimiK3Option?.getAttribute("aria-label")).toContain("supports image input");
 
     await act(async () => {
       Simulate.click(kimiK3Option!);

@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { createPortal } from "react-dom";
 import Star from "./icons/Star";
+import ImageIcon from "./icons/Image";
 import "../styles/ModelSelector.css";
 
 type ModelOption = {
@@ -11,6 +12,7 @@ type ModelOption = {
   origin?: "openrouter" | "direct";
   tier: number;
   contextWindow: string;
+  supportsVision?: boolean;
 };
 
 export type AvailableModelOption = {
@@ -18,6 +20,7 @@ export type AvailableModelOption = {
   name: string;
   provider: string;
   tier: number;
+  supportsVision?: boolean;
 };
 
 type ModelSelectorProps = {
@@ -52,6 +55,7 @@ const AVAILABLE_MODELS: ModelOption[] = [
     provider: "OpenRouter",
     tier: 3,
     contextWindow: "400K",
+    supportsVision: true,
   },
    {
     id: "openrouter/deepseek/deepseek-v4-flash",
@@ -68,6 +72,7 @@ const AVAILABLE_MODELS: ModelOption[] = [
     provider: "OpenRouter",
     tier: 3,
     contextWindow: "256K",
+    supportsVision: true,
   },
   {
     id: "openrouter/deepseek/deepseek-chat",
@@ -84,6 +89,7 @@ const AVAILABLE_MODELS: ModelOption[] = [
     provider: "OpenRouter",
     tier: 2,
     contextWindow: "128K",
+    supportsVision: true,
   },
 
   // Google (direct)
@@ -94,6 +100,7 @@ const AVAILABLE_MODELS: ModelOption[] = [
     provider: "Google",
     tier: 3,
     contextWindow: "173K",
+    supportsVision: true,
   },
   {
     id: "gemini-3.5-flash",
@@ -102,6 +109,7 @@ const AVAILABLE_MODELS: ModelOption[] = [
     provider: "Google",
     tier: 2,
     contextWindow: "1M",
+    supportsVision: true,
   },
 
   // OpenAI (direct)
@@ -112,6 +120,7 @@ const AVAILABLE_MODELS: ModelOption[] = [
     provider: "OpenAI",
     tier: 3,
     contextWindow: "192K",
+    supportsVision: true,
   },
   {
     id: "gpt-5.2-codex",
@@ -120,6 +129,7 @@ const AVAILABLE_MODELS: ModelOption[] = [
     provider: "OpenAI",
     tier: 3,
     contextWindow: "400K",
+    supportsVision: true,
   },
   {
     id: "gpt-5.3-codex",
@@ -128,6 +138,7 @@ const AVAILABLE_MODELS: ModelOption[] = [
     provider: "OpenAI",
     tier: 3,
     contextWindow: "400K",
+    supportsVision: true,
   },
   {
     id: "gpt-5.4",
@@ -136,6 +147,7 @@ const AVAILABLE_MODELS: ModelOption[] = [
     provider: "OpenAI",
     tier: 3,
     contextWindow: "1M",
+    supportsVision: true,
   },
 
   // Anthropic (direct)
@@ -146,6 +158,7 @@ const AVAILABLE_MODELS: ModelOption[] = [
     provider: "Anthropic",
     tier: 2,
     contextWindow: "200K",
+    supportsVision: true,
   },
   {
     id: "claude-opus-4-8",
@@ -154,6 +167,7 @@ const AVAILABLE_MODELS: ModelOption[] = [
     provider: "Anthropic",
     tier: 3,
     contextWindow: "1M",
+    supportsVision: true,
   },
   {
     id: "claude-fable-5",
@@ -162,6 +176,7 @@ const AVAILABLE_MODELS: ModelOption[] = [
     provider: "Anthropic",
     tier: 3,
     contextWindow: "1M",
+    supportsVision: true,
   },
   {
     id: "claude-sonnet-4-6",
@@ -170,6 +185,7 @@ const AVAILABLE_MODELS: ModelOption[] = [
     provider: "Anthropic",
     tier: 2,
     contextWindow: "1M",
+    supportsVision: true,
   },
 ];
 
@@ -184,10 +200,15 @@ export const getAvailableModels = (): AvailableModelOption[] =>
     name: model.name,
     provider: model.provider,
     tier: model.tier,
+    supportsVision: model.supportsVision,
   }));
 
 export const getModelContextWindow = (modelId: string): string => {
   return MODELS_WITH_ORIGIN.find((m) => m.id === modelId)?.contextWindow || "Unknown";
+};
+
+export const getModelSupportsVision = (modelId: string): boolean => {
+  return MODELS_WITH_ORIGIN.find((m) => m.id === modelId)?.supportsVision === true;
 };
 
 const ModelSelector = ({
@@ -386,6 +407,7 @@ const ModelSelector = ({
     const modelOrigin = resolveModelOrigin(model);
     const originLabel = ORIGIN_LABELS[modelOrigin];
     const tierLabel = model.tier >= 3 ? "high capability" : model.tier === 2 ? "balanced" : "fast";
+    const visionLabel = model.supportsVision ? ", supports image input" : "";
 
     return (
       <button
@@ -405,11 +427,16 @@ const ModelSelector = ({
         onClick={() => handleModelSelect(model.id)}
         tabIndex={-1}
         aria-describedby={`${descriptionId} ${metaId}`}
-        aria-label={`${model.name}, ${model.provider}, ${originLabel}, ${tierLabel}, ${model.contextWindow} context${isSelected ? ", selected" : ""}`}
+        aria-label={`${model.name}, ${model.provider}, ${originLabel}, ${tierLabel}, ${model.contextWindow} context${visionLabel}${isSelected ? ", selected" : ""}`}
       >
         <div className="model-option-header">
           <div className="model-option-name-with-stars">
             <span className="model-option-name">{model.name}</span>
+            {model.supportsVision && (
+              <span className="model-option-vision-badge" title="Supports image input" aria-hidden="true">
+                <ImageIcon width={12} height={12} />
+              </span>
+            )}
             {model.tier && (
               <div className="model-option-stars" aria-hidden="true">
                 {[...Array(model.tier)].map((_, i) => (

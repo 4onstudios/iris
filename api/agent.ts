@@ -42,6 +42,7 @@ import {
   truncateText,
   buildPromptWithinTokenBudget,
   resolveModelInputTokenLimit,
+  resolveModelSupportsVision,
 } from "./helpers/promptBudget";
 import {
   parseSlashCommandRequest,
@@ -1536,8 +1537,15 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       await persistLifecycle("cancelled", "cancelled", "cancelled", { phase });
     };
 
-    const isCancelled = async (): Promise<boolean> =>
-      await isRunCancellationRequested(resolvedRunId);
+    const isCancelled = async (): Promise<boolean> => {
+      try {
+        return await isRunCancellationRequested(resolvedRunId);
+      } catch (error) {
+        const err = error as Error;
+        console.warn("[agent] Failed to read run cancellation state:", err.message);
+        throw err;
+      }
+    };
 
     await persistLifecycle("queued", "none", "request_received", {
       hasConversationHistory: Array.isArray(conversationHistory) && conversationHistory.length > 0,
@@ -2029,12 +2037,14 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     const budgetedConversationHistory = promptBuild.budgetedConversationHistory;
     const prompt = promptBuild.prompt;
 
-    const multimodalImageParts = await resolveImageMessageParts(
-      safeFilesInContext,
-      workspacePath,
-      isWebWorkspace,
-      hasDesktopAuth(req),
-    );
+    const multimodalImageParts = resolveModelSupportsVision(modelId)
+      ? await resolveImageMessageParts(
+          safeFilesInContext,
+          workspacePath,
+          isWebWorkspace,
+          hasDesktopAuth(req),
+        )
+      : [];
     const modelInput: string | MultimodalMessage[] =
       multimodalImageParts.length > 0
         ? [
@@ -2164,6 +2174,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
     const generateBackendOnlySynthesis = async (
       completedToolResults: ExecutedToolResult[],
+      stopReason?: ToolCallBudget["stopReason"],
     ): Promise<AgentGenerateResult> => {
       const completedResults = completedToolResults.length > 0
         ? serializeToolResultsForContinuation(
@@ -2171,7 +2182,11 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             "unknown_tool",
           )
         : "No tools completed before the action budget was exhausted.";
-      const synthesisPrompt = `${prompt}\n\nThe server-side tool-action budget is exhausted. Do not call any tools. Produce the final answer now using only the conversation and completed tool results below. Clearly distinguish verified findings from uncertainty.\n\nCompleted tool results:\n${completedResults}`;
+      const stopReasonExplanation =
+        stopReason === "repeated_call"
+          ? "The same tool was called with identical arguments several times in a row, so tool execution was stopped to avoid a repetitive loop. Briefly tell the user this happened (which tool, and that it was called repeatedly with the same arguments) before summarizing whatever was accomplished, based on the actual outcomes in the completed tool results below — do not assume the repeated calls failed."
+          : "The server-side tool-action budget is exhausted.";
+      const synthesisPrompt = `${prompt}\n\n${stopReasonExplanation} Do not call any tools. Produce the final answer now using only the conversation and completed tool results below. Clearly distinguish verified findings from uncertainty.\n\nCompleted tool results:\n${completedResults}`;
 
       return generateWithRetry(
         agent,
@@ -2637,6 +2652,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         ) {
           const synthesisResult = await generateBackendOnlySynthesis(
             normalizedStreamExecutedResults,
+            toolCallBudget.stopReason,
           );
           finalResponseText = synthesisResult.text || finalText;
           normalizedStreamToolCalls = [];
@@ -3484,7 +3500,10 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       pendingConfirmations.length === 0 &&
       (toolCallsUsed >= maxToolCalls || toolCallBudget.stopReason === "repeated_call")
     ) {
-      const synthesisResult = await generateBackendOnlySynthesis(normalizedExecutedToolResults);
+      const synthesisResult = await generateBackendOnlySynthesis(
+        normalizedExecutedToolResults,
+        toolCallBudget.stopReason,
+      );
       responseText = synthesisResult.text || responseText;
       usageSummary = mergeTokenUsage(usageSummary, normalizeTokenUsage(synthesisResult.usage));
       normalizedToolCalls = [];

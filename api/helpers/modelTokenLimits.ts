@@ -79,6 +79,79 @@ const inferModelLimitByPattern = (modelId: string): number | null => {
   return null;
 };
 
+// Models known to accept image content parts at the provider/endpoint level.
+// Keep this exact-match metadata in sync with selectable model metadata rather
+// than inferring from provider/family substrings.
+const VISION_MODEL_IDS = new Set([
+  "openrouter/openai/gpt-5.3-codex",
+  "openrouter/moonshotai/kimi-k2.5",
+  "openrouter/moonshotai/kimi-k3",
+  "openrouter/z-ai/glm-5.3-flash",
+  "openrouter/google/gemini-2.5-pro",
+  "openrouter/google/gemini-2.5-flash",
+  "gemini-2.5-pro",
+  "gemini-3-flash-preview",
+  "gemini-3.1-pro-preview",
+  "gemini-3.5-flash",
+  "gpt-5.2",
+  "gpt-5.2-codex",
+  "gpt-5.3-codex",
+  "gpt-5.4",
+  "gpt-4o",
+  "gpt-4o-mini",
+  "claude-haiku-4-5",
+  "claude-opus-4-8",
+  "claude-fable-5",
+  "claude-sonnet-4-6",
+]);
+
+const stripProviderSuffix = (modelId: string): string => {
+  return modelId.endsWith("-other")
+    ? modelId.slice(0, -"-other".length)
+    : modelId;
+};
+
+const getVisionModelIdCandidates = (modelId: string): string[] => {
+  const normalized = stripProviderSuffix((modelId || "").trim().toLowerCase());
+  if (!normalized) return [];
+
+  const candidates = new Set<string>([normalized]);
+
+  if (normalized.startsWith("openrouter/")) {
+    candidates.add(normalized.slice("openrouter/".length));
+  }
+
+  if (normalized.startsWith("openai/")) {
+    candidates.add(normalized.slice("openai/".length));
+  }
+
+  if (normalized.startsWith("google/")) {
+    candidates.add(normalized.slice("google/".length));
+  }
+
+  if (normalized.startsWith("anthropic/")) {
+    candidates.add(normalized.slice("anthropic/".length));
+  }
+
+  if (
+    normalized.includes("/") &&
+    !normalized.startsWith("openrouter/") &&
+    !normalized.startsWith("ollama/") &&
+    !normalized.startsWith("local/") &&
+    !normalized.startsWith("huggingface/")
+  ) {
+    candidates.add(`openrouter/${normalized}`);
+  }
+
+  return Array.from(candidates);
+};
+
+export const resolveModelSupportsVision = (modelId: string): boolean => {
+  return getVisionModelIdCandidates(modelId).some((candidate) =>
+    VISION_MODEL_IDS.has(candidate),
+  );
+};
+
 export const resolveModelInputTokenLimit = (
   modelId: string,
   fallback = 64_000,

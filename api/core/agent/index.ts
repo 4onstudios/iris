@@ -72,7 +72,7 @@ import {
   loadSkillsFromDirectories,
   type SkillEntry,
 } from "./utils/skillsDiscovery";
-import { resolveModelInputTokenLimit } from "../../helpers/promptBudget";
+import { resolveModelInputTokenLimit, resolveModelSupportsVision } from "../../helpers/promptBudget";
 // Browser-backed fallback for providers without native web search.
 import { webSearchTool as browserWebSearchTool } from "./tools/webSearch";
 //for skills to be called by the workspace
@@ -999,6 +999,7 @@ export const createCodingAgent = async (
   const mcpServers = options.mcpServers || [];
   const terminalAutoApproveRules = options.terminalAutoApproveRules;
   const modelInputTokenLimit = resolveModelInputTokenLimit(modelId);
+  const modelSupportsVision = resolveModelSupportsVision(modelId);
   const resolvedStreamErrorRetryConfig = resolveStreamErrorRetryConfig(
     options.streamErrorRetry,
   );
@@ -1445,7 +1446,7 @@ export const createCodingAgent = async (
 
     // Token-aware budgeting: enforce model-specific input token limits.
     // TokenLimiterProcessor limits input tokens; outputProcessors can compress output if needed.
-    inputProcessors: [new MultimodalTokenLimiterProcessor(modelInputTokenLimit)],
+    inputProcessors: [new MultimodalTokenLimiterProcessor(modelInputTokenLimit, modelSupportsVision)],
     outputProcessors: [workspaceMutationBridge, new ToolResultSafetyProcessor()],
     // Keep helper defaults unless explicit retry overrides are provided.
     ...errorProcessorOverrides,

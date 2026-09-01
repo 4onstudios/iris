@@ -2,6 +2,8 @@ import {
   loadMcpServersFromStorage,
   saveMcpServersToStorage,
   MCP_SERVERS_STORAGE_KEY,
+  findDuplicateMcpServerNames,
+  normalizeMcpServerCommandLine,
   sanitizeMcpServers,
   type McpServerConfig,
 } from "../src/library/mcpSettings";
@@ -87,30 +89,30 @@ describe("mcp settings sanitization", () => {
     });
   });
 
-  it("normalizes full command strings into command plus args", () => {
+  it("preserves imported JSON command fields atomically", () => {
     const result = sanitizeMcpServers([
       {
         id: "server-cmd",
-        name: "Blender",
-        command: "uvx blender-mcp",
-        args: [],
+        name: "Windows Node",
+        command: "C:\\Program Files\\nodejs\\node.exe",
+        args: ["server.js"],
         enabled: true,
       },
     ]);
 
     expect(result).toHaveLength(1);
     expect(result[0]).toMatchObject({
-      command: "uvx",
-      args: ["blender-mcp"],
+      command: "C:\\Program Files\\nodejs\\node.exe",
+      args: ["server.js"],
     });
   });
 
-  it("normalizes full command strings when loading drafts from storage", () => {
+  it("preserves command fields when loading drafts from storage", () => {
     saveMcpServersToStorage([
       {
         id: "draft-cmd",
-        name: "Draft Blender",
-        command: "uvx blender-mcp",
+        name: "Draft Windows Node",
+        command: "C:\\Program Files\\nodejs\\node.exe",
         args: [],
         env: {},
         enabled: true,
@@ -120,8 +122,53 @@ describe("mcp settings sanitization", () => {
     const loaded = loadMcpServersFromStorage();
     expect(loaded).toHaveLength(1);
     expect(loaded[0]).toMatchObject({
+      command: "C:\\Program Files\\nodejs\\node.exe",
+      args: [],
+    });
+  });
+
+  it("normalizes full command strings through the form command-line path", () => {
+    expect(normalizeMcpServerCommandLine("uvx blender-mcp", [])).toEqual({
       command: "uvx",
       args: ["blender-mcp"],
     });
+
+    expect(
+      normalizeMcpServerCommandLine("\"C:\\Program Files\\nodejs\\node.exe\" server.js", ["--verbose"]),
+    ).toEqual({
+      command: "C:\\Program Files\\nodejs\\node.exe",
+      args: ["server.js", "--verbose"],
+    });
+  });
+
+  it("finds duplicate trimmed server names", () => {
+    const duplicates = findDuplicateMcpServerNames([
+      {
+        id: "server-1",
+        name: " Filesystem ",
+        command: "node",
+        args: [],
+        env: {},
+        enabled: true,
+      },
+      {
+        id: "server-2",
+        name: "Filesystem",
+        command: "node",
+        args: [],
+        env: {},
+        enabled: true,
+      },
+      {
+        id: "server-3",
+        name: "",
+        command: "node",
+        args: [],
+        env: {},
+        enabled: true,
+      },
+    ]);
+
+    expect(duplicates).toEqual(["Filesystem"]);
   });
 });
