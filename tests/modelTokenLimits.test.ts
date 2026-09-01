@@ -15,7 +15,9 @@ describe("model input token limits", () => {
     expect(resolveModelSupportsVision("openrouter/deepseek/deepseek-v4-flash")).toBe(false);
   });
 
-  it("defaults local runtimes to text-only unless explicitly classified", () => {
+  it("fails closed for unclassified text-only or unknown model IDs", () => {
+    expect(resolveModelSupportsVision("openrouter/openai/gpt-oss-20b:free")).toBe(false);
+    expect(resolveModelSupportsVision("openrouter/example/new-text-only-model")).toBe(false);
     expect(resolveModelSupportsVision("ollama/llama3.2")).toBe(false);
     expect(resolveModelSupportsVision("local/my-model")).toBe(false);
   });

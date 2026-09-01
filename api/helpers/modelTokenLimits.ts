@@ -103,29 +103,11 @@ const VISION_MODEL_IDS = new Set([
   "claude-sonnet-4-6",
 ]);
 
-// Models known to reject image content parts at the provider/endpoint level.
-const TEXT_ONLY_MODEL_IDS = new Set([
-  "openrouter/deepseek/deepseek-chat",
-  "openrouter/deepseek/deepseek-v4-flash",
-  "openrouter/z-ai/glm-5.2",
-  "openrouter/z-ai/glm-4.5-air:free",
-  "openrouter/minimax/minimax-m3",
-  "openrouter/poolside/laguna-xs.2:free",
-  "huggingface/moonshotai/Kimi-K2.7-Code:fastest",
-  "huggingface/Qwen/Qwen3-235B-A22B:fastest",
-  "huggingface/deepseek-ai/DeepSeek-V3-0324:fastest",
-  "huggingface/mistralai/Mistral-Small-3.2-24B-Instruct-2506:fastest",
-].map((id) => id.toLowerCase()));
-
 export const resolveModelSupportsVision = (modelId: string): boolean => {
   const normalized = (modelId || "").trim().toLowerCase();
   if (!normalized) return false;
 
-  if (VISION_MODEL_IDS.has(normalized)) return true;
-  if (TEXT_ONLY_MODEL_IDS.has(normalized)) return false;
-  if (normalized.startsWith("ollama/") || normalized.startsWith("local/")) return false;
-
-  return true;
+  return VISION_MODEL_IDS.has(normalized);
 };
 
 export const resolveModelInputTokenLimit = (
