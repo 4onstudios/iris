@@ -126,16 +126,25 @@ const ensureCommandsRegistered = (monacoNs: Monaco) => {
   }
   commandsRegistered = true;
 
+  const createCommandHandler =
+    (resolution: MergeConflictResolution) =>
+    (_accessor: unknown, args: ConflictCommandArgs): void => {
+      resolveConflictInEditor(monacoNs, args, resolution);
+    };
+
   registeredCommandDisposables.push(
-    monacoNs.editor.registerCommand(ACCEPT_CURRENT_COMMAND_ID, (_accessor, args: ConflictCommandArgs) => {
-      resolveConflictInEditor(monacoNs, args, "current");
-    }),
-    monacoNs.editor.registerCommand(ACCEPT_INCOMING_COMMAND_ID, (_accessor, args: ConflictCommandArgs) => {
-      resolveConflictInEditor(monacoNs, args, "incoming");
-    }),
-    monacoNs.editor.registerCommand(ACCEPT_BOTH_COMMAND_ID, (_accessor, args: ConflictCommandArgs) => {
-      resolveConflictInEditor(monacoNs, args, "both");
-    }),
+    monacoNs.editor.registerCommand(
+      ACCEPT_CURRENT_COMMAND_ID,
+      createCommandHandler("current"),
+    ),
+    monacoNs.editor.registerCommand(
+      ACCEPT_INCOMING_COMMAND_ID,
+      createCommandHandler("incoming"),
+    ),
+    monacoNs.editor.registerCommand(
+      ACCEPT_BOTH_COMMAND_ID,
+      createCommandHandler("both"),
+    ),
   );
 };
 
