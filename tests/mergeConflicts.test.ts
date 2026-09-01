@@ -104,6 +104,49 @@ describe("parseMergeConflicts", () => {
     expect(parseMergeConflicts(text)).toEqual([]);
   });
 
+  it("parses a CRLF-formatted document (Windows line endings)", () => {
+    const text = [
+      "before",
+      "<<<<<<< HEAD",
+      "current line 1",
+      "current line 2",
+      "=======",
+      "incoming line 1",
+      ">>>>>>> feature-branch",
+      "after",
+    ].join("\r\n");
+
+    const blocks = parseMergeConflicts(text);
+    expect(blocks).toHaveLength(1);
+    const block = blocks[0];
+    expect(block.startLine).toBe(2);
+    expect(block.separatorLine).toBe(5);
+    expect(block.endLine).toBe(7);
+    expect(block.currentLabel).toBe("HEAD");
+    expect(block.incomingLabel).toBe("feature-branch");
+    // No stray carriage returns should leak into captured content lines.
+    expect(block.currentLines).toEqual(["current line 1", "current line 2"]);
+    expect(block.incomingLines).toEqual(["incoming line 1"]);
+  });
+
+  it("parses a CRLF-formatted diff3 block with a base/ancestor section", () => {
+    const text = [
+      "<<<<<<< HEAD",
+      "current",
+      "||||||| base",
+      "ancestor",
+      "=======",
+      "incoming",
+      ">>>>>>> branch",
+    ].join("\r\n");
+
+    const blocks = parseMergeConflicts(text);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].baseLines).toEqual(["ancestor"]);
+    expect(blocks[0].currentLines).toEqual(["current"]);
+    expect(blocks[0].incomingLines).toEqual(["incoming"]);
+  });
+
   it("ignores an unterminated block missing the end marker", () => {
     const text = ["<<<<<<< HEAD", "current", "=======", "incoming, no end marker"].join("\n");
     expect(parseMergeConflicts(text)).toEqual([]);

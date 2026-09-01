@@ -46,7 +46,7 @@ export type MergeConflictBlock = {
  * since this runs on every keystroke via the CodeLens provider.
  */
 export const parseMergeConflicts = (text: string): MergeConflictBlock[] => {
-  const lines = text.split("\n");
+  const lines = text.split(/\r\n|\n/);
   const blocks: MergeConflictBlock[] = [];
 
   let i = 0;
