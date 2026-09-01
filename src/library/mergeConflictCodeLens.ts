@@ -154,14 +154,21 @@ const clearConflictDecorations = (model: MonacoType.editor.ITextModel) => {
   modelDecorationIds.delete(modelUri);
 };
 
-let commandsRegistered = false;
-const registeredCommandDisposables: MonacoType.IDisposable[] = [];
+// Commands are registered per Monaco namespace: each namespace has its own
+// command registry, and the handlers close over `monacoNs`, so a single
+// process-wide flag would (a) skip registration entirely for a second
+// namespace whose CodeLens buttons then reference nonexistent commands, and
+// (b) leave any retained handlers closed over the wrong namespace.
+const registeredCommandDisposablesByNamespace = new WeakMap<
+  Monaco,
+  MonacoType.IDisposable[]
+>();
 
 const ensureCommandsRegistered = (monacoNs: Monaco) => {
-  if (commandsRegistered) {
+  if (registeredCommandDisposablesByNamespace.has(monacoNs)) {
     return;
   }
-  commandsRegistered = true;
+  registeredCommandDisposablesByNamespace.set(monacoNs, []);
 
   const createCommandHandler =
     (resolution: MergeConflictResolution) =>
@@ -169,7 +176,7 @@ const ensureCommandsRegistered = (monacoNs: Monaco) => {
       resolveConflictInEditor(monacoNs, args, resolution);
     };
 
-  registeredCommandDisposables.push(
+  registeredCommandDisposablesByNamespace.get(monacoNs)!.push(
     monacoNs.editor.registerCommand(
       ACCEPT_CURRENT_COMMAND_ID,
       createCommandHandler("current"),
@@ -294,6 +301,21 @@ const createSharedRegistration = (monacoNs: Monaco): (() => void) => {
     disposeModelDisposable.dispose();
     contentListenerDisposables.forEach((d) => d.dispose());
     contentListenerDisposables.clear();
+
+    // Models survive across CodeEditor unmounts, but the provider/listeners
+    // that would normally clear stale decorations on model disposal are
+    // gone once the last registration is torn down. Clear any decorations
+    // this instance left behind so re-opening the (still-live) model
+    // doesn't show stale highlights, and so `modelDecorationIds` doesn't
+    // leak entries for models that never get disposed.
+    modelDecorationIds.forEach((_ids, modelUri) => {
+      const model = monacoNs.editor.getModel(monacoNs.Uri.parse(modelUri));
+      if (model) {
+        clearConflictDecorations(model);
+      } else {
+        modelDecorationIds.delete(modelUri);
+      }
+    });
   };
 };
 
@@ -341,10 +363,13 @@ export const registerMergeConflictCodeLensProvider = (monacoNs: Monaco): MonacoT
 };
 
 /** Test/hot-reload helper — not used in production paths. */
-export const __resetMergeConflictCommandsForTests = () => {
-  registeredCommandDisposables.forEach((d) => d.dispose());
-  registeredCommandDisposables.length = 0;
-  commandsRegistered = false;
+export const __resetMergeConflictCommandsForTests = (monacoNs?: Monaco) => {
+  if (monacoNs) {
+    registeredCommandDisposablesByNamespace
+      .get(monacoNs)
+      ?.forEach((d) => d.dispose());
+    registeredCommandDisposablesByNamespace.delete(monacoNs);
+  }
   sharedRegistration?.dispose();
   sharedRegistration = null;
 };
