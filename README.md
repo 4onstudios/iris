@@ -241,6 +241,20 @@ For example, to add the [Blender MCP](https://github.com/ahujasid/blender-mcp) s
 
 Paste that into the JSON editor and save — AIRIS will parse it into a `blender` server with `Command: uvx` and `Args: blender-mcp`, enabled by default. You can switch back to **List** view at any time to toggle it on/off, edit fields individually, or click **Discover Tools** to verify it connects. Note that `uvx` must be installed and on your `PATH` (e.g. via [uv](https://docs.astral.sh/uv/)), and the Blender addon must be running, for the connection to succeed.
 
+#### Create with Blender MCP
+
+Turn AIRIS into a visual 3D copilot by connecting Blender through MCP. Ask the agent to inspect a scene, create or adjust objects, and request a viewport screenshot to review the result in the same workflow. This gives you a fast, conversational loop between your instructions, Blender tools, and visual feedback.
+
+![Character render generated in Blender via MCP tool calls](public/images/blender-mcp-render.png)
+
+*Example: a fully rigged, textured character generated and rendered entirely through conversational Blender MCP tool calls — no manual modeling required.*
+
+Use a vision-capable model for screenshot-based feedback, such as GPT-5.3 Codex, Gemini, Claude, Kimi K3, or GLM-5.3 Flash. AIRIS automatically passes viewport images to supported models and safely omits them for text-only models, so a Blender screenshot cannot interrupt your session.
+
+1. Start the Blender MCP addon and connect the `blender` server above.
+2. In AIRIS, select a vision-capable model and verify the connection with **Discover Tools**.
+3. Ask for a change and a viewport review, for example: “Create a low-poly scene, then show me a viewport screenshot and suggest the next lighting adjustment.”
+
 The JSON view also works as an export: switching to it shows your current server list serialized in the same `mcpServers` shape, so you can copy it out to share or back up.
 
 #### Testing & Discovering Tools
