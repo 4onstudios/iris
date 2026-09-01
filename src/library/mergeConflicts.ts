@@ -80,9 +80,10 @@ export const parseMergeConflicts = (text: string): MergeConflictBlock[] => {
         cursor += 1;
         continue;
       }
-      if (START_MARKER.test(line)) {
-        // Nested/unterminated start marker — abandon this block and resume
-        // scanning from here rather than misparsing across blocks.
+      if (START_MARKER.test(line) || END_MARKER.test(line)) {
+        // Nested/unterminated start marker, or an end marker with no
+        // separator in between — abandon this block and resume scanning
+        // from here rather than misparsing across blocks.
         break;
       }
       if (inBaseSection) {
