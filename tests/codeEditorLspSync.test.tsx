@@ -13,6 +13,7 @@ const registeredDefinitionProviders: Array<{ language: string; provider: any }> 
 const registeredDeclarationProviders: Array<{ language: string; provider: any }> = [];
 
 const mockModel = {
+  uri: { toString: () => "file:///mock-model" },
   getValue: jest.fn(() => modelValue),
   getLineCount: jest.fn(() => Math.max(1, modelValue.split("\n").length)),
   getValueLength: jest.fn(() => modelValue.length),
@@ -21,6 +22,8 @@ const mockModel = {
   getValueInRange: jest.fn(() => ""),
   getFullModelRange: jest.fn(() => ({})),
   updateOptions: jest.fn(),
+  deltaDecorations: jest.fn(() => []),
+  onDidChangeContent: jest.fn(() => ({ dispose: jest.fn() })),
   pushEditOperations: jest.fn((_sel, operations: Array<{ text?: string }>) => {
     modelValue = operations?.[0]?.text || "";
   }),
@@ -34,6 +37,11 @@ const mockEditor = {
     registeredActions.push(action);
   }),
   getAction: jest.fn(() => ({ run: jest.fn(async () => undefined) })),
+  getOption: jest.fn(() => false),
+  executeEdits: jest.fn((_source: string, edits: Array<{ text?: string }>) => {
+    modelValue = edits?.[0]?.text ?? modelValue;
+    return true;
+  }),
   onDidChangeCursorPosition: jest.fn(() => ({ dispose: jest.fn() })),
   onDidFocusEditorText: jest.fn(() => ({ dispose: jest.fn() })),
   onMouseDown: jest.fn(() => ({ dispose: jest.fn() })),
@@ -66,6 +74,21 @@ class MockRange {
   ) {}
 }
 
+class MockEmitter<T = void> {
+  private listeners: Array<(value: T) => void> = [];
+  event = (listener: (value: T) => void) => {
+    this.listeners.push(listener);
+    return { dispose: jest.fn() };
+  };
+  fire = (value?: T) => {
+    this.listeners.forEach((listener) => listener(value as T));
+  };
+  dispose = jest.fn();
+}
+
+const registeredCommands: Record<string, (accessor: unknown, ...args: any[]) => void> = {};
+const registeredCodeLensProviders: Array<{ selector: any; provider: any }> = [];
+
 const mockMonaco = {
   editor: {
     defineTheme: jest.fn(),
@@ -75,7 +98,17 @@ const mockMonaco = {
     OverviewRulerLane: { Right: 4, Full: 7 },
     MinimapPosition: { Gutter: 2, Inline: 1 },
     MarkerSeverity: { Error: 8, Warning: 4, Info: 2, Hint: 1 },
+    EditorOption: { readOnly: 104 },
+    getEditors: jest.fn(() => [mockEditor]),
+    getModels: jest.fn(() => [mockModel]),
+    onDidCreateModel: jest.fn(() => ({ dispose: jest.fn() })),
+    onWillDisposeModel: jest.fn(() => ({ dispose: jest.fn() })),
+    registerCommand: jest.fn((id: string, handler: (accessor: unknown, ...args: any[]) => void) => {
+      registeredCommands[id] = handler;
+      return { dispose: jest.fn() };
+    }),
   },
+  Emitter: MockEmitter,
   KeyMod: { CtrlCmd: 1, Shift: 2, Alt: 4 },
   KeyCode: { KeyY: 1, KeyN: 2, F7: 3, KeyZ: 4, KeyO: 5, Insert: 6, KeyS: 7 },
   Uri: {
@@ -91,6 +124,10 @@ const mockMonaco = {
     }),
     registerDeclarationProvider: jest.fn((language: string, provider: any) => {
       registeredDeclarationProviders.push({ language, provider });
+      return { dispose: jest.fn() };
+    }),
+    registerCodeLensProvider: jest.fn((selector: any, provider: any) => {
+      registeredCodeLensProviders.push({ selector, provider });
       return { dispose: jest.fn() };
     }),
     setLanguageConfiguration: jest.fn(),

@@ -44,6 +44,13 @@ const resolveConflictInEditor = (
     return;
   }
 
+  // Read-only/rate-limited files disable editing at the editor-options
+  // level (see CodeEditor.tsx's `readOnly` option); executeEdits bypasses
+  // that, so guard against it explicitly here.
+  if (targetEditor.getOption(monacoNs.editor.EditorOption.readOnly)) {
+    return;
+  }
+
   const blocks = parseMergeConflicts(model.getValue());
   const block = blocks.find((b) => b.startLine === args.startLine && b.endLine === args.endLine);
   if (!block) {
@@ -150,11 +157,19 @@ const ensureCommandsRegistered = (monacoNs: Monaco) => {
 
 /**
  * Registers the merge-conflict CodeLens provider against every language
- * (`*` selector). Safe to call multiple times per Monaco instance — command
- * registration is guarded, and each call returns its own disposable for the
- * CodeLens provider registration so callers can clean up per editor mount.
+ * (`*` selector). CodeLens providers are Monaco-global (not scoped to a
+ * single editor instance), so this registration is a reference-counted
+ * singleton: multiple CodeEditor mounts (e.g. split view renders two
+ * instances) share one underlying provider/listener set, and it's only
+ * torn down once every caller has disposed its handle.
  */
-export const registerMergeConflictCodeLensProvider = (monacoNs: Monaco): MonacoType.IDisposable => {
+let sharedRegistration: {
+  monacoNs: Monaco;
+  refCount: number;
+  dispose: () => void;
+} | null = null;
+
+const createSharedRegistration = (monacoNs: Monaco): (() => void) => {
   ensureCommandsRegistered(monacoNs);
 
   const changeEmitter = new monacoNs.Emitter<void>();
@@ -240,14 +255,55 @@ export const registerMergeConflictCodeLensProvider = (monacoNs: Monaco): MonacoT
     clearConflictDecorations(model);
   });
 
+  return () => {
+    providerDisposable.dispose();
+    changeEmitter.dispose();
+    createModelDisposable.dispose();
+    disposeModelDisposable.dispose();
+    contentListenerDisposables.forEach((d) => d.dispose());
+    contentListenerDisposables.clear();
+  };
+};
+
+/**
+ * Acquires a reference to the shared merge-conflict CodeLens provider,
+ * creating it on first use. Returns a disposable handle — callers (e.g.
+ * each mounted CodeEditor instance) must dispose their own handle on
+ * unmount. The underlying provider is only torn down once the last handle
+ * has been disposed, so split-view panes sharing the same Monaco instance
+ * don't fight over registration/teardown.
+ */
+export const registerMergeConflictCodeLensProvider = (monacoNs: Monaco): MonacoType.IDisposable => {
+  if (!sharedRegistration || sharedRegistration.monacoNs !== monacoNs) {
+    // A different Monaco instance (or first use) — tear down any stale
+    // registration bound to a previous instance before creating a new one.
+    sharedRegistration?.dispose();
+    sharedRegistration = {
+      monacoNs,
+      refCount: 0,
+      dispose: createSharedRegistration(monacoNs),
+    };
+  }
+
+  sharedRegistration.refCount += 1;
+  let released = false;
+
   return {
     dispose: () => {
-      providerDisposable.dispose();
-      changeEmitter.dispose();
-      createModelDisposable.dispose();
-      disposeModelDisposable.dispose();
-      contentListenerDisposables.forEach((d) => d.dispose());
-      contentListenerDisposables.clear();
+      if (released) {
+        return;
+      }
+      released = true;
+
+      if (!sharedRegistration || sharedRegistration.monacoNs !== monacoNs) {
+        return;
+      }
+
+      sharedRegistration.refCount -= 1;
+      if (sharedRegistration.refCount <= 0) {
+        sharedRegistration.dispose();
+        sharedRegistration = null;
+      }
     },
   };
 };
@@ -257,4 +313,6 @@ export const __resetMergeConflictCommandsForTests = () => {
   registeredCommandDisposables.forEach((d) => d.dispose());
   registeredCommandDisposables.length = 0;
   commandsRegistered = false;
+  sharedRegistration?.dispose();
+  sharedRegistration = null;
 };
