@@ -237,13 +237,21 @@ describe("areMergeConflictBlocksEqual", () => {
     );
   });
 
-  it("detects a moved marker line", () => {
-    expect(areMergeConflictBlocksEqual([makeBlock()], [makeBlock({ endLine: 6 })])).toBe(false);
+  it("detects a moved start-marker line", () => {
+    expect(areMergeConflictBlocksEqual([makeBlock()], [makeBlock({ startLine: 2 })])).toBe(false);
   });
 
-  it("detects changed current/incoming line content", () => {
+  it("ignores changed current/incoming line content when the start line is unchanged", () => {
+    // Editing inside an unresolved conflict changes captured line content on
+    // every keystroke while the conflict's start line stays put; the
+    // navigator only renders block count/start lines, so this must stay
+    // "equal" to avoid rerendering CodeEditor on every keystroke.
     expect(
       areMergeConflictBlocksEqual([makeBlock()], [makeBlock({ currentLines: ["current-b"] })]),
-    ).toBe(false);
+    ).toBe(true);
+  });
+
+  it("ignores an unchanged separator/end line when the start line is unchanged", () => {
+    expect(areMergeConflictBlocksEqual([makeBlock()], [makeBlock({ endLine: 6 })])).toBe(true);
   });
 });

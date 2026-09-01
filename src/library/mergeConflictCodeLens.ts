@@ -281,16 +281,21 @@ const ensureCommandsRegistered = (monacoNs: Monaco) => {
  * Registers the merge-conflict CodeLens provider against every language
  * (`*` selector). CodeLens providers are Monaco-global (not scoped to a
  * single editor instance), so this registration is a reference-counted
- * singleton: multiple CodeEditor mounts (e.g. split view renders two
- * instances) share one underlying provider/listener set, and it's only
- * torn down once every caller has disposed its handle.
+ * singleton per Monaco namespace: multiple CodeEditor mounts sharing the
+ * same namespace (e.g. split view renders two instances) share one
+ * underlying provider/listener set, and it's only torn down once every
+ * caller has disposed its handle. Keyed by namespace (rather than a single
+ * process-wide variable) so that registering a second, concurrent Monaco
+ * namespace doesn't dispose a first namespace's still-live registration —
+ * disposing the stale handles afterward couldn't have restored it.
  */
-let sharedRegistration: {
-  monacoNs: Monaco;
+type SharedRegistration = {
   refCount: number;
   dispose: () => void;
   notifyThemeChanged: () => void;
-} | null = null;
+};
+
+const sharedRegistrationsByNamespace = new WeakMap<Monaco, SharedRegistration>();
 
 const createSharedRegistration = (
   monacoNs: Monaco,
@@ -425,20 +430,14 @@ const createSharedRegistration = (
  * don't fight over registration/teardown.
  */
 export const registerMergeConflictCodeLensProvider = (monacoNs: Monaco): MonacoType.IDisposable => {
-  if (!sharedRegistration || sharedRegistration.monacoNs !== monacoNs) {
-    // A different Monaco instance (or first use) — tear down any stale
-    // registration bound to a previous instance before creating a new one.
-    sharedRegistration?.dispose();
+  let registration = sharedRegistrationsByNamespace.get(monacoNs);
+  if (!registration) {
     const { dispose, notifyThemeChanged } = createSharedRegistration(monacoNs);
-    sharedRegistration = {
-      monacoNs,
-      refCount: 0,
-      dispose,
-      notifyThemeChanged,
-    };
+    registration = { refCount: 0, dispose, notifyThemeChanged };
+    sharedRegistrationsByNamespace.set(monacoNs, registration);
   }
 
-  sharedRegistration.refCount += 1;
+  registration.refCount += 1;
   let released = false;
 
   return {
@@ -448,14 +447,15 @@ export const registerMergeConflictCodeLensProvider = (monacoNs: Monaco): MonacoT
       }
       released = true;
 
-      if (!sharedRegistration || sharedRegistration.monacoNs !== monacoNs) {
+      const current = sharedRegistrationsByNamespace.get(monacoNs);
+      if (!current) {
         return;
       }
 
-      sharedRegistration.refCount -= 1;
-      if (sharedRegistration.refCount <= 0) {
-        sharedRegistration.dispose();
-        sharedRegistration = null;
+      current.refCount -= 1;
+      if (current.refCount <= 0) {
+        current.dispose();
+        sharedRegistrationsByNamespace.delete(monacoNs);
       }
     },
   };
@@ -471,9 +471,7 @@ export const registerMergeConflictCodeLensProvider = (monacoNs: Monaco): MonacoT
  * `monacoNs`.
  */
 export const notifyMergeConflictThemeChanged = (monacoNs: Monaco): void => {
-  if (sharedRegistration && sharedRegistration.monacoNs === monacoNs) {
-    sharedRegistration.notifyThemeChanged();
-  }
+  sharedRegistrationsByNamespace.get(monacoNs)?.notifyThemeChanged();
 };
 
 /** Test/hot-reload helper — not used in production paths. */
@@ -483,7 +481,8 @@ export const __resetMergeConflictCommandsForTests = (monacoNs?: Monaco) => {
       .get(monacoNs)
       ?.forEach((d) => d.dispose());
     registeredCommandDisposablesByNamespace.delete(monacoNs);
+
+    sharedRegistrationsByNamespace.get(monacoNs)?.dispose();
+    sharedRegistrationsByNamespace.delete(monacoNs);
   }
-  sharedRegistration?.dispose();
-  sharedRegistration = null;
 };

@@ -352,6 +352,38 @@ describe("merge-conflict CodeLens provider (editing path)", () => {
     handleB.dispose();
   });
 
+  it("keeps a namespace's live registration intact when a second, concurrent Monaco namespace registers", () => {
+    const first = makeFakeMonaco();
+    const second = makeFakeMonaco();
+
+    const handleFirst = registerMergeConflictCodeLensProvider(first.monacoNs);
+    const modelFirst = first.addModel(
+      "file:///first.ts",
+      ["<<<<<<< HEAD", "current", "=======", "incoming", ">>>>>>> branch"].join("\n"),
+    );
+    expect(first.getLenses(modelFirst).length).toBeGreaterThan(0);
+
+    // Registering against an entirely different Monaco namespace must not
+    // dispose the first namespace's still-live provider/commands.
+    const handleSecond = registerMergeConflictCodeLensProvider(second.monacoNs);
+    const modelSecond = second.addModel(
+      "file:///second.ts",
+      ["<<<<<<< HEAD", "current", "=======", "incoming", ">>>>>>> branch"].join("\n"),
+    );
+    expect(second.getLenses(modelSecond).length).toBeGreaterThan(0);
+
+    // The first namespace's provider must still be live and its commands
+    // must still resolve conflicts.
+    expect(first.getLenses(modelFirst).length).toBeGreaterThan(0);
+    const firstEditor = first.addEditor(modelFirst, { focused: true });
+    first.invokeCommand(ACCEPT_CURRENT, { modelUri: "file:///first.ts", startLine: 1, endLine: 5 });
+    expect(firstEditor.executeEdits).toHaveBeenCalledTimes(1);
+    expect(modelFirst.getValue()).toBe("current");
+
+    handleFirst.dispose();
+    handleSecond.dispose();
+  });
+
   it("notifyMergeConflictThemeChanged is a no-op when no provider is registered", () => {
     const { monacoNs } = makeFakeMonaco();
     expect(() => notifyMergeConflictThemeChanged(monacoNs)).not.toThrow();

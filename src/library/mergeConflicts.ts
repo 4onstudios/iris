@@ -145,11 +145,16 @@ export const parseMergeConflicts = (text: string): MergeConflictBlock[] => {
 };
 
 /**
- * Shallow-compares two block arrays by their marker-line metadata (which
- * changes whenever the conflict structure itself changes) rather than doing
- * a deep content comparison. Used to avoid replacing React state (and
- * triggering a rerender) with a new-but-equivalent array on every keystroke
- * in files that have no conflicts, or whose conflicts didn't move.
+ * Shallow-compares two block arrays by the metadata the merge-conflict
+ * navigator actually renders (block count and each block's `startLine`)
+ * rather than doing a deep content comparison. The navigator only shows
+ * "N of M Conflicts" and jumps to `startLine`, so comparing full captured
+ * lines would defeat the point of this check: editing text *inside* an
+ * unresolved conflict changes `currentLines`/`incomingLines` content on
+ * every keystroke while marker positions stay put, which would make this
+ * return false (and force a `CodeEditor` rerender) on every keystroke of
+ * an in-progress conflict resolution — the exact case this check exists to
+ * avoid.
  */
 export const areMergeConflictBlocksEqual = (
   a: MergeConflictBlock[],
@@ -157,23 +162,7 @@ export const areMergeConflictBlocksEqual = (
 ): boolean => {
   if (a === b) return true;
   if (a.length !== b.length) return false;
-  return a.every((block, i) => {
-    const other = b[i];
-    return (
-      block.startLine === other.startLine &&
-      block.baseLine === other.baseLine &&
-      block.separatorLine === other.separatorLine &&
-      block.endLine === other.endLine &&
-      block.currentLabel === other.currentLabel &&
-      block.incomingLabel === other.incomingLabel &&
-      block.currentLines.length === other.currentLines.length &&
-      block.incomingLines.length === other.incomingLines.length &&
-      (block.baseLines?.length ?? 0) === (other.baseLines?.length ?? 0) &&
-      block.currentLines.every((line, j) => line === other.currentLines[j]) &&
-      block.incomingLines.every((line, j) => line === other.incomingLines[j]) &&
-      (block.baseLines ?? []).every((line, j) => line === (other.baseLines ?? [])[j])
-    );
-  });
+  return a.every((block, i) => block.startLine === b[i].startLine);
 };
 
 export type MergeConflictResolution = "current" | "incoming" | "both";
