@@ -144,6 +144,38 @@ export const parseMergeConflicts = (text: string): MergeConflictBlock[] => {
   return blocks;
 };
 
+/**
+ * Shallow-compares two block arrays by their marker-line metadata (which
+ * changes whenever the conflict structure itself changes) rather than doing
+ * a deep content comparison. Used to avoid replacing React state (and
+ * triggering a rerender) with a new-but-equivalent array on every keystroke
+ * in files that have no conflicts, or whose conflicts didn't move.
+ */
+export const areMergeConflictBlocksEqual = (
+  a: MergeConflictBlock[],
+  b: MergeConflictBlock[],
+): boolean => {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  return a.every((block, i) => {
+    const other = b[i];
+    return (
+      block.startLine === other.startLine &&
+      block.baseLine === other.baseLine &&
+      block.separatorLine === other.separatorLine &&
+      block.endLine === other.endLine &&
+      block.currentLabel === other.currentLabel &&
+      block.incomingLabel === other.incomingLabel &&
+      block.currentLines.length === other.currentLines.length &&
+      block.incomingLines.length === other.incomingLines.length &&
+      (block.baseLines?.length ?? 0) === (other.baseLines?.length ?? 0) &&
+      block.currentLines.every((line, j) => line === other.currentLines[j]) &&
+      block.incomingLines.every((line, j) => line === other.incomingLines[j]) &&
+      (block.baseLines ?? []).every((line, j) => line === (other.baseLines ?? [])[j])
+    );
+  });
+};
+
 export type MergeConflictResolution = "current" | "incoming" | "both";
 
 /**

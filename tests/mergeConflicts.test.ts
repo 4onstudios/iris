@@ -4,6 +4,7 @@
 import {
   parseMergeConflicts,
   resolveMergeConflictLines,
+  areMergeConflictBlocksEqual,
   type MergeConflictBlock,
 } from "../src/library/mergeConflicts";
 
@@ -209,5 +210,40 @@ describe("resolveMergeConflictLines", () => {
       "current-b",
       "incoming-a",
     ]);
+  });
+});
+
+describe("areMergeConflictBlocksEqual", () => {
+  const makeBlock = (overrides: Partial<MergeConflictBlock> = {}): MergeConflictBlock => ({
+    startLine: 1,
+    separatorLine: 3,
+    endLine: 5,
+    currentLines: ["current-a"],
+    incomingLines: ["incoming-a"],
+    ...overrides,
+  });
+
+  it("treats identical empty arrays as equal", () => {
+    expect(areMergeConflictBlocksEqual([], [])).toBe(true);
+  });
+
+  it("treats structurally identical blocks (different array instances) as equal", () => {
+    expect(areMergeConflictBlocksEqual([makeBlock()], [makeBlock()])).toBe(true);
+  });
+
+  it("detects a different number of blocks", () => {
+    expect(areMergeConflictBlocksEqual([makeBlock()], [makeBlock(), makeBlock({ startLine: 10 })])).toBe(
+      false,
+    );
+  });
+
+  it("detects a moved marker line", () => {
+    expect(areMergeConflictBlocksEqual([makeBlock()], [makeBlock({ endLine: 6 })])).toBe(false);
+  });
+
+  it("detects changed current/incoming line content", () => {
+    expect(
+      areMergeConflictBlocksEqual([makeBlock()], [makeBlock({ currentLines: ["current-b"] })]),
+    ).toBe(false);
   });
 });

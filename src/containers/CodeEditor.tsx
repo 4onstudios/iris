@@ -41,7 +41,11 @@ import {
   registerMergeConflictCodeLensProvider,
   notifyMergeConflictThemeChanged,
 } from "../library/mergeConflictCodeLens";
-import { parseMergeConflicts, type MergeConflictBlock } from "../library/mergeConflicts";
+import {
+  parseMergeConflicts,
+  areMergeConflictBlocksEqual,
+  type MergeConflictBlock,
+} from "../library/mergeConflicts";
 
 type LanguageOption = {
   label: string;
@@ -775,6 +779,17 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const [mergeConflictBlocks, setMergeConflictBlocks] = useState<MergeConflictBlock[]>([]);
   const mergeConflictBlocksRef = useRef<MergeConflictBlock[]>([]);
   const [activeMergeConflictIndex, setActiveMergeConflictIndex] = useState(0);
+  // Parses conflict markers from `text` and only replaces the
+  // `mergeConflictBlocks` state (which would otherwise trigger a rerender on
+  // every keystroke, even for conflict-free files) when the block metadata
+  // actually changed. `onDidChangeModelContent` fires per edit, so this keeps
+  // typing from being a document-size-dependent rerender storm.
+  const syncMergeConflictBlocks = useCallback((text: string) => {
+    const parsed = parseMergeConflicts(text);
+    if (!areMergeConflictBlocksEqual(mergeConflictBlocksRef.current, parsed)) {
+      setMergeConflictBlocks(parsed);
+    }
+  }, []);
   const [showLanguageDropdown, setShowLanguageDropdown] = useState(false);
   const [showRuler, setShowRuler] = useState(false);
   const [isModified, setIsModified] = useState(false);
@@ -2286,9 +2301,9 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   // listener only fires on this model's own edits, not on model swaps).
   useEffect(() => {
     const model = editorRef.current?.getModel();
-    setMergeConflictBlocks(model ? parseMergeConflicts(model.getValue()) : []);
+    syncMergeConflictBlocks(model ? model.getValue() : "");
     setActiveMergeConflictIndex(0);
-  }, [currentFile?.path, editorMountVersion]);
+  }, [currentFile?.path, editorMountVersion, syncMergeConflictBlocks]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -2413,9 +2428,10 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
     const model = editor.getModel();
     if (model) {
-      initialContentRef.current = model.getValue();
+      const modelValue = model.getValue();
+      initialContentRef.current = modelValue;
       setTotalLines(model.getLineCount());
-      setMergeConflictBlocks(parseMergeConflicts(model.getValue()));
+      syncMergeConflictBlocks(modelValue);
       monacoNs.editor.setModelLanguage(model, mapLanguageToMonaco(language.value));
       model.updateOptions({ tabSize, insertSpaces });
       clearMonacoScriptMarkers(monacoNs, model);
@@ -2914,9 +2930,9 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     editor.onDidChangeModelContent(() => {
       const currentModel = editor.getModel();
       if (!currentModel) return;
+      const newCode = currentModel.getValue();
       setTotalLines(currentModel.getLineCount());
-      setMergeConflictBlocks(parseMergeConflicts(currentModel.getValue()));
-      const newCode = editor.getValue();
+      syncMergeConflictBlocks(newCode);
       if (!suppressChangeRef.current) onChange?.(null, { isUserInput: true }, newCode);
       if (initialContentRef.current !== null) setIsModified(newCode !== initialContentRef.current);
       updateDiffUI();
