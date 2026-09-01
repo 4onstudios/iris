@@ -5,3 +5,12 @@
 
 # Auto-generated MCP tool documentation cache (written by api/core/agent/index.ts)
 .mcp-tools.md
+
+# Generated assets written by MCP tools (e.g. Blender MCP renders/scenes)
+# into the workspace root, which happens to include this bundled-resources
+# directory. These are user session artifacts, not app resources.
+resources/*.png
+resources/*.jpg
+resources/*.jpeg
+resources/*.blend
+resources/*.blend1

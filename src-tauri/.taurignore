@@ -1,0 +1,18 @@
+# Tauri dev-mode file watcher ignore list (works like .gitignore).
+# Anything matched here will NOT trigger a rebuild/relaunch of the app
+# in `tauri dev`.
+
+# MCP tools (e.g. the Blender MCP server) write generated assets such as
+# renders and .blend files directly into this directory as part of the
+# user's workspace/session. Without this ignore, every generated asset
+# triggers a full cargo rebuild + app relaunch mid-conversation, which
+# looks like the desktop app randomly "restarting".
+resources/*.png
+resources/*.jpg
+resources/*.jpeg
+resources/*.blend
+resources/*.blend1
+
+# Build artifacts already excluded from Cargo's own watch, but ignore
+# explicitly in case the frontend/other watchers pick this path up too.
+target/
