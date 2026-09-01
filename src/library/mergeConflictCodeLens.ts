@@ -112,10 +112,25 @@ const resolveConflictInEditor = (
 };
 
 // Whole-line background decorations for conflict blocks, VS Code style:
-// a "current" (ours/HEAD) color and an "incoming" (theirs) color. Keyed by
-// model URI so multiple open editors/tabs don't clobber each other's
-// decoration ids.
-const modelDecorationIds = new Map<string, string[]>();
+// a "current" (ours/HEAD) color and an "incoming" (theirs) color. Decoration
+// ids returned by `model.deltaDecorations` are only meaningful in the
+// context of the specific model/Monaco namespace pair that produced them;
+// keying by model URI alone previously meant that iterating decorations on
+// one namespace's teardown could pick up (and try to resolve/delete) URIs
+// that actually belong to a different, still-live namespace — losing the
+// ids that namespace needs to remove its own decorations. Nest by namespace
+// so each registration only ever sees/clears the models it created
+// decorations for.
+const modelDecorationIdsByNamespace = new WeakMap<Monaco, Map<string, string[]>>();
+
+const getDecorationIdsForNamespace = (monacoNs: Monaco): Map<string, string[]> => {
+  let ids = modelDecorationIdsByNamespace.get(monacoNs);
+  if (!ids) {
+    ids = new Map();
+    modelDecorationIdsByNamespace.set(monacoNs, ids);
+  }
+  return ids;
+};
 
 // Overview ruler/minimap marks need a resolved color string, not a `var(...)`
 // reference (Monaco paints them on canvas), so read the current theme's
@@ -136,6 +151,7 @@ const refreshConflictDecorations = (
   blocks: ReturnType<typeof parseMergeConflicts>,
 ) => {
   const modelUri = model.uri.toString();
+  const modelDecorationIds = getDecorationIdsForNamespace(monacoNs);
   const previousIds = modelDecorationIds.get(modelUri) ?? [];
 
   // VS Code marks conflict regions in the overview ruler (the colored strip
@@ -230,8 +246,9 @@ const refreshConflictDecorations = (
   modelDecorationIds.set(modelUri, nextIds);
 };
 
-const clearConflictDecorations = (model: MonacoType.editor.ITextModel) => {
+const clearConflictDecorations = (monacoNs: Monaco, model: MonacoType.editor.ITextModel) => {
   const modelUri = model.uri.toString();
+  const modelDecorationIds = getDecorationIdsForNamespace(monacoNs);
   const previousIds = modelDecorationIds.get(modelUri);
   if (previousIds && previousIds.length > 0) {
     model.deltaDecorations(previousIds, []);
@@ -310,7 +327,7 @@ const createSharedRegistration = (
       const blocks = parseMergeConflicts(model.getValue());
 
       if (blocks.length === 0) {
-        clearConflictDecorations(model);
+        clearConflictDecorations(monacoNs, model);
         return { lenses: [], dispose: () => {} };
       }
 
@@ -383,7 +400,7 @@ const createSharedRegistration = (
       const key = model.uri.toString();
       contentListenerDisposables.get(key)?.dispose();
       contentListenerDisposables.delete(key);
-      clearConflictDecorations(model);
+      clearConflictDecorations(monacoNs, model);
     },
   );
 
@@ -400,12 +417,16 @@ const createSharedRegistration = (
       // that would normally clear stale decorations on model disposal are
       // gone once the last registration is torn down. Clear any decorations
       // this instance left behind so re-opening the (still-live) model
-      // doesn't show stale highlights, and so `modelDecorationIds` doesn't
-      // leak entries for models that never get disposed.
+      // doesn't show stale highlights, and so this namespace's decoration
+      // map doesn't leak entries for models that never get disposed. Only
+      // this namespace's own map is iterated/mutated here, so a concurrent
+      // namespace's decoration ids for a model of the same URI are
+      // untouched.
+      const modelDecorationIds = getDecorationIdsForNamespace(monacoNs);
       modelDecorationIds.forEach((_ids, modelUri) => {
         const model = monacoNs.editor.getModel(monacoNs.Uri.parse(modelUri));
         if (model) {
-          clearConflictDecorations(model);
+          clearConflictDecorations(monacoNs, model);
         } else {
           modelDecorationIds.delete(modelUri);
         }

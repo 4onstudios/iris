@@ -384,6 +384,43 @@ describe("merge-conflict CodeLens provider (editing path)", () => {
     handleSecond.dispose();
   });
 
+  it("scopes decoration ids by namespace so disposing one does not clear or misapply another's", () => {
+    const first = makeFakeMonaco();
+    const second = makeFakeMonaco();
+    const sharedUri = "file:///shared-across-namespaces.ts";
+    const conflictText = ["<<<<<<< HEAD", "current", "=======", "incoming", ">>>>>>> branch"].join(
+      "\n",
+    );
+
+    const handleFirst = registerMergeConflictCodeLensProvider(first.monacoNs);
+    const handleSecond = registerMergeConflictCodeLensProvider(second.monacoNs);
+
+    // Both namespaces have their own, distinct model instance that happens
+    // to share a URI (e.g. the same file open in two independent Monaco
+    // instances/windows).
+    const modelFirst = first.addModel(sharedUri, conflictText);
+    const modelSecond = second.addModel(sharedUri, conflictText);
+
+    // Trigger decoration creation in both namespaces.
+    first.getLenses(modelFirst);
+    second.getLenses(modelSecond);
+
+    expect(modelFirst.deltaDecorations).toHaveBeenCalled();
+    expect(modelSecond.deltaDecorations).toHaveBeenCalled();
+    modelFirst.deltaDecorations.mockClear();
+    modelSecond.deltaDecorations.mockClear();
+
+    // Disposing the second namespace's registration must only clear
+    // decorations it owns (modelSecond) — it must not touch modelFirst's
+    // decorations, even though they share a URI.
+    handleSecond.dispose();
+
+    expect(modelSecond.deltaDecorations).toHaveBeenCalledWith(expect.any(Array), []);
+    expect(modelFirst.deltaDecorations).not.toHaveBeenCalled();
+
+    handleFirst.dispose();
+  });
+
   it("notifyMergeConflictThemeChanged is a no-op when no provider is registered", () => {
     const { monacoNs } = makeFakeMonaco();
     expect(() => notifyMergeConflictThemeChanged(monacoNs)).not.toThrow();
