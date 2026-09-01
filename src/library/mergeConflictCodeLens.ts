@@ -59,12 +59,42 @@ const resolveConflictInEditor = (
   }
 
   const replacementLines = resolveMergeConflictLines(block, resolution);
-  const replacementText = replacementLines.join("\n");
-  const endColumn = model.getLineMaxColumn(block.endLine);
+  const lineCount = model.getLineCount();
+  const hasFollowingLine = block.endLine < lineCount;
+
+  let range: MonacoType.IRange;
+  let replacementText: string;
+
+  if (hasFollowingLine) {
+    // Extend the edit through the line break after the block so an empty
+    // resolution collapses cleanly instead of leaving a blank line; re-add
+    // that line break ourselves when there's content to keep.
+    range = new monacoNs.Range(block.startLine, 1, block.endLine + 1, 1);
+    replacementText = replacementLines.length > 0 ? `${replacementLines.join("\n")}\n` : "";
+  } else if (replacementLines.length > 0) {
+    // Block runs to EOF but resolves to real content — keep the normal
+    // start-of-line..end-of-line range (no trailing line break to manage).
+    range = new monacoNs.Range(block.startLine, 1, block.endLine, model.getLineMaxColumn(block.endLine));
+    replacementText = replacementLines.join("\n");
+  } else if (block.startLine > 1) {
+    // Block runs to EOF and resolves to nothing — absorb the line break
+    // *before* the block instead, since there's no following one to eat.
+    range = new monacoNs.Range(
+      block.startLine - 1,
+      model.getLineMaxColumn(block.startLine - 1),
+      block.endLine,
+      model.getLineMaxColumn(block.endLine),
+    );
+    replacementText = "";
+  } else {
+    // The conflict block is the entire file content.
+    range = new monacoNs.Range(block.startLine, 1, block.endLine, model.getLineMaxColumn(block.endLine));
+    replacementText = "";
+  }
 
   targetEditor.executeEdits("merge-conflict-resolution", [
     {
-      range: new monacoNs.Range(block.startLine, 1, block.endLine, endColumn),
+      range,
       text: replacementText,
     },
   ]);
