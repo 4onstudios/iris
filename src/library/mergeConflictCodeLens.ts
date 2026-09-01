@@ -1,0 +1,251 @@
+/**
+ * Monaco CodeLens provider for Git merge-conflict markers, mirroring VS
+ * Code's "Accept Current Change / Accept Incoming Change / Accept Both
+ * Changes / Compare Changes" affordances. Monaco has no built-in merge
+ * awareness, so this parses conflict markers itself (see
+ * `mergeConflicts.ts`) and resolves them via editor edits.
+ *
+ * Registered once per Monaco instance (language-agnostic — conflict markers
+ * can appear in any text file), disposed on unmount.
+ */
+import type { Monaco } from "@monaco-editor/react";
+import type * as MonacoType from "monaco-editor";
+import {
+  parseMergeConflicts,
+  resolveMergeConflictLines,
+  type MergeConflictResolution,
+} from "./mergeConflicts";
+
+const ACCEPT_CURRENT_COMMAND_ID = "iris.mergeConflict.acceptCurrent";
+const ACCEPT_INCOMING_COMMAND_ID = "iris.mergeConflict.acceptIncoming";
+const ACCEPT_BOTH_COMMAND_ID = "iris.mergeConflict.acceptBoth";
+
+type ConflictCommandArgs = {
+  modelUri: string;
+  startLine: number;
+  endLine: number;
+};
+
+const resolveConflictInEditor = (
+  monacoNs: Monaco,
+  args: ConflictCommandArgs,
+  resolution: MergeConflictResolution,
+) => {
+  // Commands run through monaco.editor.registerCommand, which only gives us
+  // an accessor — walk all editors to find the one whose model matches,
+  // since Monaco doesn't scope commands to a specific editor instance.
+  const editors = monacoNs.editor.getEditors();
+  const targetEditor = editors.find(
+    (candidate: MonacoType.editor.ICodeEditor) =>
+      candidate.getModel()?.uri.toString() === args.modelUri,
+  );
+  const model = targetEditor?.getModel();
+  if (!targetEditor || !model) {
+    return;
+  }
+
+  const blocks = parseMergeConflicts(model.getValue());
+  const block = blocks.find((b) => b.startLine === args.startLine && b.endLine === args.endLine);
+  if (!block) {
+    // Stale command (model changed since lenses were computed) — ignore.
+    return;
+  }
+
+  const replacementLines = resolveMergeConflictLines(block, resolution);
+  const replacementText = replacementLines.join("\n");
+  const endColumn = model.getLineMaxColumn(block.endLine);
+
+  targetEditor.executeEdits("merge-conflict-resolution", [
+    {
+      range: new monacoNs.Range(block.startLine, 1, block.endLine, endColumn),
+      text: replacementText,
+    },
+  ]);
+};
+
+// Whole-line background decorations for conflict blocks, VS Code style:
+// green for "current" (ours/HEAD), blue for "incoming" (theirs). Keyed by
+// model URI so multiple open editors/tabs don't clobber each other's
+// decoration ids.
+const modelDecorationIds = new Map<string, string[]>();
+
+const refreshConflictDecorations = (
+  monacoNs: Monaco,
+  model: MonacoType.editor.ITextModel,
+  blocks: ReturnType<typeof parseMergeConflicts>,
+) => {
+  const modelUri = model.uri.toString();
+  const previousIds = modelDecorationIds.get(modelUri) ?? [];
+
+  const newDecorations: MonacoType.editor.IModelDeltaDecoration[] = blocks.flatMap((block) => {
+    const decorations: MonacoType.editor.IModelDeltaDecoration[] = [
+      {
+        range: new monacoNs.Range(block.startLine, 1, block.startLine, 1),
+        options: { isWholeLine: true, className: "iris-merge-conflict-current-marker" },
+      },
+      {
+        range: new monacoNs.Range(
+          block.startLine + 1,
+          1,
+          (block.baseLine ?? block.separatorLine) - 1,
+          1,
+        ),
+        options: { isWholeLine: true, className: "iris-merge-conflict-current" },
+      },
+      {
+        range: new monacoNs.Range(block.separatorLine, 1, block.endLine, 1),
+        options: { isWholeLine: true, className: "iris-merge-conflict-incoming-marker" },
+      },
+      {
+        range: new monacoNs.Range(block.separatorLine + 1, 1, block.endLine - 1, 1),
+        options: { isWholeLine: true, className: "iris-merge-conflict-incoming" },
+      },
+    ];
+    return decorations;
+  });
+
+  const nextIds = model.deltaDecorations(previousIds, newDecorations);
+  modelDecorationIds.set(modelUri, nextIds);
+};
+
+const clearConflictDecorations = (model: MonacoType.editor.ITextModel) => {
+  const modelUri = model.uri.toString();
+  const previousIds = modelDecorationIds.get(modelUri);
+  if (previousIds && previousIds.length > 0) {
+    model.deltaDecorations(previousIds, []);
+  }
+  modelDecorationIds.delete(modelUri);
+};
+
+let commandsRegistered = false;
+const registeredCommandDisposables: MonacoType.IDisposable[] = [];
+
+const ensureCommandsRegistered = (monacoNs: Monaco) => {
+  if (commandsRegistered) {
+    return;
+  }
+  commandsRegistered = true;
+
+  registeredCommandDisposables.push(
+    monacoNs.editor.registerCommand(ACCEPT_CURRENT_COMMAND_ID, (_accessor, args: ConflictCommandArgs) => {
+      resolveConflictInEditor(monacoNs, args, "current");
+    }),
+    monacoNs.editor.registerCommand(ACCEPT_INCOMING_COMMAND_ID, (_accessor, args: ConflictCommandArgs) => {
+      resolveConflictInEditor(monacoNs, args, "incoming");
+    }),
+    monacoNs.editor.registerCommand(ACCEPT_BOTH_COMMAND_ID, (_accessor, args: ConflictCommandArgs) => {
+      resolveConflictInEditor(monacoNs, args, "both");
+    }),
+  );
+};
+
+/**
+ * Registers the merge-conflict CodeLens provider against every language
+ * (`*` selector). Safe to call multiple times per Monaco instance — command
+ * registration is guarded, and each call returns its own disposable for the
+ * CodeLens provider registration so callers can clean up per editor mount.
+ */
+export const registerMergeConflictCodeLensProvider = (monacoNs: Monaco): MonacoType.IDisposable => {
+  ensureCommandsRegistered(monacoNs);
+
+  const changeEmitter = new monacoNs.Emitter<void>();
+
+  const provider: MonacoType.languages.CodeLensProvider = {
+    onDidChange: changeEmitter.event,
+    provideCodeLenses: (model) => {
+      const blocks = parseMergeConflicts(model.getValue());
+
+      if (blocks.length === 0) {
+        clearConflictDecorations(model);
+        return { lenses: [], dispose: () => {} };
+      }
+
+      refreshConflictDecorations(monacoNs, model, blocks);
+
+      const modelUri = model.uri.toString();
+      const lenses: MonacoType.languages.CodeLens[] = blocks.flatMap((block) => {
+        const args: ConflictCommandArgs = {
+          modelUri,
+          startLine: block.startLine,
+          endLine: block.endLine,
+        };
+        const range = new monacoNs.Range(block.startLine, 1, block.startLine, 1);
+
+        return [
+          {
+            range,
+            command: {
+              id: ACCEPT_CURRENT_COMMAND_ID,
+              title: "Accept Current Change",
+              arguments: [args],
+            },
+          },
+          {
+            range,
+            command: {
+              id: ACCEPT_INCOMING_COMMAND_ID,
+              title: "Accept Incoming Change",
+              arguments: [args],
+            },
+          },
+          {
+            range,
+            command: {
+              id: ACCEPT_BOTH_COMMAND_ID,
+              title: "Accept Both Changes",
+              arguments: [args],
+            },
+          },
+        ];
+      });
+
+      return { lenses, dispose: () => {} };
+    },
+  };
+
+  const providerDisposable = monacoNs.languages.registerCodeLensProvider(
+    { pattern: "**/*" },
+    provider,
+  );
+
+  // Fire onDidChange whenever any model's content changes so decorations/
+  // lenses stay in sync while typing, not just on initial mount.
+  const contentListenerDisposables = new Map<string, MonacoType.IDisposable>();
+  const attachContentListener = (model: MonacoType.editor.ITextModel) => {
+    const key = model.uri.toString();
+    if (contentListenerDisposables.has(key)) {
+      return;
+    }
+    contentListenerDisposables.set(
+      key,
+      model.onDidChangeContent(() => changeEmitter.fire()),
+    );
+  };
+
+  monacoNs.editor.getModels().forEach(attachContentListener);
+  const createModelDisposable = monacoNs.editor.onDidCreateModel(attachContentListener);
+  const disposeModelDisposable = monacoNs.editor.onWillDisposeModel((model) => {
+    const key = model.uri.toString();
+    contentListenerDisposables.get(key)?.dispose();
+    contentListenerDisposables.delete(key);
+    clearConflictDecorations(model);
+  });
+
+  return {
+    dispose: () => {
+      providerDisposable.dispose();
+      changeEmitter.dispose();
+      createModelDisposable.dispose();
+      disposeModelDisposable.dispose();
+      contentListenerDisposables.forEach((d) => d.dispose());
+      contentListenerDisposables.clear();
+    },
+  };
+};
+
+/** Test/hot-reload helper — not used in production paths. */
+export const __resetMergeConflictCommandsForTests = () => {
+  registeredCommandDisposables.forEach((d) => d.dispose());
+  registeredCommandDisposables.length = 0;
+  commandsRegistered = false;
+};

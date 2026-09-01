@@ -15,6 +15,24 @@
   font-weight: 600;
 }
 
+/* Merge-conflict block highlighting (VS Code style): green for the
+   "current" (ours/HEAD) side, blue for the "incoming" (theirs) side. */
+.iris-merge-conflict-current {
+  background-color: rgba(80, 200, 120, 0.2);
+}
+
+.iris-merge-conflict-current-marker {
+  background-color: rgba(80, 200, 120, 0.35);
+}
+
+.iris-merge-conflict-incoming {
+  background-color: rgba(64, 140, 255, 0.2);
+}
+
+.iris-merge-conflict-incoming-marker {
+  background-color: rgba(64, 140, 255, 0.35);
+}
+
 @keyframes searchHighlightFade {
   0% {
     background-color: rgba(255, 255, 0, 0.4);

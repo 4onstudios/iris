@@ -37,6 +37,7 @@ import { openDefinitionLocation } from "../library/lsp/navigation";
 import { normalizeFormattingEdits } from "../library/lsp/edits";
 import MonacoTabEditor, { MONACO_LOADING_SPINNER } from "../components/MonacoTabEditor";
 import { gitBlameProvider, formatBlameRelativeTime, type BlameInfo } from "../library/gitBlame";
+import { registerMergeConflictCodeLensProvider } from "../library/mergeConflictCodeLens";
 
 type LanguageOption = {
   label: string;
@@ -940,10 +941,18 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const lspChangeTimerRef = useRef<number | null>(null);
   const lspOpenPathRef = useRef<string | null>(null);
   const lspNavigationProvidersRef = useRef<MonacoType.IDisposable[]>([]);
+  const mergeConflictCodeLensProviderRef = useRef<MonacoType.IDisposable | null>(null);
   const resizeLayoutFrameRef = useRef<number | null>(null);
   const lastEditorLayoutSizeRef = useRef<{ width: number; height: number } | null>(null);
   const diffUIUpdateDebounceRef = useRef<number | null>(null);
   const [editorMountVersion, setEditorMountVersion] = useState(0);
+
+  useEffect(() => {
+    return () => {
+      mergeConflictCodeLensProviderRef.current?.dispose();
+      mergeConflictCodeLensProviderRef.current = null;
+    };
+  }, []);
 
   // Memoize derived strings so they aren't recomputed on every render.
   // These are used by effects and JSX below; computing them once per content
@@ -2352,6 +2361,12 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     editorRef.current = editor;
     monacoRef.current = monacoNs;
     setEditorMountVersion((version) => version + 1);
+
+    // Merge-conflict CodeLens ("Accept Current/Incoming/Both Changes") is
+    // registered once per Monaco instance — Monaco has no built-in Git
+    // merge awareness, so this parses conflict markers itself.
+    mergeConflictCodeLensProviderRef.current?.dispose();
+    mergeConflictCodeLensProviderRef.current = registerMergeConflictCodeLensProvider(monacoNs);
 
     const dismissOverlayMessage = () => {
       dismissEditorOverlayMessage(editorContainerRef.current);
