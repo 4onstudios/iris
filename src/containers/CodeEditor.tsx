@@ -37,7 +37,10 @@ import { openDefinitionLocation } from "../library/lsp/navigation";
 import { normalizeFormattingEdits } from "../library/lsp/edits";
 import MonacoTabEditor, { MONACO_LOADING_SPINNER } from "../components/MonacoTabEditor";
 import { gitBlameProvider, formatBlameRelativeTime, type BlameInfo } from "../library/gitBlame";
-import { registerMergeConflictCodeLensProvider } from "../library/mergeConflictCodeLens";
+import {
+  registerMergeConflictCodeLensProvider,
+  notifyMergeConflictThemeChanged,
+} from "../library/mergeConflictCodeLens";
 import { parseMergeConflicts, type MergeConflictBlock } from "../library/mergeConflicts";
 
 type LanguageOption = {
@@ -1895,6 +1898,10 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
     defineMonacoThemes(monaco);
     monaco.editor.setTheme(activeMonacoTheme);
+    // Overview-ruler/minimap merge-conflict marks are resolved from CSS
+    // custom properties, not `var(...)`, so switching themes doesn't
+    // repaint them on its own — force a CodeLens refresh here.
+    notifyMergeConflictThemeChanged(monaco);
   }, [activeMonacoTheme, monaco]);
 
   useEffect(() => {
@@ -1908,6 +1915,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
         const changedThemeId = normalizeEditorTheme(value as string);
         setEditorThemeId(changedThemeId);
         monacoRef.current?.editor.setTheme(getThemeName(resolveEditorTheme(changedThemeId, appThemeMode), appThemeMode));
+        if (monacoRef.current) notifyMergeConflictThemeChanged(monacoRef.current);
       }
 
       // Handle auto-save toggle
@@ -1963,6 +1971,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   useEffect(() => {
     monacoRef.current?.editor.setTheme(activeMonacoTheme);
+    if (monacoRef.current) notifyMergeConflictThemeChanged(monacoRef.current);
   }, [activeMonacoTheme]);
 
   const handleEditorBeforeMount = useCallback((monacoNs: Monaco) => {

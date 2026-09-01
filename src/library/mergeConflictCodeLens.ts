@@ -33,12 +33,19 @@ const resolveConflictInEditor = (
 ) => {
   // Commands run through monaco.editor.registerCommand, which only gives us
   // an accessor — walk all editors to find the one whose model matches,
-  // since Monaco doesn't scope commands to a specific editor instance.
+  // since Monaco doesn't scope commands to a specific editor instance. Split
+  // view can open the same file in two panes with the same model URI (and
+  // differing read-only state, e.g. only one pane is rate-limited), so among
+  // matches prefer whichever editor currently has focus rather than the
+  // first match — otherwise an action could silently no-op in the writable
+  // pane or edit through the read-only one.
   const editors = monacoNs.editor.getEditors();
-  const targetEditor = editors.find(
+  const matchingEditors = editors.filter(
     (candidate: MonacoType.editor.ICodeEditor) =>
       candidate.getModel()?.uri.toString() === args.modelUri,
   );
+  const targetEditor =
+    matchingEditors.find((candidate) => candidate.hasTextFocus()) ?? matchingEditors[0];
   const model = targetEditor?.getModel();
   if (!targetEditor || !model) {
     return;
@@ -278,9 +285,12 @@ let sharedRegistration: {
   monacoNs: Monaco;
   refCount: number;
   dispose: () => void;
+  notifyThemeChanged: () => void;
 } | null = null;
 
-const createSharedRegistration = (monacoNs: Monaco): (() => void) => {
+const createSharedRegistration = (
+  monacoNs: Monaco,
+): { dispose: () => void; notifyThemeChanged: () => void } => {
   ensureCommandsRegistered(monacoNs);
 
   const changeEmitter = new monacoNs.Emitter<void>();
@@ -368,28 +378,37 @@ const createSharedRegistration = (monacoNs: Monaco): (() => void) => {
     },
   );
 
-  return () => {
-    providerDisposable.dispose();
-    changeEmitter.dispose();
-    createModelDisposable.dispose();
-    disposeModelDisposable.dispose();
-    contentListenerDisposables.forEach((d) => d.dispose());
-    contentListenerDisposables.clear();
+  return {
+    dispose: () => {
+      providerDisposable.dispose();
+      changeEmitter.dispose();
+      createModelDisposable.dispose();
+      disposeModelDisposable.dispose();
+      contentListenerDisposables.forEach((d) => d.dispose());
+      contentListenerDisposables.clear();
 
-    // Models survive across CodeEditor unmounts, but the provider/listeners
-    // that would normally clear stale decorations on model disposal are
-    // gone once the last registration is torn down. Clear any decorations
-    // this instance left behind so re-opening the (still-live) model
-    // doesn't show stale highlights, and so `modelDecorationIds` doesn't
-    // leak entries for models that never get disposed.
-    modelDecorationIds.forEach((_ids, modelUri) => {
-      const model = monacoNs.editor.getModel(monacoNs.Uri.parse(modelUri));
-      if (model) {
-        clearConflictDecorations(model);
-      } else {
-        modelDecorationIds.delete(modelUri);
-      }
-    });
+      // Models survive across CodeEditor unmounts, but the provider/listeners
+      // that would normally clear stale decorations on model disposal are
+      // gone once the last registration is torn down. Clear any decorations
+      // this instance left behind so re-opening the (still-live) model
+      // doesn't show stale highlights, and so `modelDecorationIds` doesn't
+      // leak entries for models that never get disposed.
+      modelDecorationIds.forEach((_ids, modelUri) => {
+        const model = monacoNs.editor.getModel(monacoNs.Uri.parse(modelUri));
+        if (model) {
+          clearConflictDecorations(model);
+        } else {
+          modelDecorationIds.delete(modelUri);
+        }
+      });
+    },
+    // Overview ruler/minimap colors are resolved from CSS at decoration-build
+    // time (see readCssColorVar above), so an app theme change alone doesn't
+    // repaint them — only a subsequent content edit does, since that's the
+    // only thing that fires `onDidChange`. Let callers (CodeEditor's theme
+    // effect) force a refresh so switching themes updates the marks
+    // immediately instead of waiting for the next keystroke.
+    notifyThemeChanged: () => changeEmitter.fire(),
   };
 };
 
@@ -406,10 +425,12 @@ export const registerMergeConflictCodeLensProvider = (monacoNs: Monaco): MonacoT
     // A different Monaco instance (or first use) — tear down any stale
     // registration bound to a previous instance before creating a new one.
     sharedRegistration?.dispose();
+    const { dispose, notifyThemeChanged } = createSharedRegistration(monacoNs);
     sharedRegistration = {
       monacoNs,
       refCount: 0,
-      dispose: createSharedRegistration(monacoNs),
+      dispose,
+      notifyThemeChanged,
     };
   }
 
@@ -434,6 +455,21 @@ export const registerMergeConflictCodeLensProvider = (monacoNs: Monaco): MonacoT
       }
     },
   };
+};
+
+/**
+ * Forces the merge-conflict CodeLens provider to re-fire `onDidChange` so
+ * Monaco recomputes lenses/decorations immediately. Overview-ruler/minimap
+ * colors are only re-resolved from CSS when this happens (see
+ * `refreshConflictDecorations`), so call this after an app/editor theme
+ * change — otherwise the marks stay in the old theme's colors until the
+ * next content edit. No-op if no provider is currently registered for
+ * `monacoNs`.
+ */
+export const notifyMergeConflictThemeChanged = (monacoNs: Monaco): void => {
+  if (sharedRegistration && sharedRegistration.monacoNs === monacoNs) {
+    sharedRegistration.notifyThemeChanged();
+  }
 };
 
 /** Test/hot-reload helper — not used in production paths. */
