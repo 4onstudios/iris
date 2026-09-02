@@ -1,0 +1,166 @@
+type ToolArgs = Record<string, unknown>;
+
+export type PendingToolCall = {
+  name: string;
+  args: ToolArgs;
+  toolCallId?: string;
+};
+
+export type ExecutedToolResult = {
+  name: string;
+  args: ToolArgs;
+  result: unknown;
+  toolCallId?: string;
+};
+
+const TERMINAL_STATUSES = new Set([
+  "completed",
+  "failed",
+  "error",
+  "success",
+  "ok",
+  "rejected",
+]);
+
+const IN_PROGRESS_STATUSES = new Set([
+  "in_progress",
+  "pending",
+  "queued",
+  "running",
+  "started",
+]);
+
+const stableStringify = (value: unknown): string => {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+
+  if (Array.isArray(value)) {
+    return `[${value.map((entry) => stableStringify(entry)).join(",")}]`;
+  }
+
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  return `{${keys
+    .map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`)
+    .join(",")}}`;
+};
+
+const getResultStatus = (result: unknown): string | null => {
+  if (!result || typeof result !== "object") return null;
+
+  const direct = result as {
+    status?: unknown;
+    success?: unknown;
+    is_error?: unknown;
+    error?: unknown;
+    value?: { status?: unknown; success?: unknown; is_error?: unknown; error?: unknown };
+  };
+  const nested = direct.value;
+
+  const directStatus = typeof direct.status === "string" ? direct.status.toLowerCase() : null;
+  const nestedStatus = typeof nested?.status === "string" ? nested.status.toLowerCase() : null;
+  const rawStatus = directStatus ?? nestedStatus;
+
+  if (rawStatus === "pending_confirmation") return rawStatus;
+  if (rawStatus && ["pending", "queued", "started"].includes(rawStatus)) return "pending";
+  if (rawStatus && ["in_progress", "running"].includes(rawStatus)) return "in_progress";
+  if (rawStatus && ["completed", "success", "ok"].includes(rawStatus)) return "completed";
+  if (rawStatus && ["failed", "error", "rejected"].includes(rawStatus)) return "failed";
+
+  const hasErrorFlag = direct.is_error === true || nested?.is_error === true;
+  const hasErrorMessage = Boolean(direct.error || nested?.error);
+  const successFlag = direct.success ?? nested?.success;
+
+  if (hasErrorFlag || hasErrorMessage) return "failed";
+  if (successFlag === true) return "completed";
+  if (successFlag === false) return "failed";
+
+  return null;
+};
+
+const isTerminalResult = (result: unknown): boolean => {
+  const status = getResultStatus(result);
+  return status ? TERMINAL_STATUSES.has(status) : false;
+};
+
+const getResultRank = (result: unknown): number => {
+  const status = getResultStatus(result);
+  if (!status) return 1;
+  if (TERMINAL_STATUSES.has(status)) return 3;
+  if (IN_PROGRESS_STATUSES.has(status)) return 0;
+  return 2;
+};
+
+const buildDedupKey = (name: string, args: ToolArgs, toolCallId?: string): string => {
+  if (toolCallId) return `id:${toolCallId}`;
+  return buildSignatureKey(name, args);
+};
+
+const buildSignatureKey = (name: string, args: ToolArgs): string =>
+  `sig:${name}:${stableStringify(args)}`;
+
+export const normalizeToolLifecycle = (
+  pendingToolCalls: PendingToolCall[],
+  executedToolResults: ExecutedToolResult[],
+): {
+  pendingToolCalls: PendingToolCall[];
+  executedToolResults: ExecutedToolResult[];
+} => {
+  const executedByKey = new Map<string, ExecutedToolResult>();
+
+  for (const item of executedToolResults) {
+    const key = buildDedupKey(item.name, item.args || {}, item.toolCallId);
+    const previous = executedByKey.get(key);
+
+    if (!previous) {
+      executedByKey.set(key, item);
+      continue;
+    }
+
+    const prevRank = getResultRank(previous.result);
+    const nextRank = getResultRank(item.result);
+
+    if (nextRank >= prevRank) {
+      executedByKey.set(key, item);
+    }
+  }
+
+  const normalizedExecuted = Array.from(executedByKey.values());
+  const terminalExecutedKeys = new Set(
+    normalizedExecuted.filter((result) => isTerminalResult(result.result)).map((result) => {
+      const key = buildDedupKey(result.name, result.args || {}, result.toolCallId);
+      return key;
+    }),
+  );
+
+  const pendingByKey = new Map<string, PendingToolCall>();
+  for (const item of pendingToolCalls) {
+    const key = buildDedupKey(item.name, item.args || {}, item.toolCallId);
+
+    if (terminalExecutedKeys.has(key)) {
+      continue;
+    }
+
+    const signatureKey = buildSignatureKey(item.name, item.args || {});
+    const matchingResultWithoutId = normalizedExecuted.filter(
+      (result) =>
+        !result.toolCallId &&
+        buildSignatureKey(result.name, result.args || {}) === signatureKey,
+    );
+    const hasTerminalMatch = matchingResultWithoutId.some((result) =>
+      isTerminalResult(result.result),
+    );
+
+    if (item.toolCallId && matchingResultWithoutId.length === 1 && hasTerminalMatch) {
+      continue;
+    }
+
+    pendingByKey.set(key, item);
+  }
+
+  return {
+    pendingToolCalls: Array.from(pendingByKey.values()),
+    executedToolResults: normalizedExecuted,
+  };
+};

@@ -2,7 +2,7 @@ import {
   normalizeToolLifecycle,
   type ExecutedToolResult,
   type PendingToolCall,
-} from "../src/agent/utils/toolLifecycle";
+} from "../api/core/agent/utils/toolLifecycle";
 
 describe("normalizeToolLifecycle", () => {
   it("keeps only terminal executed result for the same tool call", () => {

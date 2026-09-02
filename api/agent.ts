@@ -30,7 +30,7 @@ import { executeCommand } from "./core/agent/tools/executeCommand";
 import {
   normalizeToolLifecycle,
   type PendingToolCall,
-} from "../src/agent/utils/toolLifecycle";
+} from "./core/agent/utils/toolLifecycle";
 import { redactToolResult } from "./core/agent/utils/toolResultSafetyProcessor";
 import type { ToolCallBudget } from "./core/agent/utils/toolCallBudget";
 import { serializeToolResultsForContinuation } from "./core/containers/chat/toolResultSerialization";
