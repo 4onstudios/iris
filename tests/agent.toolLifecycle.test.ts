@@ -54,6 +54,34 @@ describe("normalizeToolLifecycle", () => {
     expect(normalized.executedToolResults).toHaveLength(1);
   });
 
+  it("keeps a pending call until a terminal result arrives", () => {
+    const normalized = normalizeToolLifecycle(
+      [
+        {
+          name: "readFile",
+          args: { filePath: "src/index.ts" },
+          toolCallId: "tool-3",
+        },
+      ],
+      [
+        {
+          name: "readFile",
+          args: { filePath: "src/index.ts" },
+          toolCallId: "tool-3",
+          result: { status: "in_progress", output: "still running" },
+        },
+      ],
+    );
+
+    expect(normalized.pendingToolCalls).toHaveLength(1);
+    expect(normalized.executedToolResults).toHaveLength(1);
+    expect(normalized.pendingToolCalls[0]).toEqual({
+      name: "readFile",
+      args: { filePath: "src/index.ts" },
+      toolCallId: "tool-3",
+    });
+  });
+
   it("matches a completed result that is missing the pending call ID", () => {
     const normalized = normalizeToolLifecycle(
       [

@@ -18,6 +18,7 @@ const TERMINAL_STATUSES = new Set([
   "failed",
   "error",
   "success",
+  "ok",
   "rejected",
 ]);
 
@@ -47,13 +48,40 @@ const stableStringify = (value: unknown): string => {
 
 const getResultStatus = (result: unknown): string | null => {
   if (!result || typeof result !== "object") return null;
-  const direct = (result as { status?: unknown }).status;
-  if (typeof direct === "string") return direct.toLowerCase();
 
-  const nested = (result as { value?: { status?: unknown } }).value?.status;
-  if (typeof nested === "string") return nested.toLowerCase();
+  const direct = result as {
+    status?: unknown;
+    success?: unknown;
+    is_error?: unknown;
+    error?: unknown;
+    value?: { status?: unknown; success?: unknown; is_error?: unknown; error?: unknown };
+  };
+  const nested = direct.value;
+
+  const directStatus = typeof direct.status === "string" ? direct.status.toLowerCase() : null;
+  const nestedStatus = typeof nested?.status === "string" ? nested.status.toLowerCase() : null;
+  const rawStatus = directStatus ?? nestedStatus;
+
+  if (rawStatus === "pending_confirmation") return rawStatus;
+  if (rawStatus && ["pending", "queued", "started"].includes(rawStatus)) return "pending";
+  if (rawStatus && ["in_progress", "running"].includes(rawStatus)) return "in_progress";
+  if (rawStatus && ["completed", "success", "ok"].includes(rawStatus)) return "completed";
+  if (rawStatus && ["failed", "error", "rejected"].includes(rawStatus)) return "failed";
+
+  const hasErrorFlag = direct.is_error === true || nested?.is_error === true;
+  const hasErrorMessage = Boolean(direct.error || nested?.error);
+  const successFlag = direct.success ?? nested?.success;
+
+  if (hasErrorFlag || hasErrorMessage) return "failed";
+  if (successFlag === true) return "completed";
+  if (successFlag === false) return "failed";
 
   return null;
+};
+
+const isTerminalResult = (result: unknown): boolean => {
+  const status = getResultStatus(result);
+  return status ? TERMINAL_STATUSES.has(status) : false;
 };
 
 const getResultRank = (result: unknown): number => {
@@ -100,15 +128,19 @@ export const normalizeToolLifecycle = (
   }
 
   const normalizedExecuted = Array.from(executedByKey.values());
-  const executedKeys = new Set(executedByKey.keys());
+  const terminalExecutedKeys = new Set(
+    normalizedExecuted.filter((result) => isTerminalResult(result.result)).map((result) => {
+      const key = buildDedupKey(result.name, result.args || {}, result.toolCallId);
+      return key;
+    }),
+  );
 
   const pendingByKey = new Map<string, PendingToolCall>();
   for (const item of pendingToolCalls) {
     const key = buildDedupKey(item.name, item.args || {}, item.toolCallId);
 
-    // If we already observed a tool-result for this key, don't ask client
-    // to execute it again.
-    if (executedKeys.has(key)) {
+    // Keep an in-flight call pending until the matching result is terminal.
+    if (terminalExecutedKeys.has(key)) {
       continue;
     }
 
@@ -118,11 +150,14 @@ export const normalizeToolLifecycle = (
         !result.toolCallId &&
         buildSignatureKey(result.name, result.args || {}) === signatureKey,
     );
+    const hasTerminalMatch = matchingResultWithoutId.some((result) =>
+      isTerminalResult(result.result),
+    );
 
     // Some provider stream adapters omit the ID on a tool-result even when the
     // matching tool-call has one. Match only a single unambiguous result so
     // separate, repeated calls with their own IDs remain distinct.
-    if (item.toolCallId && matchingResultWithoutId.length === 1) {
+    if (item.toolCallId && matchingResultWithoutId.length === 1 && hasTerminalMatch) {
       continue;
     }
 
