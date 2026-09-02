@@ -418,6 +418,108 @@ describe("agent chat streaming", () => {
     }
   }, 30000);
 
+  it("synthesizes server-side when a stream exceeds the budget even with earlier result snapshots", async () => {
+    const generate = jest.fn(async () => ({
+      text: "Final answer from completed evidence.",
+      steps: [],
+      toolCalls: [],
+    }));
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate,
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "tool_1",
+            },
+          },
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "tool_1",
+              result: { status: "ok", content: "README contents" },
+            },
+          },
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "grep",
+              args: { query: "TODO" },
+              toolCallId: "tool_2",
+            },
+          },
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "grep",
+              args: { query: "FIXME" },
+              toolCallId: "tool_3",
+            },
+          },
+        ]),
+        text: Promise.resolve("I need to inspect the README."),
+        toolCalls: Promise.resolve([
+          {
+            toolName: "grep",
+            args: { query: "TODO" },
+            toolCallId: "tool_2",
+          },
+          {
+            toolName: "grep",
+            args: { query: "FIXME" },
+            toolCallId: "tool_3",
+          },
+        ]),
+        steps: Promise.resolve([
+          {
+            toolCalls: [{ toolName: "read_file" }, { toolName: "grep" }, { toolName: "grep" }],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "Inspect the README",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-over-budget-with-snapshots",
+        isTauri: false,
+        stream: true,
+        maxSteps: 2,
+      });
+
+      expect(response.status).toBe(200);
+      expect(generate).toHaveBeenCalledWith(
+        expect.stringContaining("The server-side tool-action budget is exhausted."),
+        expect.objectContaining({
+          maxSteps: 1,
+          toolChoice: "none",
+        }),
+      );
+
+      const doneChunk = response.body
+        .split("\n\n")
+        .find((chunk) => chunk.includes("event: done"));
+      const doneDataLine = (doneChunk || "")
+        .split("\n")
+        .find((line) => line.startsWith("data:"));
+      const donePayload = JSON.parse(String(doneDataLine).replace(/^data:\s*/, ""));
+
+      expect(donePayload.response).toBe("Final answer from completed evidence.");
+      expect(donePayload.toolCalls).toEqual([]);
+      expect(donePayload.maxStepsReached).toBe(false);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
   it("synthesizes server-side when a stream ends with pending tool calls", async () => {
     const generate = jest.fn(async () => ({
       text: "Final answer from completed evidence.",

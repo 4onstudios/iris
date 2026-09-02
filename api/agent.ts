@@ -2613,11 +2613,17 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           normalizedStreamExecutedResults.length > 0 ||
           Array.isArray(streamSteps);
         const hasStreamPendingToolCalls = normalizedStreamToolCalls.length > 0;
+        const hasStreamBudgetOverflow =
+          streamToolCallsUsed > maxToolCalls || toolCallBudget.stopReason === "repeated_call";
+        const hasStreamExactLimitMixedLifecycle =
+          streamToolCallsUsed >= maxToolCalls &&
+          hasStreamPendingToolCalls &&
+          streamLastStepHadToolCalls;
         const streamBudgetReached =
-          !hasStreamPendingToolCalls &&
-          (streamToolCallsUsed > maxToolCalls ||
-            toolCallBudget.stopReason === "repeated_call" ||
-            (streamToolCallsUsed >= maxToolCalls && streamLastStepHadToolCalls));
+          hasStreamBudgetOverflow ||
+          (!hasStreamPendingToolCalls &&
+            streamToolCallsUsed >= maxToolCalls &&
+            streamLastStepHadToolCalls);
         console.log("DEBUG_STREAM_BUDGET", {
           streamToolCallsUsed,
           maxToolCalls,
@@ -2639,16 +2645,13 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         let backendSynthesisPerformed = false;
         const streamEndedWithoutFinalText = typeof finalText !== "string" || finalText.trim().length === 0;
         const hasStreamTerminalToolResults = hasTerminalToolResults(normalizedStreamExecutedResults);
-        const hasStreamResultSnapshots = normalizedStreamExecutedResults.length > 0;
         const shouldSynthesizeAfterCompletedToolWork =
           streamedSuspendedTools.length === 0 &&
           streamPendingConfirmations.length === 0 &&
           ((hasStreamPendingToolCalls &&
-            !hasStreamResultSnapshots &&
-            !hasStreamTerminalToolResults &&
-            (streamBudgetReached ||
-              streamToolCallsUsed >= maxToolCalls ||
-              toolCallBudget.stopReason === "repeated_call")) ||
+            (hasStreamBudgetOverflow ||
+              toolCallBudget.stopReason === "repeated_call" ||
+              hasStreamExactLimitMixedLifecycle)) ||
             (hasStreamTerminalToolResults &&
               streamEndedWithoutFinalText &&
               !hasStreamPendingToolCalls));
@@ -3062,6 +3065,10 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       ) ?? generationResult.toolCalls?.length ?? 0;
     let cumulativeToolCallsUsed = Math.max(
       toolCallBudget.admitted,
+      countUniqueToolCalls(
+        normalizedToolCalls,
+        normalizedExecutedToolResults,
+      ),
       countResultToolCalls(result),
     );
 
@@ -3183,14 +3190,6 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         } finally {
           agent.clearProcessedWorkspaceResults?.(workspaceMutationGenerationId);
         }
-        cumulativeToolCallsUsed = Math.max(
-          cumulativeToolCallsUsed,
-          toolCallBudget.admitted,
-          admittedBeforeReflection === toolCallBudget.admitted
-            ? cumulativeToolCallsUsed + countResultToolCalls(autoFixResult)
-            : 0,
-        );
-
         if (await isCancelled()) {
           await transitionToCancelled("after_reflection_response");
           return res.status(409).json({
@@ -3339,6 +3338,17 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             toolCallId: toolResult.toolCallId,
             status: resolveToolExecutionStatus(toolResult.result),
           }));
+
+        cumulativeToolCallsUsed = Math.max(
+          cumulativeToolCallsUsed,
+          toolCallBudget.admitted,
+          admittedBeforeReflection === toolCallBudget.admitted
+            ? countUniqueToolCalls(
+                autoFixNormalizedToolCalls,
+                autoFixNormalizedExecutedResults,
+              )
+            : 0,
+        );
 
         const uniqueAutoFixThoughtSteps = Array.from(
           new Set(
@@ -3510,9 +3520,13 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     const hasExecutedToolSnapshots = normalizedExecutedToolResults.length > 0;
     const budgetLimitReached =
       toolCallsUsed >= maxToolCalls || toolCallBudget.stopReason === "repeated_call";
+    const budgetOverLimitOrRepeated =
+      toolCallsUsed > maxToolCalls || toolCallBudget.stopReason === "repeated_call";
     if (
       pendingConfirmations.length === 0 &&
-      ((budgetLimitReached && hasPendingToolCalls && !hasExecutedToolSnapshots) ||
+      ((budgetLimitReached &&
+        hasPendingToolCalls &&
+        (!hasExecutedToolSnapshots || budgetOverLimitOrRepeated)) ||
         (hasTerminalExecutedToolResults && endedWithoutFinalText && !hasPendingToolCalls)))
     {
       const synthesisStopReason = budgetLimitReached

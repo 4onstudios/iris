@@ -258,6 +258,31 @@ describe("normalizeToolLifecycle", () => {
     expect(normalized.executedToolResults).toHaveLength(1);
   });
 
+  it("does not consume one anonymous result for multiple same-signature pending calls", () => {
+    const normalized = normalizeToolLifecycle(
+      [
+        {
+          name: "readFile",
+          args: { filePath: "src/index.ts" },
+        },
+        {
+          name: "readFile",
+          args: { filePath: "src/index.ts" },
+        },
+      ],
+      [
+        {
+          name: "readFile",
+          args: { filePath: "src/index.ts" },
+          result: { status: "completed", content: "hello" },
+        },
+      ],
+    );
+
+    expect(normalized.pendingToolCalls).toHaveLength(2);
+    expect(normalized.executedToolResults).toHaveLength(1);
+  });
+
   it("dedupes pending calls by signature when toolCallId is missing", () => {
     const pending: PendingToolCall[] = [
       {

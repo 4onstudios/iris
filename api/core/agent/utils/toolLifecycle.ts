@@ -182,15 +182,31 @@ export const normalizeToolLifecycle = (
         !result.toolCallId &&
         buildSignatureKey(result.name, result.args || {}) === signatureKey,
     );
+    const sameSignaturePendingCalls = pendingToolCalls.filter(
+      (pending) => buildSignatureKey(pending.name, pending.args || {}) === signatureKey,
+    );
     const hasTerminalMatch = matchingResultWithoutId.some((result) =>
       isTerminalResult(result.result),
     );
 
-    if (item.toolCallId && matchingResultWithoutId.length === 1 && hasTerminalMatch) {
+    if (
+      item.toolCallId &&
+      sameSignaturePendingCalls.length === 1 &&
+      matchingResultWithoutId.length === 1 &&
+      hasTerminalMatch
+    ) {
       continue;
     }
 
-    pendingByKey.set(key, item);
+    const shouldPreserveAmbiguousAnonymousResult =
+      !item.toolCallId &&
+      sameSignaturePendingCalls.length > 1 &&
+      matchingResultWithoutId.length > 0 &&
+      hasTerminalMatch;
+    const pendingKey = shouldPreserveAmbiguousAnonymousResult
+      ? `${key}:${sameSignaturePendingCalls.findIndex((pending) => pending === item)}`
+      : key;
+    pendingByKey.set(pendingKey, item);
   }
 
   return {

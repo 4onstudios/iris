@@ -384,6 +384,57 @@ describe("agent bounded reflection loop", () => {
     }
   });
 
+  it("does not attempt reflection when a step-content-only tool result already consumes the entire tool budget", async () => {
+    mockGenerate.mockReset();
+    mockGenerate.mockResolvedValueOnce({
+      text: "initial response",
+      steps: [
+        {
+          content: [
+            {
+              type: "tool-call",
+              toolName: "writeFile",
+              toolCallId: "write-1",
+              input: { filePath: "src/index.ts", content: "hello" },
+            },
+            {
+              type: "tool-result",
+              toolName: "writeFile",
+              toolCallId: "write-1",
+              result: {
+                success: true,
+                validation: {
+                  lint: { enabled: true, success: false, error: "lint failed" },
+                },
+              },
+            },
+          ],
+        },
+      ],
+      toolCalls: [],
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "please update file",
+        modelId: "gpt-4o",
+        workspaceRoot: "/tmp/reflection-budget-step-content",
+        isTauri: false,
+        maxSteps: 1,
+      });
+
+      expect(response.status).toBe(200);
+      expect(mockGenerate).toHaveBeenCalledTimes(1);
+      expect(response.body.autoFixAttempted).toBe(false);
+      expect(response.body.toolCallsUsed).toBe(1);
+      expect(response.body.maxStepsReached).toBe(true);
+    } finally {
+      await stopServer(server);
+    }
+  });
+
   it("accepts structured toolResults continuation without requiring message text", async () => {
     mockGenerate.mockReset();
     mockGenerate.mockResolvedValueOnce({
