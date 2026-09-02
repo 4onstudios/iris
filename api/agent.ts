@@ -2633,9 +2633,16 @@ _You have discovered the following in earlier interactions. Use this to avoid re
               : [],
           ),
         });
+        const streamInputToolCalls = [...streamedPendingToolCalls, ...mappedToolCalls];
         console.log("DEBUG_STREAM_LIFECYCLE_INPUT", {
-          streamedPendingToolCalls: [...streamedPendingToolCalls, ...mappedToolCalls],
-          reconciledStreamToolResults,
+          streamedPendingCount: streamInputToolCalls.length,
+          streamedPendingToolNames: streamInputToolCalls.map((call) => call.name),
+          reconciledResultCount: reconciledStreamToolResults.length,
+          reconciledResultKeys: reconciledStreamToolResults.map((entry) =>
+            entry.result && typeof entry.result === "object"
+              ? Object.keys(entry.result as Record<string, unknown>)
+              : [],
+          ),
         });
         const normalizedStreamLifecycle = normalizeToolLifecycle(
           [...streamedPendingToolCalls, ...mappedToolCalls],
@@ -2676,10 +2683,10 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           toolCallBudgetStopReason: toolCallBudget.stopReason,
           streamLastStepHadToolCalls,
           hasStreamToolActivity,
-          normalizedStreamToolCalls: normalizedStreamToolCalls.length,
-          normalizedStreamExecutedResults: normalizedStreamExecutedResults.length,
+          pendingToolCallCount: normalizedStreamToolCalls.length,
+          executedResultCount: normalizedStreamExecutedResults.length,
           streamBudgetReached,
-          finalText,
+          finalTextPresent: typeof finalText === "string" && finalText.trim().length > 0,
         });
 
         const streamPendingConfirmations = normalizedStreamExecutedResults.filter(
@@ -2691,10 +2698,12 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         let backendSynthesisPerformed = false;
         const streamEndedWithoutFinalText = typeof finalText !== "string" || finalText.trim().length === 0;
         const hasStreamTerminalToolResults = hasTerminalToolResults(normalizedStreamExecutedResults);
+        const hasStreamResultSnapshots = normalizedStreamExecutedResults.length > 0;
         const shouldSynthesizeAfterCompletedToolWork =
           streamedSuspendedTools.length === 0 &&
           streamPendingConfirmations.length === 0 &&
           ((hasStreamPendingToolCalls &&
+            !hasStreamResultSnapshots &&
             !hasStreamTerminalToolResults &&
             (streamBudgetReached ||
               streamToolCallsUsed >= maxToolCalls ||
@@ -3553,11 +3562,12 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     const endedWithoutFinalText = typeof responseText !== "string" || responseText.trim().length === 0;
     const hasPendingToolCalls = normalizedToolCalls.length > 0;
     const hasTerminalExecutedToolResults = hasTerminalToolResults(normalizedExecutedToolResults);
+    const hasExecutedToolSnapshots = normalizedExecutedToolResults.length > 0;
     const budgetLimitReached =
       toolCallsUsed >= maxToolCalls || toolCallBudget.stopReason === "repeated_call";
     if (
       pendingConfirmations.length === 0 &&
-      ((budgetLimitReached && hasPendingToolCalls) ||
+      ((budgetLimitReached && hasPendingToolCalls && !hasExecutedToolSnapshots) ||
         (hasTerminalExecutedToolResults && endedWithoutFinalText && !hasPendingToolCalls)))
     {
       const synthesisStopReason = budgetLimitReached

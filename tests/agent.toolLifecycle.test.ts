@@ -82,6 +82,84 @@ describe("normalizeToolLifecycle", () => {
     });
   });
 
+  it("treats opaque results as terminal unless they explicitly say they are in progress", () => {
+    const normalized = normalizeToolLifecycle(
+      [
+        {
+          name: "readFile",
+          args: { filePath: "src/index.ts" },
+          toolCallId: "tool-opaque",
+        },
+        {
+          name: "readFile",
+          args: { filePath: "src/index.ts" },
+          toolCallId: "tool-progress",
+        },
+      ],
+      [
+        {
+          name: "readFile",
+          args: { filePath: "src/index.ts" },
+          toolCallId: "tool-opaque",
+          result: { content: "hello" },
+        },
+        {
+          name: "readFile",
+          args: { filePath: "src/index.ts" },
+          toolCallId: "tool-progress",
+          result: { status: "in_progress", output: "still running" },
+        },
+      ],
+    );
+
+    expect(normalized.pendingToolCalls).toHaveLength(1);
+    expect(normalized.pendingToolCalls[0]).toEqual({
+      name: "readFile",
+      args: { filePath: "src/index.ts" },
+      toolCallId: "tool-progress",
+    });
+    expect(normalized.executedToolResults).toHaveLength(2);
+  });
+
+  it("defaults opaque string results to terminal while preserving explicit in-progress values", () => {
+    const normalized = normalizeToolLifecycle(
+      [
+        {
+          name: "listFiles",
+          args: { path: "src" },
+          toolCallId: "tool-string",
+        },
+        {
+          name: "listFiles",
+          args: { path: "src" },
+          toolCallId: "tool-pending-string",
+        },
+      ],
+      [
+        {
+          name: "listFiles",
+          args: { path: "src" },
+          toolCallId: "tool-string",
+          result: "opaque output",
+        },
+        {
+          name: "listFiles",
+          args: { path: "src" },
+          toolCallId: "tool-pending-string",
+          result: "in_progress",
+        },
+      ],
+    );
+
+    expect(normalized.pendingToolCalls).toHaveLength(1);
+    expect(normalized.pendingToolCalls[0]).toEqual({
+      name: "listFiles",
+      args: { path: "src" },
+      toolCallId: "tool-pending-string",
+    });
+    expect(normalized.executedToolResults).toHaveLength(2);
+  });
+
   it("matches a completed result that is missing the pending call ID", () => {
     const normalized = normalizeToolLifecycle(
       [
