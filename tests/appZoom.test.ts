@@ -79,4 +79,34 @@ describe("zoom shortcuts", () => {
     expect(appliedStyles.get("--app-ui-zoom")).toBe("1.44");
     expect(appliedStyles.get("--app-editor-zoom")).toBe("1.44");
   });
+
+  it("prefers a per-window zoom override over the shared global value during bootstrap", () => {
+    const values = new Map<string, string>([
+      [APP_ZOOM_STORAGE_KEYS.global, "2"],
+      ["iris_window_state_window-a", JSON.stringify({ uiZoom: 1 })],
+    ]);
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    };
+    const appliedStyles = new Map<string, string>();
+
+    applyInitialZoomCssVariables(
+      storage,
+      {
+        setProperty: (name: string, value: string | null) => {
+          appliedStyles.set(name, value ?? "");
+        },
+      },
+      "window-a",
+    );
+
+    // Uses the per-window override (zoom level 1 -> scale 1.2), not the
+    // shared global value (zoom level 2 -> scale 1.44). This is what keeps
+    // the pre-mount bootstrap and the post-mount React state consistent so
+    // fonts don't jump to a different size shortly after startup.
+    expect(appliedStyles.get("--app-ui-zoom")).toBe("1.2");
+    expect(appliedStyles.get("--app-editor-zoom")).toBe("1.2");
+  });
 });

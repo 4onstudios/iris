@@ -13,6 +13,14 @@
   <link rel="apple-touch-icon" href="images/app-icon.svg" />
   <link rel="manifest" href="manifest.json">
   <title>AIRIS</title>
+  <!--
+    Apply the persisted zoom level as inline CSS variables before any
+    stylesheet or React code runs, so the very first paint already matches
+    the user's saved zoom. Without this, the page renders once at the
+    default zoom and then jumps to the stored zoom once the JS bundle
+    loads, which is the "fonts not synced on start" symptom.
+  -->
+  <script><%= appZoomBootstrapScript %></script>
 </head>
 
 <body>

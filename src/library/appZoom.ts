@@ -64,6 +64,56 @@ const parseStoredUiZoomLevel = (rawValue: string | null): number | null => {
   return clampUiZoomLevel(parsedValue);
 };
 
+// Mirrors the window-label detection in desktopWorkspace.ts's getWindowId().
+// Duplicated (rather than imported) because these helpers are serialized to
+// source text via serializeFunction() for the pre-mount bootstrap script, so
+// they must be self-contained with no module imports.
+const getBootstrapWindowId = (): string | undefined => {
+  if (typeof window === "undefined") {
+    return undefined;
+  }
+
+  return (window as any).__TAURI_LABEL__;
+};
+
+// Per-window zoom overrides are stored by desktopWorkspace.ts's
+// saveWindowState() under `iris_window_state_<windowId>`. Reading it here too
+// (in addition to the shared global key) lets a single code path resolve the
+// *same* zoom value that will end up in React state, so the pre-mount CSS
+// bootstrap and the post-mount React state never disagree and cause a
+// visible zoom "jump" shortly after startup.
+const readWindowZoomOverride = (
+  storage: StorageLike | null,
+  windowId: string | undefined,
+): number | null => {
+  if (!storage || !windowId) {
+    return null;
+  }
+
+  try {
+    const raw = storage.getItem(`iris_window_state_${windowId}`);
+    if (!raw) {
+      return null;
+    }
+
+    const parsed = JSON.parse(raw) as { uiZoom?: unknown; editorZoom?: unknown };
+    const candidate =
+      typeof parsed?.uiZoom === "number"
+        ? parsed.uiZoom
+        : typeof parsed?.editorZoom === "number"
+          ? parsed.editorZoom
+          : null;
+
+    if (candidate === null || !Number.isFinite(candidate)) {
+      return null;
+    }
+
+    return clampUiZoomLevel(candidate);
+  } catch {
+    return null;
+  }
+};
+
 export const clampUiZoomLevel = (value: number): number =>
   Math.min(APP_UI_ZOOM_CONFIG.max, Math.max(APP_UI_ZOOM_CONFIG.min, value));
 
@@ -81,9 +131,23 @@ export const stepUiZoomLevel = (value: number, delta: number): number =>
 export const stepEditorZoomLevel = (value: number, delta: number): number =>
   clampEditorZoomLevel(Number((value + delta).toFixed(2)));
 
-const readStoredUiZoom = (storage: StorageLike | null): number => {
+const readStoredUiZoom = (
+  storage: StorageLike | null,
+  windowId?: string,
+): number => {
   if (!storage) {
     return APP_UI_ZOOM_CONFIG.defaultValue;
+  }
+
+  // A per-window zoom override (desktop only) takes precedence over the
+  // shared global value. Checking it here — in the same function used by
+  // both the pre-mount bootstrap and React's initial state — ensures both
+  // resolve to the same value on first paint, instead of the shared value
+  // painting first and then jumping to the per-window value once a
+  // post-mount effect restores it.
+  const windowOverride = readWindowZoomOverride(storage, windowId);
+  if (windowOverride !== null) {
+    return windowOverride;
   }
 
   const storedValue = parseStoredUiZoomLevel(
@@ -121,23 +185,25 @@ export const markZoomTransitionActive = (): void => {
 export const applyInitialZoomCssVariables = (
   storage: StorageLike | null,
   styleTarget: StyleTargetLike | null,
+  windowId?: string,
 ): void => {
   if (!styleTarget) {
     return;
   }
 
-  const globalZoomLevel = readStoredUiZoom(storage);
+  const resolvedWindowId = windowId ?? getBootstrapWindowId();
+  const globalZoomLevel = readStoredUiZoom(storage, resolvedWindowId);
   const globalZoomScale = String(uiZoomLevelToScale(globalZoomLevel));
   styleTarget.setProperty("--app-ui-zoom", globalZoomScale);
   styleTarget.setProperty("--app-editor-zoom", globalZoomScale);
 };
 
-export const getStoredUiZoom = () => {
+export const getStoredUiZoom = (windowId?: string) => {
   if (typeof window === "undefined") {
     return APP_UI_ZOOM_CONFIG.defaultValue;
   }
 
-  return readStoredUiZoom(window.localStorage);
+  return readStoredUiZoom(window.localStorage, windowId ?? getBootstrapWindowId());
 };
 
 const serializeFunction = (
@@ -152,6 +218,8 @@ export const createAppZoomBootstrapScript = () => {
     ["uiZoomLevelToScale", uiZoomLevelToScale],
     ["editorZoomLevelToScale", editorZoomLevelToScale],
     ["parseStoredUiZoomLevel", parseStoredUiZoomLevel],
+    ["getBootstrapWindowId", getBootstrapWindowId],
+    ["readWindowZoomOverride", readWindowZoomOverride],
     ["readStoredUiZoom", readStoredUiZoom],
     ["applyInitialZoomCssVariables", applyInitialZoomCssVariables],
   ];

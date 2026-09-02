@@ -580,9 +580,16 @@ const App = (props: any) => {
     },
   );
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [uiZoom, setUiZoom] = useState(() => getStoredUiZoom());
+  // Resolve zoom synchronously from the per-window override (desktop only)
+  // when present, falling back to the shared global value — matching the
+  // pre-mount CSS bootstrap in index.tsx so first paint and initial React
+  // state never disagree (previously a post-mount effect could restore a
+  // different per-window zoom, causing a visible jump shortly after start).
+  const [uiZoom, setUiZoom] = useState(() =>
+    getStoredUiZoom(isTauri() ? getWindowId() : undefined),
+  );
   const [editorZoom, setEditorZoom] = useState(() =>
-    getStoredUiZoom(),
+    getStoredUiZoom(isTauri() ? getWindowId() : undefined),
   );
   const setGlobalZoom = useCallback<React.Dispatch<React.SetStateAction<number>>>((value) => {
     setUiZoom(value);
@@ -746,18 +753,15 @@ const App = (props: any) => {
         registerWindowWorkspace(currentWorkspace);
       }
 
-      // Restore window state from previous session
+      // Restore window state from previous session.
+      // Note: zoom is intentionally NOT restored here — it's already resolved
+      // synchronously in useState initializers above (and in index.tsx's
+      // pre-mount bootstrap) so it's correct on first paint. Restoring it
+      // again here in a post-mount effect would cause a second, visible jump.
       if (windowId) {
         const resolvedWindowId: string = windowId;
         const windowState = loadWindowState(resolvedWindowId);
         if (windowState) {
-          const restoredZoom =
-            typeof windowState.uiZoom === "number"
-              ? windowState.uiZoom
-              : windowState.editorZoom;
-          if (typeof restoredZoom === "number") {
-            setGlobalZoom(restoredZoom);
-          }
           if (typeof windowState.isTerminalOpen === "boolean") {
             setIsTerminalOpen(windowState.isTerminalOpen);
           }
@@ -779,7 +783,7 @@ const App = (props: any) => {
       // not the one captured at mount. This handles workspace changes during window lifetime.
       unregisterWindowWorkspace();
     };
-  }, [setGlobalZoom]);
+  }, []);
 
   useEffect(() => {
     const workspacePath = contextWorkspaceRoot || getClientWorkspaceRoot();
