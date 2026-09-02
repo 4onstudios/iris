@@ -2976,6 +2976,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             toolCalls.push({
               name: call.toolName,
               args: args,
+              toolCallId: call.toolCallId,
             });
           }
         });
@@ -3002,6 +3003,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           toolCalls.push({
             name: call.toolName,
             args: args,
+            toolCallId: call.toolCallId,
           });
         }
       });
@@ -3014,6 +3016,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     let normalizedToolCalls = normalizedLifecycle.pendingToolCalls.map((call) => ({
       name: call.name,
       args: call.args,
+      toolCallId: call.toolCallId,
       status: "pending" as ToolExecutionStatus,
     }));
     const normalizedExecutedToolResults = normalizedLifecycle.executedToolResults.map(
@@ -3021,6 +3024,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         name: toolResult.name,
         args: toolResult.args,
         result: toolResult.result,
+        toolCallId: toolResult.toolCallId,
         status: resolveToolExecutionStatus(toolResult.result),
       }),
     );

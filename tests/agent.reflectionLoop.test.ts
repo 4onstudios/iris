@@ -320,6 +320,70 @@ describe("agent bounded reflection loop", () => {
     }
   });
 
+  it("counts same-signature calls from step content separately by tool call ID", async () => {
+    mockGenerate.mockReset();
+    mockGenerate.mockResolvedValueOnce({
+      text: "read both snapshots",
+      steps: [
+        {
+          content: [
+            {
+              type: "tool-call",
+              toolName: "readFile",
+              toolCallId: "read-1",
+              input: { filePath: "src/index.ts" },
+            },
+            {
+              type: "tool-result",
+              toolName: "readFile",
+              toolCallId: "read-1",
+              result: { status: "completed", content: "first" },
+            },
+          ],
+        },
+        {
+          content: [
+            {
+              type: "tool-call",
+              toolName: "readFile",
+              toolCallId: "read-2",
+              input: { filePath: "src/index.ts" },
+            },
+            {
+              type: "tool-result",
+              toolName: "readFile",
+              toolCallId: "read-2",
+              result: { status: "completed", content: "second" },
+            },
+          ],
+        },
+      ],
+      toolCalls: [],
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "read the file twice",
+        modelId: "gpt-4o",
+        workspaceRoot: "/tmp/repeated-tool-budget",
+        isTauri: false,
+        maxSteps: 2,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body.toolCallsUsed).toBe(2);
+      expect(response.body.maxStepsReached).toBe(true);
+      expect(response.body.executedToolResults).toEqual([
+        expect.objectContaining({ toolCallId: "read-1" }),
+        expect.objectContaining({ toolCallId: "read-2" }),
+      ]);
+    } finally {
+      await stopServer(server);
+    }
+  });
+
   it("accepts structured toolResults continuation without requiring message text", async () => {
     mockGenerate.mockReset();
     mockGenerate.mockResolvedValueOnce({

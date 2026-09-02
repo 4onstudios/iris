@@ -217,6 +217,25 @@ describe("normalizeToolLifecycle", () => {
     expect(countUniqueToolCalls(pending, executed)).toBe(2);
   });
 
+  it("counts repeated invocations with distinct tool call IDs separately", () => {
+    const executed: ExecutedToolResult[] = [
+      {
+        name: "readFile",
+        args: { filePath: "src/index.ts" },
+        toolCallId: "tool-repeat-1",
+        result: { status: "completed" },
+      },
+      {
+        name: "readFile",
+        args: { filePath: "src/index.ts" },
+        toolCallId: "tool-repeat-2",
+        result: { status: "completed" },
+      },
+    ];
+
+    expect(countUniqueToolCalls([], executed)).toBe(2);
+  });
+
   it("matches a completed result that is missing the pending call ID", () => {
     const normalized = normalizeToolLifecycle(
       [
