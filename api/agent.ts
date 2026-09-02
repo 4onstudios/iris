@@ -2669,9 +2669,14 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           ((normalizedStreamExecutedResults.length > 0 && streamEndedWithoutFinalText) ||
             (normalizedStreamToolCalls.length > 0 && streamBudgetReached));
         if (shouldSynthesizeAfterCompletedToolWork) {
+          const synthesisStopReason = streamBudgetReached
+            ? (toolCallBudget.stopReason ?? "limit")
+            : streamEndedWithoutFinalText
+              ? "empty_final_response"
+              : toolCallBudget.stopReason;
           const synthesisResult = await generateBackendOnlySynthesis(
             normalizedStreamExecutedResults,
-            streamEndedWithoutFinalText ? "empty_final_response" : toolCallBudget.stopReason,
+            synthesisStopReason,
           );
           finalResponseText = synthesisResult.text || finalText;
           if (typeof finalResponseText !== "string" || finalResponseText.trim().length === 0) {
@@ -3514,9 +3519,15 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         (normalizedToolCalls.length > 0 &&
           (toolCallsUsed >= maxToolCalls || toolCallBudget.stopReason === "repeated_call"))))
     {
+      const synthesisStopReason =
+        toolCallsUsed >= maxToolCalls || toolCallBudget.stopReason === "repeated_call"
+          ? (toolCallBudget.stopReason ?? "limit")
+          : endedWithoutFinalText
+            ? "empty_final_response"
+            : toolCallBudget.stopReason;
       const synthesisResult = await generateBackendOnlySynthesis(
         normalizedExecutedToolResults,
-        endedWithoutFinalText ? "empty_final_response" : toolCallBudget.stopReason,
+        synthesisStopReason,
       );
       responseText = synthesisResult.text || responseText;
       if (typeof responseText !== "string" || responseText.trim().length === 0) {

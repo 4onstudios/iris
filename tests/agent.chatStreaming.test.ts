@@ -565,6 +565,87 @@ describe("agent chat streaming", () => {
     }
   }, 30000);
 
+  it("prioritizes the tool budget reason when an empty final response arrives after the budget is reached", async () => {
+    const generate = jest.fn(async () => ({
+      text: "Final answer from completed evidence.",
+      steps: [],
+      toolCalls: [],
+    }));
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate,
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "tool_1",
+            },
+          },
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "read_file",
+              toolCallId: "tool_1",
+              args: { filePath: "README.md" },
+              result: { status: "ok", content: "README contents" },
+            },
+          },
+        ]),
+        text: Promise.resolve(""),
+        toolCalls: Promise.resolve([
+          {
+            toolName: "read_file",
+            args: { filePath: "README.md" },
+            toolCallId: "tool_1",
+          },
+        ]),
+        steps: Promise.resolve([
+          {
+            toolCalls: [{ toolName: "read_file" }],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "Inspect the README",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-empty-final-budget",
+        isTauri: false,
+        stream: true,
+        maxSteps: 1,
+      });
+
+      expect(response.status).toBe(200);
+      expect(generate).toHaveBeenCalledWith(
+        expect.stringContaining("The server-side tool-action budget is exhausted."),
+        expect.objectContaining({
+          maxSteps: 1,
+          toolChoice: "none",
+        }),
+      );
+
+      const doneChunk = response.body
+        .split("\n\n")
+        .find((chunk) => chunk.includes("event: done"));
+      const doneDataLine = (doneChunk || "")
+        .split("\n")
+        .find((line) => line.startsWith("data:"));
+      const donePayload = JSON.parse(String(doneDataLine).replace(/^data:\s*/, ""));
+
+      expect(donePayload.response).toBe("Final answer from completed evidence.");
+      expect(donePayload.toolCalls).toEqual([]);
+      expect(donePayload.maxStepsReached).toBe(false);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
   it("preserves pending tool calls when the stream budget is not exhausted", async () => {
     const generate = jest.fn(async () => ({
       text: "Unexpected synthesis.",
