@@ -553,7 +553,7 @@ describe("agent chat streaming", () => {
     }
   }, 30000);
 
-  it("synthesizes a final answer when a stream completes with empty text after tool work", async () => {
+  it("synthesizes a final answer when a stream completes with empty text after a string tool result", async () => {
     const generate = jest.fn(async () => ({
       text: "Final answer from completed evidence.",
       steps: [],
@@ -577,7 +577,7 @@ describe("agent chat streaming", () => {
               toolName: "read_file",
               toolCallId: "tool_1",
               args: { filePath: "README.md" },
-              result: { status: "ok", content: "README contents" },
+              result: "README contents",
             },
           },
         ]),
@@ -623,6 +623,69 @@ describe("agent chat streaming", () => {
       expect(donePayload.response).toBe("Final answer from completed evidence.");
       expect(donePayload.toolCalls).toEqual([]);
       expect(donePayload.maxStepsReached).toBe(false);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
+  it("synthesizes a final answer when a non-stream generation has a string tool result and empty text", async () => {
+    const generate = jest
+      .fn()
+      .mockResolvedValueOnce({
+        text: "",
+        steps: [
+          {
+            content: [
+              {
+                type: "tool-call",
+                toolName: "read_file",
+                toolCallId: "tool_1",
+                args: { filePath: "README.md" },
+              },
+              {
+                type: "tool-result",
+                toolName: "read_file",
+                toolCallId: "tool_1",
+                result: "README contents",
+              },
+            ],
+          },
+        ],
+        toolCalls: [],
+      })
+      .mockResolvedValueOnce({
+        text: "Final answer from completed evidence.",
+        steps: [],
+        toolCalls: [],
+      });
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate,
+      stream: mockAgentStream,
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "Inspect the README",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/non-stream-empty-final",
+        isTauri: false,
+        maxSteps: 2,
+      });
+
+      expect(response.status).toBe(200);
+      expect(generate).toHaveBeenNthCalledWith(
+        2,
+        expect.stringContaining("Tool execution finished, but the model returned no final response."),
+        expect.objectContaining({
+          maxSteps: 1,
+          toolChoice: "none",
+        }),
+      );
+      expect(response.body.response).toBe("Final answer from completed evidence.");
+      expect(response.body.toolCalls).toEqual([]);
+      expect(response.body.maxStepsReached).toBe(false);
     } finally {
       await stopServer(server);
     }

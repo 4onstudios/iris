@@ -1,5 +1,6 @@
 import {
   normalizeToolLifecycle,
+  resolveToolExecutionStatus,
   type ExecutedToolResult,
   type PendingToolCall,
 } from "../api/core/agent/utils/toolLifecycle";
@@ -158,6 +159,8 @@ describe("normalizeToolLifecycle", () => {
       toolCallId: "tool-pending-string",
     });
     expect(normalized.executedToolResults).toHaveLength(2);
+    expect(resolveToolExecutionStatus("opaque output")).toBe("completed");
+    expect(resolveToolExecutionStatus("in_progress")).toBe("in_progress");
   });
 
   it("matches a completed result that is missing the pending call ID", () => {

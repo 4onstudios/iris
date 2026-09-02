@@ -13,6 +13,14 @@ export type ExecutedToolResult = {
   toolCallId?: string;
 };
 
+export type ToolExecutionStatus =
+  | "pending"
+  | "in_progress"
+  | "completed"
+  | "failed"
+  | "pending_confirmation"
+  | "unknown";
+
 const TERMINAL_STATUSES = new Set([
   "completed",
   "failed",
@@ -46,7 +54,7 @@ const stableStringify = (value: unknown): string => {
     .join(",")}}`;
 };
 
-const getResultStatus = (result: unknown): string | null => {
+export const resolveToolExecutionStatus = (result: unknown): ToolExecutionStatus => {
   if (typeof result === "string") {
     const normalized = result.trim().toLowerCase();
     if (!normalized) return "completed";
@@ -91,13 +99,12 @@ const getResultStatus = (result: unknown): string | null => {
 };
 
 const isTerminalResult = (result: unknown): boolean => {
-  const status = getResultStatus(result);
-  return status ? TERMINAL_STATUSES.has(status) : false;
+  return TERMINAL_STATUSES.has(resolveToolExecutionStatus(result));
 };
 
 const getResultRank = (result: unknown): number => {
-  const status = getResultStatus(result);
-  if (!status) return 1;
+  const status = resolveToolExecutionStatus(result);
+  if (status === "unknown") return 1;
   if (TERMINAL_STATUSES.has(status)) return 3;
   if (IN_PROGRESS_STATUSES.has(status)) return 0;
   return 2;

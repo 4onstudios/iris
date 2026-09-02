@@ -29,7 +29,9 @@ import {
 import { executeCommand } from "./core/agent/tools/executeCommand";
 import {
   normalizeToolLifecycle,
+  resolveToolExecutionStatus,
   type PendingToolCall,
+  type ToolExecutionStatus,
 } from "./core/agent/utils/toolLifecycle";
 import { redactToolResult } from "./core/agent/utils/toolResultSafetyProcessor";
 import type { ToolCallBudget } from "./core/agent/utils/toolCallBudget";
@@ -495,14 +497,6 @@ type SuspendedToolCall = {
   suspendPayload?: Record<string, unknown>;
 };
 
-type ToolExecutionStatus =
-  | "pending"
-  | "in_progress"
-  | "completed"
-  | "failed"
-  | "pending_confirmation"
-  | "unknown";
-
 type ValidationFailure = {
   phase: "lint" | "test";
   command?: string;
@@ -961,63 +955,6 @@ const formatMcpContext = (summaries: McpDiscoverySummary[]): string => {
   );
 
   return lines.join("\n");
-};
-
-const resolveToolExecutionStatus = (result: unknown): ToolExecutionStatus => {
-  if (!result || typeof result !== "object") {
-    return "unknown";
-  }
-
-  const directStatus = (result as { status?: unknown }).status;
-  const nestedStatus = (result as { value?: { status?: unknown } }).value?.status;
-  const rawStatus =
-    typeof directStatus === "string"
-      ? directStatus.toLowerCase()
-      : typeof nestedStatus === "string"
-        ? nestedStatus.toLowerCase()
-        : null;
-
-  if (rawStatus === "pending_confirmation") {
-    return "pending_confirmation";
-  }
-  if (rawStatus && ["pending", "queued", "started"].includes(rawStatus)) {
-    return "pending";
-  }
-  if (rawStatus && ["in_progress", "running"].includes(rawStatus)) {
-    return "in_progress";
-  }
-  if (rawStatus && ["completed", "success", "ok"].includes(rawStatus)) {
-    return "completed";
-  }
-  if (rawStatus && ["failed", "error", "rejected"].includes(rawStatus)) {
-    return "failed";
-  }
-
-  const nestedValue = (result as { value?: unknown }).value;
-  const hasErrorFlag =
-    (result as { is_error?: unknown }).is_error === true ||
-    (nestedValue &&
-      typeof nestedValue === "object" &&
-      (nestedValue as { is_error?: unknown }).is_error === true);
-  if (hasErrorFlag) return "failed";
-
-  const successFlag =
-    (result as { success?: unknown }).success ??
-    (nestedValue &&
-      typeof nestedValue === "object" &&
-      (nestedValue as { success?: unknown }).success);
-  if (successFlag === true) return "completed";
-  if (successFlag === false) return "failed";
-
-  const hasErrorMessage = Boolean(
-    (result as { error?: unknown }).error ||
-      (nestedValue &&
-        typeof nestedValue === "object" &&
-        (nestedValue as { error?: unknown }).error),
-  );
-  if (hasErrorMessage) return "failed";
-
-  return "completed";
 };
 
 const hasTerminalToolResults = (toolResults: Array<{ result: unknown }>): boolean =>
