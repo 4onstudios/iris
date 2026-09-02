@@ -3580,9 +3580,9 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     }
 
     const maxStepsReached =
-      (toolCallsUsed >= maxToolCalls || toolCallBudget.stopReason === "repeated_call") &&
       !backendSynthesisPerformed &&
-      endedWithoutFinalText;
+      (toolCallsUsed >= maxToolCalls || toolCallBudget.stopReason === "repeated_call") &&
+      (endedWithoutFinalText || toolCallsUsed > 0);
 
     let completionState: RunLifecycleState = "succeeded";
     let completionStopReason: RunStopReason = "completed";
