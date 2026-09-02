@@ -275,6 +275,21 @@ const getErrorMessage = (err: unknown): string => {
   return String(err);
 };
 
+const sanitizeToolArgsForWorkspace = (
+  toolName: string,
+  args: Record<string, unknown> | undefined,
+  isWebWorkspace: boolean,
+): Record<string, unknown> => {
+  const normalizedArgs = args || {};
+  if (!isWebWorkspace || toolName !== "getWorkspaceInfo") {
+    return normalizedArgs;
+  }
+
+  const sanitizedArgs = { ...normalizedArgs };
+  delete sanitizedArgs.workspacePath;
+  return sanitizedArgs;
+};
+
 export const resolveImageMessageParts = async (
   filesInContext: Array<Record<string, any>>,
   workspacePath: string,
@@ -1869,45 +1884,39 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       effectiveStreamErrorRetry,
     );
 
-    // Build context from files
+    // Build workspace context
     let contextInfo = `
 
-**WORKSPACE INFORMATION:**`;
+**WORKSPACE:**`;
 
     if (isWebWorkspace) {
       contextInfo += `
-- **Environment:** Web Browser (File System Access API)
-- **Workspace Name:** ${workspacePath.split("/").pop()}`;
+- **Environment:** Web workspace
+- **Name:** ${workspacePath.split("/").pop()}`;
 
-      // Include workspace structure if provided
       if (workspaceStructure) {
         contextInfo += `
-- **Project Structure:**\n\`\`\`
+- **Structure:**
+\`\`\`
 ${formatDirectoryTree(workspaceStructure)}
 \`\`\``;
       }
 
       contextInfo += `
-- **IMPORTANT:** 
-  1. The project structure is shown above - you can see all files and folders
-  2. To read file contents, ask the user or use the context provided
-  3. File paths are relative to the workspace root (e.g., 'src/index.js')
-  4. After analyzing available information, ANSWER the user's question directly
-  5. DO NOT ask "What would you like to do next?" - provide useful information`;
+- Treat paths as workspace-relative (for example, \`src/index.js\`).
+- Use the provided structure and file context; request missing file contents only when needed.
+- Answer directly; avoid generic follow-up questions.`;
     } else {
       contextInfo += `
-- **Root Path:** ${workspacePath}
-- **CRITICAL:** When using getWorkspaceInfo tool, you MUST use workspacePath: "${workspacePath}"
-- **Instructions:**
-  1. When calling getWorkspaceInfo, use: { "workspacePath": "${workspacePath}", "includeTree": true }
-  2. All file paths should be relative to: ${workspacePath}
-  3. Use relative paths (e.g., 'src/index.js') with file tools`;
+- **Root:** ${workspacePath}
+- Use \`getWorkspaceInfo\` with \`{ "workspacePath": "${workspacePath}", "includeTree": true }\`.
+- Use workspace-relative paths with file tools (for example, \`src/index.js\`).`;
 
       if (gitDetected && gitSafetyMode !== "off") {
         contextInfo += `
 - **Git Safety:** repository detected.
-  - Before broad edits, create a checkpoint commit: \`git add -A && git commit -m "checkpoint: before agent changes"\`
-  - Prefer reversible edits and avoid destructive git commands.
+  - Preserve existing worktree changes; do not stage, commit, stash, or revert them unless the user explicitly requests it.
+  - Keep edits scoped and reversible, and avoid destructive git commands.
   - If edits fail, provide undo guidance and a minimal recovery plan.`;
       }
 
@@ -2943,15 +2952,11 @@ _You have discovered the following in earlier interactions. Use this to avoid re
               item.input || item.args,
             );
 
-            // Sanitize args for web workspace to prevent path hallucinations
-            let args: Record<string, unknown> = item.input || item.args || {};
-            if (isWebWorkspace && item.toolName === "getWorkspaceInfo") {
-              // Remove workspacePath so client uses its default (root)
-              // The agent often hallucinates paths like "social-bot"
-              const rest = { ...args };
-              delete (rest as Record<string, unknown>).workspacePath;
-              args = rest;
-            }
+            const args = sanitizeToolArgsForWorkspace(
+              item.toolName,
+              item.input || item.args,
+              isWebWorkspace,
+            );
 
             toolCalls.push({
               name: item.toolName,
@@ -2969,13 +2974,11 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           if (call && call.toolName) {
             console.log("  Tool call (fallback):", call.toolName, call.args);
 
-            // Sanitize args for web workspace
-            let args: Record<string, unknown> = call.args || {};
-            if (isWebWorkspace && call.toolName === "getWorkspaceInfo") {
-              const rest = { ...args };
-              delete (rest as Record<string, unknown>).workspacePath;
-              args = rest;
-            }
+            const args = sanitizeToolArgsForWorkspace(
+              call.toolName,
+              call.args,
+              isWebWorkspace,
+            );
 
             toolCalls.push({
               name: call.toolName,
@@ -2997,13 +3000,11 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         if (call && call.toolName) {
           console.log("Direct tool call:", call.toolName, call.args);
 
-          // Sanitize args for web workspace
-          let args: Record<string, unknown> = call.args || {};
-          if (isWebWorkspace && call.toolName === "getWorkspaceInfo") {
-            const rest = { ...args };
-            delete (rest as Record<string, unknown>).workspacePath;
-            args = rest;
-          }
+          const args = sanitizeToolArgsForWorkspace(
+            call.toolName,
+            call.args,
+            isWebWorkspace,
+          );
 
           toolCalls.push({
             name: call.toolName,
@@ -3281,12 +3282,11 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           if (lastStep.content && Array.isArray(lastStep.content)) {
             lastStep.content.forEach((item) => {
               if (item.type === "tool-call" && item.toolName) {
-                let args: Record<string, unknown> = item.input || item.args || {};
-                if (isWebWorkspace && item.toolName === "getWorkspaceInfo") {
-                  const rest = { ...args };
-                  delete (rest as Record<string, unknown>).workspacePath;
-                  args = rest;
-                }
+                const args = sanitizeToolArgsForWorkspace(
+                  item.toolName,
+                  item.input || item.args,
+                  isWebWorkspace,
+                );
 
                 autoFixToolCalls.push({
                   name: item.toolName,
@@ -3306,12 +3306,11 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           autoFixResult.toolCalls.forEach((call) => {
             if (!call || !call.toolName) return;
 
-            let args: Record<string, unknown> = call.args || {};
-            if (isWebWorkspace && call.toolName === "getWorkspaceInfo") {
-              const rest = { ...args };
-              delete (rest as Record<string, unknown>).workspacePath;
-              args = rest;
-            }
+            const args = sanitizeToolArgsForWorkspace(
+              call.toolName,
+              call.args,
+              isWebWorkspace,
+            );
 
             autoFixToolCalls.push({
               name: call.toolName,
