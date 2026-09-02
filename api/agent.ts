@@ -28,6 +28,7 @@ import {
 } from "./core/agent/tools/languageModelToolsIntegration";
 import { executeCommand } from "./core/agent/tools/executeCommand";
 import {
+  countUniqueToolCalls,
   normalizeToolLifecycle,
   resolveToolExecutionStatus,
   type PendingToolCall,
@@ -2603,7 +2604,10 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         const streamToolCallsUsed =
           typeof streamToolCallsFromSteps === "number"
             ? streamToolCallsFromSteps
-            : normalizedStreamToolCalls.length + normalizedStreamExecutedResults.length;
+            : countUniqueToolCalls(
+                normalizedStreamToolCalls,
+                normalizedStreamExecutedResults,
+              );
         const hasStreamToolActivity =
           normalizedStreamToolCalls.length > 0 ||
           normalizedStreamExecutedResults.length > 0 ||
@@ -3493,7 +3497,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
     const toolCallsUsed = Math.max(
       cumulativeToolCallsUsed,
-      normalizedToolCalls.length + normalizedExecutedToolResults.length,
+      countUniqueToolCalls(normalizedToolCalls, normalizedExecutedToolResults),
     );
 
     const endedWithoutFinalText = typeof responseText !== "string" || responseText.trim().length === 0;

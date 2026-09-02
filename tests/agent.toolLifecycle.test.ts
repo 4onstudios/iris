@@ -1,4 +1,5 @@
 import {
+  countUniqueToolCalls,
   normalizeToolLifecycle,
   resolveToolExecutionStatus,
   type ExecutedToolResult,
@@ -161,6 +162,59 @@ describe("normalizeToolLifecycle", () => {
     expect(normalized.executedToolResults).toHaveLength(2);
     expect(resolveToolExecutionStatus("opaque output")).toBe("completed");
     expect(resolveToolExecutionStatus("in_progress")).toBe("in_progress");
+  });
+
+  it("treats a successful background-task launch as terminal even when status is in_progress", () => {
+    const pending: PendingToolCall[] = [
+      {
+        name: "executeCommand",
+        args: { command: "npm run dev", runInBackground: true },
+        toolCallId: "tool-background",
+      },
+    ];
+    const executed: ExecutedToolResult[] = [
+      {
+        name: "executeCommand",
+        args: { command: "npm run dev", runInBackground: true },
+        toolCallId: "tool-background",
+        result: {
+          success: true,
+          status: "in_progress",
+          taskId: "bg-task-42",
+        },
+      },
+    ];
+
+    const normalized = normalizeToolLifecycle(pending, executed);
+
+    expect(resolveToolExecutionStatus(executed[0].result)).toBe("completed");
+    expect(normalized.pendingToolCalls).toHaveLength(0);
+    expect(normalized.executedToolResults).toHaveLength(1);
+  });
+
+  it("counts unique tool invocations once when the same call appears in pending and executed snapshots", () => {
+    const pending: PendingToolCall[] = [
+      {
+        name: "executeCommand",
+        args: { command: "npm test" },
+        toolCallId: "tool-usage-1",
+      },
+      {
+        name: "readFile",
+        args: { filePath: "src/index.ts" },
+        toolCallId: "tool-usage-2",
+      },
+    ];
+    const executed: ExecutedToolResult[] = [
+      {
+        name: "executeCommand",
+        args: { command: "npm test" },
+        toolCallId: "tool-usage-1",
+        result: { status: "completed" },
+      },
+    ];
+
+    expect(countUniqueToolCalls(pending, executed)).toBe(2);
   });
 
   it("matches a completed result that is missing the pending call ID", () => {

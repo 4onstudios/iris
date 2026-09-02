@@ -80,6 +80,12 @@ export const resolveToolExecutionStatus = (result: unknown): ToolExecutionStatus
   const directStatus = typeof direct.status === "string" ? direct.status.toLowerCase() : null;
   const nestedStatus = typeof nested?.status === "string" ? nested.status.toLowerCase() : null;
   const rawStatus = directStatus ?? nestedStatus;
+  const successFlag = direct.success ?? nested?.success;
+
+  if (typeof successFlag === "boolean") {
+    if (successFlag) return "completed";
+    return "failed";
+  }
 
   if (rawStatus === "pending_confirmation") return rawStatus;
   if (rawStatus && ["pending", "queued", "started"].includes(rawStatus)) return "pending";
@@ -89,11 +95,8 @@ export const resolveToolExecutionStatus = (result: unknown): ToolExecutionStatus
 
   const hasErrorFlag = direct.is_error === true || nested?.is_error === true;
   const hasErrorMessage = Boolean(direct.error || nested?.error);
-  const successFlag = direct.success ?? nested?.success;
 
   if (hasErrorFlag || hasErrorMessage) return "failed";
-  if (successFlag === true) return "completed";
-  if (successFlag === false) return "failed";
 
   return "completed";
 };
@@ -117,6 +120,19 @@ const buildDedupKey = (name: string, args: ToolArgs, toolCallId?: string): strin
 
 const buildSignatureKey = (name: string, args: ToolArgs): string =>
   `sig:${name}:${stableStringify(args)}`;
+
+export const countUniqueToolCalls = (
+  pendingToolCalls: Array<{ name: string; args: ToolArgs; toolCallId?: string }>,
+  executedToolResults: Array<{ name: string; args: ToolArgs; toolCallId?: string }>,
+): number => {
+  const seen = new Set<string>();
+
+  for (const call of [...pendingToolCalls, ...executedToolResults]) {
+    seen.add(buildDedupKey(call.name, call.args || {}, call.toolCallId));
+  }
+
+  return seen.size;
+};
 
 export const normalizeToolLifecycle = (
   pendingToolCalls: PendingToolCall[],
