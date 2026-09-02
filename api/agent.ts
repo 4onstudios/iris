@@ -2663,17 +2663,17 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         let finalResponseText = finalText;
         let backendSynthesisPerformed = false;
         const streamEndedWithoutFinalText = typeof finalText !== "string" || finalText.trim().length === 0;
+        const hasStreamPendingToolCalls = normalizedStreamToolCalls.length > 0;
+        const hasStreamExecutedToolResults = normalizedStreamExecutedResults.length > 0;
         const shouldSynthesizeAfterCompletedToolWork =
           streamedSuspendedTools.length === 0 &&
           streamPendingConfirmations.length === 0 &&
-          ((normalizedStreamExecutedResults.length > 0 && streamEndedWithoutFinalText) ||
-            (normalizedStreamToolCalls.length > 0 && streamBudgetReached));
+          ((streamBudgetReached && hasStreamPendingToolCalls) ||
+            (hasStreamExecutedToolResults && streamEndedWithoutFinalText && !hasStreamPendingToolCalls));
         if (shouldSynthesizeAfterCompletedToolWork) {
           const synthesisStopReason = streamBudgetReached
             ? (toolCallBudget.stopReason ?? "limit")
-            : streamEndedWithoutFinalText
-              ? "empty_final_response"
-              : toolCallBudget.stopReason;
+            : "empty_final_response";
           const synthesisResult = await generateBackendOnlySynthesis(
             normalizedStreamExecutedResults,
             synthesisStopReason,
@@ -3513,18 +3513,18 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     );
 
     const endedWithoutFinalText = typeof responseText !== "string" || responseText.trim().length === 0;
+    const hasPendingToolCalls = normalizedToolCalls.length > 0;
+    const hasExecutedToolResults = normalizedExecutedToolResults.length > 0;
+    const budgetLimitReached =
+      toolCallsUsed >= maxToolCalls || toolCallBudget.stopReason === "repeated_call";
     if (
       pendingConfirmations.length === 0 &&
-      ((normalizedExecutedToolResults.length > 0 && endedWithoutFinalText) ||
-        (normalizedToolCalls.length > 0 &&
-          (toolCallsUsed >= maxToolCalls || toolCallBudget.stopReason === "repeated_call"))))
+      ((budgetLimitReached && hasPendingToolCalls) ||
+        (hasExecutedToolResults && endedWithoutFinalText && !hasPendingToolCalls)))
     {
-      const synthesisStopReason =
-        toolCallsUsed >= maxToolCalls || toolCallBudget.stopReason === "repeated_call"
-          ? (toolCallBudget.stopReason ?? "limit")
-          : endedWithoutFinalText
-            ? "empty_final_response"
-            : toolCallBudget.stopReason;
+      const synthesisStopReason = budgetLimitReached
+        ? (toolCallBudget.stopReason ?? "limit")
+        : "empty_final_response";
       const synthesisResult = await generateBackendOnlySynthesis(
         normalizedExecutedToolResults,
         synthesisStopReason,
