@@ -2181,7 +2181,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
     const generateBackendOnlySynthesis = async (
       completedToolResults: ExecutedToolResult[],
-      stopReason?: ToolCallBudget["stopReason"],
+      stopReason?: ToolCallBudget["stopReason"] | "empty_final_response",
     ): Promise<AgentGenerateResult> => {
       const completedResults = completedToolResults.length > 0
         ? serializeToolResultsForContinuation(
@@ -2192,7 +2192,9 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       const stopReasonExplanation =
         stopReason === "repeated_call"
           ? "The same tool was called with identical arguments several times in a row, so tool execution was stopped to avoid a repetitive loop. Briefly tell the user this happened (which tool, and that it was called repeatedly with the same arguments) before summarizing whatever was accomplished, based on the actual outcomes in the completed tool results below — do not assume the repeated calls failed."
-          : "The server-side tool-action budget is exhausted.";
+          : stopReason === "empty_final_response"
+            ? "Tool execution finished, but the model returned no final response. Summarize the completed work from the tool results below in a concise final answer."
+            : "The server-side tool-action budget is exhausted.";
       const synthesisPrompt = `${prompt}\n\n${stopReasonExplanation} Do not call any tools. Produce the final answer now using only the conversation and completed tool results below. Clearly distinguish verified findings from uncertainty.\n\nCompleted tool results:\n${completedResults}`;
 
       return generateWithRetry(
@@ -2651,17 +2653,21 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
         let finalResponseText = finalText;
         let backendSynthesisPerformed = false;
-        if (
-          normalizedStreamToolCalls.length > 0 &&
-          streamBudgetReached &&
+        const streamEndedWithoutFinalText = typeof finalText !== "string" || finalText.trim().length === 0;
+        const shouldSynthesizeAfterCompletedToolWork =
           streamedSuspendedTools.length === 0 &&
-          streamPendingConfirmations.length === 0
-        ) {
+          streamPendingConfirmations.length === 0 &&
+          ((normalizedStreamExecutedResults.length > 0 && streamEndedWithoutFinalText) ||
+            (normalizedStreamToolCalls.length > 0 && streamBudgetReached));
+        if (shouldSynthesizeAfterCompletedToolWork) {
           const synthesisResult = await generateBackendOnlySynthesis(
             normalizedStreamExecutedResults,
-            toolCallBudget.stopReason,
+            streamEndedWithoutFinalText ? "empty_final_response" : toolCallBudget.stopReason,
           );
           finalResponseText = synthesisResult.text || finalText;
+          if (typeof finalResponseText !== "string" || finalResponseText.trim().length === 0) {
+            throw new Error("The agent completed its tool work but returned no final response.");
+          }
           normalizedStreamToolCalls = [];
           backendSynthesisPerformed = true;
           streamTokenUsage = mergeTokenUsage(
@@ -3502,16 +3508,21 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       normalizedToolCalls.length + normalizedExecutedToolResults.length,
     );
 
+    const endedWithoutFinalText = typeof responseText !== "string" || responseText.trim().length === 0;
     if (
-      normalizedToolCalls.length > 0 &&
       pendingConfirmations.length === 0 &&
-      (toolCallsUsed >= maxToolCalls || toolCallBudget.stopReason === "repeated_call")
-    ) {
+      ((normalizedExecutedToolResults.length > 0 && endedWithoutFinalText) ||
+        (normalizedToolCalls.length > 0 &&
+          (toolCallsUsed >= maxToolCalls || toolCallBudget.stopReason === "repeated_call"))))
+    {
       const synthesisResult = await generateBackendOnlySynthesis(
         normalizedExecutedToolResults,
-        toolCallBudget.stopReason,
+        endedWithoutFinalText ? "empty_final_response" : toolCallBudget.stopReason,
       );
       responseText = synthesisResult.text || responseText;
+      if (typeof responseText !== "string" || responseText.trim().length === 0) {
+        throw new Error("The agent completed its tool work but returned no final response.");
+      }
       usageSummary = mergeTokenUsage(usageSummary, normalizeTokenUsage(synthesisResult.usage));
       normalizedToolCalls = [];
       backendSynthesisPerformed = true;
