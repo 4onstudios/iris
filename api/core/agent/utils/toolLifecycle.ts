@@ -169,10 +169,10 @@ export const normalizeToolLifecycle = (
   );
 
   const pendingByKey = new Map<string, PendingToolCall>();
-  for (const item of pendingToolCalls) {
+  for (const [index, item] of pendingToolCalls.entries()) {
     const key = buildDedupKey(item.name, item.args || {}, item.toolCallId);
 
-    if (terminalExecutedKeys.has(key)) {
+    if (item.toolCallId && terminalExecutedKeys.has(key)) {
       continue;
     }
 
@@ -198,14 +198,21 @@ export const normalizeToolLifecycle = (
       continue;
     }
 
+    if (!item.toolCallId && sameSignaturePendingCalls.length === 1 && hasTerminalMatch) {
+      continue;
+    }
+
     const shouldPreserveAmbiguousAnonymousResult =
       !item.toolCallId &&
       sameSignaturePendingCalls.length > 1 &&
       matchingResultWithoutId.length > 0 &&
       hasTerminalMatch;
+
     const pendingKey = shouldPreserveAmbiguousAnonymousResult
-      ? `${key}:${sameSignaturePendingCalls.findIndex((pending) => pending === item)}`
-      : key;
+      ? `${signatureKey}:${index}`
+      : item.toolCallId
+        ? key
+        : signatureKey;
     pendingByKey.set(pendingKey, item);
   }
 

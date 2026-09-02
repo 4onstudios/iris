@@ -2615,10 +2615,6 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         const hasStreamPendingToolCalls = normalizedStreamToolCalls.length > 0;
         const hasStreamBudgetOverflow =
           streamToolCallsUsed > maxToolCalls || toolCallBudget.stopReason === "repeated_call";
-        const hasStreamExactLimitMixedLifecycle =
-          streamToolCallsUsed >= maxToolCalls &&
-          hasStreamPendingToolCalls &&
-          streamLastStepHadToolCalls;
         const streamBudgetReached =
           hasStreamBudgetOverflow ||
           (!hasStreamPendingToolCalls &&
@@ -2645,13 +2641,14 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         let backendSynthesisPerformed = false;
         const streamEndedWithoutFinalText = typeof finalText !== "string" || finalText.trim().length === 0;
         const hasStreamTerminalToolResults = hasTerminalToolResults(normalizedStreamExecutedResults);
+        const hasStreamResultSnapshots = normalizedStreamExecutedResults.length > 0;
         const shouldSynthesizeAfterCompletedToolWork =
           streamedSuspendedTools.length === 0 &&
           streamPendingConfirmations.length === 0 &&
           ((hasStreamPendingToolCalls &&
             (hasStreamBudgetOverflow ||
               toolCallBudget.stopReason === "repeated_call" ||
-              hasStreamExactLimitMixedLifecycle)) ||
+              (streamToolCallsUsed >= maxToolCalls && !hasStreamResultSnapshots))) ||
             (hasStreamTerminalToolResults &&
               streamEndedWithoutFinalText &&
               !hasStreamPendingToolCalls));
@@ -3524,9 +3521,9 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       toolCallsUsed > maxToolCalls || toolCallBudget.stopReason === "repeated_call";
     if (
       pendingConfirmations.length === 0 &&
-      ((budgetLimitReached &&
-        hasPendingToolCalls &&
-        (!hasExecutedToolSnapshots || budgetOverLimitOrRepeated)) ||
+      ((hasPendingToolCalls &&
+        (budgetOverLimitOrRepeated ||
+          (budgetLimitReached && !hasExecutedToolSnapshots))) ||
         (hasTerminalExecutedToolResults && endedWithoutFinalText && !hasPendingToolCalls)))
     {
       const synthesisStopReason = budgetLimitReached
