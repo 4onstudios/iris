@@ -126,29 +126,49 @@ export const countUniqueToolCalls = (
   executedToolResults: Array<{ name: string; args: ToolArgs; toolCallId?: string }>,
 ): number => {
   const seenIds = new Set<string>();
-  const seenAnonymous = new Set<string>();
+  const pendingAnonymousCounts = new Map<string, number>();
+  const executedAnonymousCounts = new Map<string, number>();
 
-  let count = 0;
-  const calls = [...pendingToolCalls, ...executedToolResults];
-
-  for (const [index, call] of calls.entries()) {
+  for (const call of [...pendingToolCalls, ...executedToolResults]) {
     if (call.toolCallId) {
       const key = buildDedupKey(call.name, call.args || {}, call.toolCallId);
-      if (!seenIds.has(key)) {
-        seenIds.add(key);
-        count += 1;
-      }
-      continue;
-    }
-
-    const anonymousKey = `${buildSignatureKey(call.name, call.args || {})}:${index}`;
-    if (!seenAnonymous.has(anonymousKey)) {
-      seenAnonymous.add(anonymousKey);
-      count += 1;
+      seenIds.add(key);
     }
   }
 
-  return count;
+  for (const call of pendingToolCalls) {
+    if (call.toolCallId) continue;
+    const signatureKey = buildSignatureKey(call.name, call.args || {});
+    pendingAnonymousCounts.set(
+      signatureKey,
+      (pendingAnonymousCounts.get(signatureKey) || 0) + 1,
+    );
+  }
+
+  for (const result of executedToolResults) {
+    if (result.toolCallId) continue;
+    const signatureKey = buildSignatureKey(result.name, result.args || {});
+    executedAnonymousCounts.set(
+      signatureKey,
+      (executedAnonymousCounts.get(signatureKey) || 0) + 1,
+    );
+  }
+
+  const anonymousSignatures = new Set([
+    ...pendingAnonymousCounts.keys(),
+    ...executedAnonymousCounts.keys(),
+  ]);
+  const anonymousCount = Array.from(anonymousSignatures).reduce(
+    (total, signatureKey) =>
+      total +
+      Math.max(
+        pendingAnonymousCounts.get(signatureKey) || 0,
+        executedAnonymousCounts.get(signatureKey) || 0,
+      ),
+    0,
+  );
+
+  return seenIds.size + anonymousCount;
 };
 
 export const normalizeToolLifecycle = (

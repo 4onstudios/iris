@@ -236,6 +236,41 @@ describe("normalizeToolLifecycle", () => {
     expect(countUniqueToolCalls([], executed)).toBe(2);
   });
 
+  it("counts an anonymous pending call and its in-progress result once", () => {
+    const pending: PendingToolCall[] = [
+      {
+        name: "readFile",
+        args: { filePath: "src/index.ts" },
+      },
+    ];
+    const executed: ExecutedToolResult[] = [
+      {
+        name: "readFile",
+        args: { filePath: "src/index.ts" },
+        result: { status: "in_progress" },
+      },
+    ];
+
+    expect(countUniqueToolCalls(pending, executed)).toBe(1);
+  });
+
+  it("reconciles anonymous calls by signature multiplicity", () => {
+    const call: PendingToolCall = {
+      name: "readFile",
+      args: { filePath: "src/index.ts" },
+    };
+    const oneExecutedCall: ExecutedToolResult[] = [
+      { ...call, result: { status: "completed" } },
+    ];
+    const twoExecutedCalls: ExecutedToolResult[] = [
+      { ...call, result: { status: "in_progress" } },
+      { ...call, result: { status: "completed" } },
+    ];
+
+    expect(countUniqueToolCalls([call, call], oneExecutedCall)).toBe(2);
+    expect(countUniqueToolCalls([call], twoExecutedCalls)).toBe(2);
+  });
+
   it("matches a completed result that is missing the pending call ID", () => {
     const normalized = normalizeToolLifecycle(
       [
