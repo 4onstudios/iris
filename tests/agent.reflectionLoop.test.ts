@@ -320,6 +320,121 @@ describe("agent bounded reflection loop", () => {
     }
   });
 
+  it("counts same-signature calls from step content separately by tool call ID", async () => {
+    mockGenerate.mockReset();
+    mockGenerate.mockResolvedValueOnce({
+      text: "read both snapshots",
+      steps: [
+        {
+          content: [
+            {
+              type: "tool-call",
+              toolName: "readFile",
+              toolCallId: "read-1",
+              input: { filePath: "src/index.ts" },
+            },
+            {
+              type: "tool-result",
+              toolName: "readFile",
+              toolCallId: "read-1",
+              result: { status: "completed", content: "first" },
+            },
+          ],
+        },
+        {
+          content: [
+            {
+              type: "tool-call",
+              toolName: "readFile",
+              toolCallId: "read-2",
+              input: { filePath: "src/index.ts" },
+            },
+            {
+              type: "tool-result",
+              toolName: "readFile",
+              toolCallId: "read-2",
+              result: { status: "completed", content: "second" },
+            },
+          ],
+        },
+      ],
+      toolCalls: [],
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "read the file twice",
+        modelId: "gpt-4o",
+        workspaceRoot: "/tmp/repeated-tool-budget",
+        isTauri: false,
+        maxSteps: 2,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body.toolCallsUsed).toBe(2);
+      expect(response.body.maxStepsReached).toBe(true);
+      expect(response.body.executedToolResults).toEqual([
+        expect.objectContaining({ toolCallId: "read-1" }),
+        expect.objectContaining({ toolCallId: "read-2" }),
+      ]);
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("does not attempt reflection when a step-content-only tool result already consumes the entire tool budget", async () => {
+    mockGenerate.mockReset();
+    mockGenerate.mockResolvedValueOnce({
+      text: "initial response",
+      steps: [
+        {
+          content: [
+            {
+              type: "tool-call",
+              toolName: "writeFile",
+              toolCallId: "write-1",
+              input: { filePath: "src/index.ts", content: "hello" },
+            },
+            {
+              type: "tool-result",
+              toolName: "writeFile",
+              toolCallId: "write-1",
+              result: {
+                success: true,
+                validation: {
+                  lint: { enabled: true, success: false, error: "lint failed" },
+                },
+              },
+            },
+          ],
+        },
+      ],
+      toolCalls: [],
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "please update file",
+        modelId: "gpt-4o",
+        workspaceRoot: "/tmp/reflection-budget-step-content",
+        isTauri: false,
+        maxSteps: 1,
+      });
+
+      expect(response.status).toBe(200);
+      expect(mockGenerate).toHaveBeenCalledTimes(1);
+      expect(response.body.autoFixAttempted).toBe(false);
+      expect(response.body.toolCallsUsed).toBe(1);
+      expect(response.body.maxStepsReached).toBe(true);
+    } finally {
+      await stopServer(server);
+    }
+  });
+
   it("accepts structured toolResults continuation without requiring message text", async () => {
     mockGenerate.mockReset();
     mockGenerate.mockResolvedValueOnce({
