@@ -2444,7 +2444,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           const streamedPendingToolCalls: PendingToolCall[] = [];
           const streamedExecutedToolResults: ExecutedToolResult[] = [];
           const streamedSuspendedTools: SuspendedToolCall[] = [];
-          const emittedPendingKeys = new Set<string>();
+          const emittedPendingCounts = new Map<string, number>();
           let streamTokenUsage: TokenUsageSummary | undefined;
           let streamUsageSeenInChunks = false;
 
@@ -2553,10 +2553,15 @@ _You have discovered the following in earlier interactions. Use this to avoid re
                 streamedExecutedToolResults,
               );
 
+              // Anonymous calls sharing a signature are distinct invocations,
+              // so track how many of each key were emitted instead of a boolean.
+              const pendingCountsInSnapshot = new Map<string, number>();
               for (const call of normalized.pendingToolCalls) {
                 const key = getPendingKey(call);
-                if (emittedPendingKeys.has(key)) continue;
-                emittedPendingKeys.add(key);
+                const occurrence = (pendingCountsInSnapshot.get(key) || 0) + 1;
+                pendingCountsInSnapshot.set(key, occurrence);
+                if (occurrence <= (emittedPendingCounts.get(key) || 0)) continue;
+                emittedPendingCounts.set(key, occurrence);
                 writeEvent("tool_call", {
                   name: call.name,
                   args: call.args,
@@ -2840,9 +2845,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             toolCallBudget.stopReason === "repeated_call";
           const streamBudgetReached =
             hasStreamBudgetOverflow ||
-            (!hasStreamPendingToolCalls &&
-              streamToolCallsUsed >= maxToolCalls &&
-              streamLastStepHadToolCalls);
+            (streamToolCallsUsed >= maxToolCalls &&
+              (hasStreamPendingToolCalls || streamLastStepHadToolCalls));
           console.log("DEBUG_STREAM_BUDGET", {
             streamToolCallsUsed,
             maxToolCalls,
@@ -3208,6 +3212,14 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         const lastStep = result.steps[result.steps.length - 1];
 
         // Tool calls are in the content array
+        const lastStepCallCounts = new Map<string, number>();
+        const lastStepCallKey = (
+          name: string,
+          args: Record<string, unknown>,
+          toolCallId?: string,
+        ): string =>
+          toolCallId ? `id:${toolCallId}` : getToolCallSignature(name, args);
+
         if (lastStep.content && Array.isArray(lastStep.content)) {
           lastStep.content.forEach((item) => {
             if (item.type === "tool-call" && item.toolName) {
@@ -3222,6 +3234,12 @@ _You have discovered the following in earlier interactions. Use this to avoid re
                 isWebWorkspace,
               );
 
+              const key = lastStepCallKey(item.toolName, args, item.toolCallId);
+              lastStepCallCounts.set(
+                key,
+                (lastStepCallCounts.get(key) || 0) + 1,
+              );
+
               toolCalls.push({
                 name: item.toolName,
                 args: args,
@@ -3231,18 +3249,28 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           });
         }
 
-        // Fallback: Check toolCalls property
+        // Fallback: Check toolCalls property. Track multiplicity per key so
+        // repeated anonymous invocations are preserved while entries already
+        // collected from `content` above are not double-counted.
         if (lastStep.toolCalls && lastStep.toolCalls.length > 0) {
+          const fallbackCallCounts = new Map<string, number>();
           lastStep.toolCalls.forEach((call) => {
             // Only add if it has a valid toolName
             if (call && call.toolName) {
-              console.log("  Tool call (fallback):", call.toolName, call.args);
-
               const args = sanitizeToolArgsForWorkspace(
                 call.toolName,
                 call.args,
                 isWebWorkspace,
               );
+
+              const key = lastStepCallKey(call.toolName, args, call.toolCallId);
+              const occurrence = (fallbackCallCounts.get(key) || 0) + 1;
+              fallbackCallCounts.set(key, occurrence);
+              if (occurrence <= (lastStepCallCounts.get(key) || 0)) {
+                return;
+              }
+
+              console.log("  Tool call (fallback):", call.toolName, call.args);
 
               toolCalls.push({
                 name: call.toolName,

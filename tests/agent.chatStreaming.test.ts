@@ -1717,6 +1717,112 @@ describe("agent chat streaming", () => {
     }
   }, 30000);
 
+  it("emits a tool_call event per anonymous invocation sharing a signature", async () => {
+    const args = { filePath: "README.md" };
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: { toolName: "read_file", args },
+          },
+          {
+            type: "tool-call",
+            payload: { toolName: "read_file", args },
+          },
+        ]),
+        text: Promise.resolve("Read it twice."),
+        toolCalls: Promise.resolve([]),
+        steps: Promise.resolve([
+          {
+            toolCalls: [{ toolName: "read_file" }, { toolName: "read_file" }],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "read the README twice",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-anonymous-emission",
+        isTauri: false,
+        stream: true,
+      });
+
+      expect(response.status).toBe(200);
+      const toolCallEvents = response.body
+        .split("\n")
+        .filter((line) => line === "event: tool_call");
+      expect(toolCallEvents).toHaveLength(2);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
+  it("reports budget reached when an exact-budget step leaves a pending call", async () => {
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({
+        text: "",
+        steps: [],
+        toolCalls: [],
+      })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "call_1",
+            },
+          },
+        ]),
+        text: Promise.resolve("Reading the file now."),
+        toolCalls: Promise.resolve([]),
+        steps: Promise.resolve([
+          {
+            toolCalls: [{ toolName: "read_file" }],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "read the README",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-exact-budget-pending",
+        isTauri: false,
+        stream: true,
+        maxSteps: 1,
+      });
+
+      expect(response.status).toBe(200);
+      const doneChunk = response.body
+        .split("\n\n")
+        .find((chunk) => chunk.includes("event: done"));
+      const doneDataLine = (doneChunk || "")
+        .split("\n")
+        .find((line) => line.startsWith("data:"));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      ) as { maxStepsReached: boolean; lifecycleState: string };
+      expect(donePayload.maxStepsReached).toBe(true);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
   it("emits tool_suspended events and includes suspendedTools in done payload", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
       generate: jest.fn(async () => ({

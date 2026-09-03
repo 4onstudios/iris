@@ -330,6 +330,29 @@ describe("normalizeToolLifecycle", () => {
     expect(countUniqueToolCalls(pending, executed)).toBe(1);
   });
 
+  it("counts an identified and an anonymous pending call additively", () => {
+    const pending: PendingToolCall[] = [
+      {
+        name: "readFile",
+        args: { filePath: "src/index.ts" },
+        toolCallId: "identified-call",
+      },
+      {
+        name: "readFile",
+        args: { filePath: "src/index.ts" },
+      },
+    ];
+    const normalized = normalizeToolLifecycle(pending, []);
+
+    expect(normalized.pendingToolCalls).toHaveLength(2);
+    expect(
+      countUniqueToolCalls(
+        normalized.pendingToolCalls,
+        normalized.executedToolResults,
+      ),
+    ).toBe(2);
+  });
+
   it("counts an identified pending call and its anonymous in-progress result once", () => {
     const pending: PendingToolCall[] = [
       {

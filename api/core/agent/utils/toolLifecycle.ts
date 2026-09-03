@@ -206,20 +206,22 @@ export const countUniqueToolCalls = (
     ...pendingAnonymousCounts.keys(),
     ...executedAnonymousCounts.keys(),
   ]);
-  return Array.from(signatures).reduce(
-    (total, signatureKey) =>
-      total +
-      Math.max(
-        identifiedCounts.get(signatureKey) || 0,
-        pendingAnonymousCounts.get(signatureKey) || 0,
-        Math.max(
-          executedAnonymousCounts.get(signatureKey)?.terminal || 0,
-          executedAnonymousCounts.get(signatureKey)?.inProgress || 0,
-          executedAnonymousCounts.get(signatureKey)?.unknown || 0,
-        ),
-      ),
-    0,
-  );
+  return Array.from(signatures).reduce((total, signatureKey) => {
+    const executedAnonymous = executedAnonymousCounts.get(signatureKey);
+    // Identified calls and anonymous pending calls are distinct invocations
+    // even when they share a signature, so they contribute additively.
+    const invocations =
+      (identifiedCounts.get(signatureKey) || 0) +
+      (pendingAnonymousCounts.get(signatureKey) || 0);
+    // Anonymous result snapshots are overlapping evidence of invocations
+    // already counted above, so they only raise the floor.
+    const anonymousResultEvidence = Math.max(
+      executedAnonymous?.terminal || 0,
+      executedAnonymous?.inProgress || 0,
+      executedAnonymous?.unknown || 0,
+    );
+    return total + Math.max(invocations, anonymousResultEvidence);
+  }, 0);
 };
 
 export const normalizeToolLifecycle = (
