@@ -339,6 +339,27 @@ describe("normalizeToolLifecycle", () => {
     ).toBe(1);
   });
 
+  it("reconciles an identified pending call with an anonymous settled result", () => {
+    const pending: PendingToolCall[] = [
+      {
+        name: "readFile",
+        args: { filePath: "src/index.ts" },
+        toolCallId: "identified-call",
+      },
+    ];
+    const executed: ExecutedToolResult[] = [
+      {
+        name: "readFile",
+        args: { filePath: "src/index.ts" },
+        result: { status: "completed", content: "hello" },
+      },
+    ];
+    const normalized = normalizeToolLifecycle(pending, executed);
+
+    expect(normalized.pendingToolCalls).toEqual([]);
+    expect(normalized.executedToolResults).toHaveLength(1);
+  });
+
   it("reconciles anonymous calls by signature multiplicity", () => {
     const call: PendingToolCall = {
       name: "readFile",
@@ -354,6 +375,30 @@ describe("normalizeToolLifecycle", () => {
 
     expect(countUniqueToolCalls([call, call], oneExecutedCall)).toBe(2);
     expect(countUniqueToolCalls([call], twoExecutedCalls)).toBe(2);
+  });
+
+  it("keeps a tool call pending when its result payload is missing", () => {
+    const normalized = normalizeToolLifecycle(
+      [
+        {
+          name: "readFile",
+          args: { filePath: "src/index.ts" },
+          toolCallId: "missing-result",
+        },
+      ],
+      [
+        {
+          name: "readFile",
+          args: { filePath: "src/index.ts" },
+          toolCallId: "missing-result",
+          result: undefined,
+        },
+      ],
+    );
+
+    expect(resolveToolExecutionStatus(undefined)).toBe("unknown");
+    expect(normalized.pendingToolCalls).toHaveLength(1);
+    expect(normalized.executedToolResults).toHaveLength(1);
   });
 
   it("matches a completed result that is missing the pending call ID", () => {

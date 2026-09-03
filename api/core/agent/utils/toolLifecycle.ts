@@ -59,7 +59,8 @@ export const resolveToolExecutionStatus = (
 ): ToolExecutionStatus => {
   if (typeof result === "string") return "completed";
 
-  if (!result || typeof result !== "object") return "completed";
+  if (result === null || result === undefined) return "unknown";
+  if (typeof result !== "object") return "completed";
 
   const direct = result as {
     status?: unknown;
@@ -275,24 +276,7 @@ export const normalizeToolLifecycle = (
       isSettledForPendingReconciliation(result.result),
     );
 
-    if (
-      item.toolCallId &&
-      sameSignaturePendingCalls.length === 1 &&
-      matchingResultWithoutId.length === 1 &&
-      hasSettledMatch
-    ) {
-      continue;
-    }
-
-    if (
-      !item.toolCallId &&
-      sameSignaturePendingCalls.length === 1 &&
-      hasSettledMatch
-    ) {
-      continue;
-    }
-
-    if (!item.toolCallId && hasSettledMatch) {
+    if (hasSettledMatch) {
       const remainingSettledResults =
         settledAnonymousResultsBySignature.get(signatureKey) || 0;
       if (remainingSettledResults > 0) {

@@ -3,15 +3,18 @@ import http from "http";
 
 const mockCreateCodingAgent = jest.fn();
 const mockAgentStream = jest.fn();
-const mockCreateAgentRequestContext = jest.fn((enabledSkills?: string[], requestValues?: Record<string, unknown>) => ({
-  enabledSkills,
-  ...requestValues,
-}));
+const mockCreateAgentRequestContext = jest.fn(
+  (enabledSkills?: string[], requestValues?: Record<string, unknown>) => ({
+    enabledSkills,
+    ...requestValues,
+  }),
+);
 
 jest.mock("../api/core/agent/index", () => ({
   createCodingAgent: (...args: unknown[]) => mockCreateCodingAgent(...args),
-  createAgentRequestContext: (...args: Parameters<typeof mockCreateAgentRequestContext>) =>
-    mockCreateAgentRequestContext(...args),
+  createAgentRequestContext: (
+    ...args: Parameters<typeof mockCreateAgentRequestContext>
+  ) => mockCreateAgentRequestContext(...args),
   getSkillsList: jest.fn(async () => []),
 }));
 
@@ -202,7 +205,11 @@ describe("agent chat streaming", () => {
     });
 
     mockCreateCodingAgent.mockResolvedValue({
-      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
       stream: mockAgentStream,
     });
   });
@@ -281,7 +288,11 @@ describe("agent chat streaming", () => {
       toolCalls: Promise.resolve([]),
     }));
     mockCreateCodingAgent.mockResolvedValueOnce({
-      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
       stream,
     });
 
@@ -298,7 +309,8 @@ describe("agent chat streaming", () => {
         conversationHistory: [
           {
             role: "user",
-            content: "Produce the final answer now using only the evidence above.",
+            content:
+              "Produce the final answer now using only the evidence above.",
             continuationType: "final_synthesis",
           },
         ],
@@ -319,7 +331,11 @@ describe("agent chat streaming", () => {
 
   it("marks the budget reached when stopWhen halts after the last allowed tool", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
-      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
       stream: jest.fn(async () => ({
         fullStream: createMockFullStream([
           {
@@ -402,7 +418,9 @@ describe("agent chat streaming", () => {
         .find((line) => line.startsWith("data:"));
       expect(doneDataLine).toBeDefined();
 
-      const donePayload = JSON.parse(String(doneDataLine).replace(/^data:\s*/, ""));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      );
       expect(donePayload.toolCalls).toEqual([]);
       expect(donePayload.executedToolResults).toEqual([
         {
@@ -477,7 +495,11 @@ describe("agent chat streaming", () => {
         ]),
         steps: Promise.resolve([
           {
-            toolCalls: [{ toolName: "read_file" }, { toolName: "grep" }, { toolName: "grep" }],
+            toolCalls: [
+              { toolName: "read_file" },
+              { toolName: "grep" },
+              { toolName: "grep" },
+            ],
           },
         ]),
       })),
@@ -497,7 +519,9 @@ describe("agent chat streaming", () => {
 
       expect(response.status).toBe(200);
       expect(generate).toHaveBeenCalledWith(
-        expect.stringContaining("The server-side tool-action budget is exhausted."),
+        expect.stringContaining(
+          "The server-side tool-action budget is exhausted.",
+        ),
         expect.objectContaining({
           maxSteps: 1,
           toolChoice: "none",
@@ -510,9 +534,13 @@ describe("agent chat streaming", () => {
       const doneDataLine = (doneChunk || "")
         .split("\n")
         .find((line) => line.startsWith("data:"));
-      const donePayload = JSON.parse(String(doneDataLine).replace(/^data:\s*/, ""));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      );
 
-      expect(donePayload.response).toBe("Final answer from completed evidence.");
+      expect(donePayload.response).toBe(
+        "Final answer from completed evidence.",
+      );
       expect(donePayload.toolCalls).toEqual([]);
       expect(donePayload.maxStepsReached).toBe(false);
     } finally {
@@ -569,7 +597,9 @@ describe("agent chat streaming", () => {
 
       expect(response.status).toBe(200);
       expect(generate).toHaveBeenCalledWith(
-        expect.stringContaining("The server-side tool-action budget is exhausted."),
+        expect.stringContaining(
+          "The server-side tool-action budget is exhausted.",
+        ),
         expect.objectContaining({
           maxSteps: 1,
           toolChoice: "none",
@@ -582,9 +612,13 @@ describe("agent chat streaming", () => {
       const doneDataLine = (doneChunk || "")
         .split("\n")
         .find((line) => line.startsWith("data:"));
-      const donePayload = JSON.parse(String(doneDataLine).replace(/^data:\s*/, ""));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      );
 
-      expect(donePayload.response).toBe("Final answer from completed evidence.");
+      expect(donePayload.response).toBe(
+        "Final answer from completed evidence.",
+      );
       expect(donePayload.toolCalls).toEqual([]);
       expect(donePayload.maxStepsReached).toBe(false);
     } finally {
@@ -646,10 +680,19 @@ describe("agent chat streaming", () => {
       const doneDataLine = (doneChunk || "")
         .split("\n")
         .find((line) => line.startsWith("data:"));
-      const donePayload = JSON.parse(String(doneDataLine).replace(/^data:\s*/, ""));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      );
 
       expect(donePayload.response).toBe("I need to inspect the README.");
-      expect(donePayload.toolCalls).toEqual([]);
+      expect(donePayload.toolCalls).toEqual([
+        expect.objectContaining({
+          name: "read_file",
+          toolCallId: "pending_1",
+          status: "pending",
+        }),
+      ]);
+      expect(donePayload.lifecycleState).toBe("waiting_tool");
     } finally {
       await stopServer(server);
     }
@@ -707,7 +750,9 @@ describe("agent chat streaming", () => {
 
       expect(response.status).toBe(200);
       expect(generate).toHaveBeenCalledWith(
-        expect.stringContaining("Tool execution finished, but the model returned no final response."),
+        expect.stringContaining(
+          "Tool execution finished, but the model returned no final response.",
+        ),
         expect.objectContaining({
           maxSteps: 1,
           toolChoice: "none",
@@ -720,9 +765,13 @@ describe("agent chat streaming", () => {
       const doneDataLine = (doneChunk || "")
         .split("\n")
         .find((line) => line.startsWith("data:"));
-      const donePayload = JSON.parse(String(doneDataLine).replace(/^data:\s*/, ""));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      );
 
-      expect(donePayload.response).toBe("Final answer from completed evidence.");
+      expect(donePayload.response).toBe(
+        "Final answer from completed evidence.",
+      );
       expect(donePayload.toolCalls).toEqual([]);
       expect(donePayload.maxStepsReached).toBe(false);
     } finally {
@@ -779,13 +828,17 @@ describe("agent chat streaming", () => {
       expect(response.status).toBe(200);
       expect(generate).toHaveBeenNthCalledWith(
         2,
-        expect.stringContaining("Tool execution finished, but the model returned no final response."),
+        expect.stringContaining(
+          "Tool execution finished, but the model returned no final response.",
+        ),
         expect.objectContaining({
           maxSteps: 1,
           toolChoice: "none",
         }),
       );
-      expect(response.body.response).toBe("Final answer from completed evidence.");
+      expect(response.body.response).toBe(
+        "Final answer from completed evidence.",
+      );
       expect(response.body.toolCalls).toEqual([]);
       expect(response.body.maxStepsReached).toBe(false);
     } finally {
@@ -851,7 +904,9 @@ describe("agent chat streaming", () => {
 
       expect(response.status).toBe(200);
       expect(generate).toHaveBeenCalledWith(
-        expect.stringContaining("The server-side tool-action budget is exhausted."),
+        expect.stringContaining(
+          "The server-side tool-action budget is exhausted.",
+        ),
         expect.objectContaining({
           maxSteps: 1,
           toolChoice: "none",
@@ -864,9 +919,13 @@ describe("agent chat streaming", () => {
       const doneDataLine = (doneChunk || "")
         .split("\n")
         .find((line) => line.startsWith("data:"));
-      const donePayload = JSON.parse(String(doneDataLine).replace(/^data:\s*/, ""));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      );
 
-      expect(donePayload.response).toBe("Final answer from completed evidence.");
+      expect(donePayload.response).toBe(
+        "Final answer from completed evidence.",
+      );
       expect(donePayload.toolCalls).toEqual([]);
       expect(donePayload.maxStepsReached).toBe(false);
     } finally {
@@ -930,7 +989,9 @@ describe("agent chat streaming", () => {
       const doneDataLine = (doneChunk || "")
         .split("\n")
         .find((line) => line.startsWith("data:"));
-      const donePayload = JSON.parse(String(doneDataLine).replace(/^data:\s*/, ""));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      );
 
       expect(donePayload.lifecycleState).toBe("waiting_tool");
       expect(donePayload.toolCalls).toEqual([
@@ -1019,7 +1080,9 @@ describe("agent chat streaming", () => {
       const doneDataLine = (doneChunk || "")
         .split("\n")
         .find((line) => line.startsWith("data:"));
-      const donePayload = JSON.parse(String(doneDataLine).replace(/^data:\s*/, ""));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      );
 
       expect(donePayload.lifecycleState).toBe("waiting_tool");
       expect(donePayload.toolCalls).toEqual([
@@ -1048,9 +1111,9 @@ describe("agent chat streaming", () => {
       success: true,
       filePath: "/tmp/stream-diff/example.ts",
       fileExisted: true,
-      oldContent: "export const token = \"[REDACTED:openai_key]\";\n",
-      newContent: "export const token = \"[REDACTED:openai_key]\";\n",
-      diff: "--- a/example.ts\n+++ b/example.ts\n@@ -1 +1 @@\n-export const token = \"[REDACTED:openai_key]\";\n+export const token = \"[REDACTED:openai_key]\";\n",
+      oldContent: 'export const token = "[REDACTED:openai_key]";\n',
+      newContent: 'export const token = "[REDACTED:openai_key]";\n',
+      diff: '--- a/example.ts\n+++ b/example.ts\n@@ -1 +1 @@\n-export const token = "[REDACTED:openai_key]";\n+export const token = "[REDACTED:openai_key]";\n',
       linesAdded: 1,
       linesRemoved: 1,
     };
@@ -1061,7 +1124,11 @@ describe("agent chat streaming", () => {
     );
     const clearProcessedWorkspaceResults = jest.fn();
     mockCreateCodingAgent.mockResolvedValueOnce({
-      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
       takeProcessedWorkspaceResults,
       clearProcessedWorkspaceResults,
       stream: jest.fn(async () => ({
@@ -1152,7 +1219,9 @@ describe("agent chat streaming", () => {
       const doneDataLine = (doneChunk || "")
         .split("\n")
         .find((line) => line.startsWith("data:"));
-      const donePayload = JSON.parse(String(doneDataLine).replace(/^data:\s*/, ""));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      );
 
       expect(donePayload.executedToolResults).toEqual([
         expect.objectContaining({
@@ -1177,7 +1246,11 @@ describe("agent chat streaming", () => {
     const clearProcessedWorkspaceResults = jest.fn();
     let readCount = 0;
     mockCreateCodingAgent.mockResolvedValueOnce({
-      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
       takeProcessedWorkspaceResults,
       clearProcessedWorkspaceResults,
       stream: jest.fn(async () => ({
@@ -1232,7 +1305,11 @@ describe("agent chat streaming", () => {
 
   it("does not mark maxStepsReached when only a final text step exceeds step count", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
-      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
       stream: jest.fn(async () => ({
         fullStream: createMockFullStream([
           {
@@ -1293,7 +1370,11 @@ describe("agent chat streaming", () => {
 
   it("pauses instead of completing when the tool-call budget is exhausted", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
-      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
       stream: jest.fn(async () => ({
         fullStream: createMockFullStream([
           {
@@ -1347,7 +1428,11 @@ describe("agent chat streaming", () => {
 
   it("emits tool_suspended events and includes suspendedTools in done payload", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
-      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
       stream: jest.fn(async () => ({
         fullStream: createMockFullStream([
           {
@@ -1449,7 +1534,9 @@ describe("agent chat streaming", () => {
       expect(response.body.response).toBe("Which file should I edit?");
       expect(Array.isArray(response.body.suspendedTools)).toBe(true);
       expect(response.body.suspendedTools).toHaveLength(1);
-      expect((response.body.suspendedTools as Array<Record<string, unknown>>)[0]).toMatchObject({
+      expect(
+        (response.body.suspendedTools as Array<Record<string, unknown>>)[0],
+      ).toMatchObject({
         name: "ask_user",
         toolCallId: "tool_call_456",
       });
@@ -1570,7 +1657,9 @@ describe("agent chat streaming", () => {
       expect(messages).toHaveLength(1);
       expect(messages[0]?.role).toBe("user");
 
-      const contentParts = messages[0]?.content as Array<Record<string, unknown>>;
+      const contentParts = messages[0]?.content as Array<
+        Record<string, unknown>
+      >;
       expect(Array.isArray(contentParts)).toBe(true);
       expect(contentParts.some((part) => part.type === "text")).toBe(true);
       expect(contentParts.some((part) => part.type === "image")).toBe(true);
@@ -1590,7 +1679,11 @@ describe("agent chat streaming", () => {
 
   it("emits actionable OpenRouter auth errors in stream mode", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
-      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
       stream: jest.fn(async () => {
         const error = new Error("User not found.");
         (error as Error & { data?: unknown }).data = {
