@@ -521,11 +521,33 @@ const reconcileProcessedToolResults = (
     streamed.map((entry) => entry.toolCallId).filter(Boolean),
   );
   const claimedStreamedIndexes = new Set<number>();
+  streamed.forEach((entry, index) => {
+    if (entry.toolCallId && processedByCallId.has(entry.toolCallId)) {
+      claimedStreamedIndexes.add(index);
+    }
+  });
 
   for (const entry of processed) {
     if (entry.toolCallId) {
-      if (!streamedCallIds.has(entry.toolCallId)) {
+      if (streamedCallIds.has(entry.toolCallId)) {
+        continue;
+      }
+
+      const matchingAnonymousIndex = streamed.findIndex(
+        (streamedEntry, index) =>
+          !streamedEntry.toolCallId &&
+          !claimedStreamedIndexes.has(index) &&
+          getToolCallSignature(streamedEntry.name, streamedEntry.args || {}) ===
+            getToolCallSignature(entry.name, entry.args || {}),
+      );
+      if (matchingAnonymousIndex === -1) {
         merged.push(entry);
+      } else {
+        claimedStreamedIndexes.add(matchingAnonymousIndex);
+        merged[matchingAnonymousIndex] = {
+          ...merged[matchingAnonymousIndex],
+          ...entry,
+        };
       }
       continue;
     }
@@ -567,11 +589,33 @@ const reconcilePendingToolCallSnapshots = (
   const streamedCallIds = new Set(
     streamed.map((entry) => entry.toolCallId).filter(Boolean),
   );
+  const finalSnapshotCallIds = new Set(
+    finalSnapshot.map((entry) => entry.toolCallId).filter(Boolean),
+  );
+  streamed.forEach((entry, index) => {
+    if (entry.toolCallId && finalSnapshotCallIds.has(entry.toolCallId)) {
+      claimedStreamedIndexes.add(index);
+    }
+  });
 
   for (const entry of finalSnapshot) {
     if (entry.toolCallId) {
-      if (!streamedCallIds.has(entry.toolCallId)) {
+      if (streamedCallIds.has(entry.toolCallId)) {
+        continue;
+      }
+
+      const matchingAnonymousIndex = streamed.findIndex(
+        (streamedEntry, index) =>
+          !streamedEntry.toolCallId &&
+          !claimedStreamedIndexes.has(index) &&
+          getToolCallSignature(streamedEntry.name, streamedEntry.args || {}) ===
+            getToolCallSignature(entry.name, entry.args || {}),
+      );
+      if (matchingAnonymousIndex === -1) {
         merged.push(entry);
+      } else {
+        claimedStreamedIndexes.add(matchingAnonymousIndex);
+        merged[matchingAnonymousIndex] = entry;
       }
       continue;
     }
@@ -2828,7 +2872,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             ),
           });
           const normalizedStreamLifecycle = normalizeToolLifecycle(
-            [...streamedPendingToolCalls, ...mappedToolCalls],
+            streamInputToolCalls,
             reconciledStreamToolResults,
           );
           let normalizedStreamToolCalls =
@@ -2907,8 +2951,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
               (hasStreamBudgetOverflow ||
                 toolCallBudget.stopReason === "repeated_call" ||
                 (streamToolCallsUsed >= maxToolCalls &&
-                  (!hasStreamResultSnapshots ||
-                    !streamLastStepHadToolCalls)))) ||
+                  !hasStreamResultSnapshots))) ||
               (hasStreamTerminalToolResults &&
                 streamEndedWithoutFinalText &&
                 !hasStreamPendingToolCalls));
@@ -3887,7 +3930,6 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       const hasTerminalExecutedToolResults = hasTerminalToolResults(
         normalizedExecutedToolResults,
       );
-      const hasExecutedToolSnapshots = normalizedExecutedToolResults.length > 0;
       const budgetLimitReached =
         toolCallsUsed >= maxToolCalls ||
         toolCallBudget.stopReason === "repeated_call";
@@ -3896,9 +3938,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         toolCallBudget.stopReason === "repeated_call";
       const shouldSynthesizeAfterCompletedToolWork =
         pendingConfirmations.length === 0 &&
-        ((hasPendingToolCalls &&
-          (budgetOverLimitOrRepeated ||
-            (toolCallsUsed >= maxToolCalls && !hasExecutedToolSnapshots))) ||
+        ((hasPendingToolCalls && budgetOverLimitOrRepeated) ||
           (hasTerminalExecutedToolResults &&
             endedWithoutFinalText &&
             !hasPendingToolCalls));
