@@ -153,7 +153,10 @@ export const countUniqueToolCalls = (
   const seenIds = new Set<string>();
   const identifiedCounts = new Map<string, number>();
   const pendingAnonymousCounts = new Map<string, number>();
-  const executedAnonymousCounts = new Map<string, number>();
+  const executedAnonymousCounts = new Map<
+    string,
+    { terminal: number; inProgress: number; unknown: number }
+  >();
 
   for (const call of [...pendingToolCalls, ...executedToolResults]) {
     if (call.toolCallId) {
@@ -180,10 +183,22 @@ export const countUniqueToolCalls = (
   for (const result of executedToolResults) {
     if (result.toolCallId) continue;
     const signatureKey = buildSignatureKey(result.name, result.args || {});
-    executedAnonymousCounts.set(
-      signatureKey,
-      (executedAnonymousCounts.get(signatureKey) || 0) + 1,
+    const counts = executedAnonymousCounts.get(signatureKey) || {
+      terminal: 0,
+      inProgress: 0,
+      unknown: 0,
+    };
+    const status = resolveToolExecutionStatus(
+      "result" in result ? result.result : undefined,
     );
+    if (TERMINAL_STATUSES.has(status)) {
+      counts.terminal += 1;
+    } else if (IN_PROGRESS_STATUSES.has(status)) {
+      counts.inProgress += 1;
+    } else {
+      counts.unknown += 1;
+    }
+    executedAnonymousCounts.set(signatureKey, counts);
   }
 
   const signatures = new Set([
@@ -197,7 +212,11 @@ export const countUniqueToolCalls = (
       Math.max(
         identifiedCounts.get(signatureKey) || 0,
         pendingAnonymousCounts.get(signatureKey) || 0,
-        executedAnonymousCounts.get(signatureKey) || 0,
+        Math.max(
+          executedAnonymousCounts.get(signatureKey)?.terminal || 0,
+          executedAnonymousCounts.get(signatureKey)?.inProgress || 0,
+          executedAnonymousCounts.get(signatureKey)?.unknown || 0,
+        ),
       ),
     0,
   );

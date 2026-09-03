@@ -391,7 +391,7 @@ describe("normalizeToolLifecycle", () => {
     ];
 
     expect(countUniqueToolCalls([call, call], oneExecutedCall)).toBe(2);
-    expect(countUniqueToolCalls([call], twoExecutedCalls)).toBe(2);
+    expect(countUniqueToolCalls([call], twoExecutedCalls)).toBe(1);
   });
 
   it("keeps a tool call pending when its result payload is missing", () => {
