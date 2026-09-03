@@ -465,7 +465,7 @@ describe("normalizeToolLifecycle", () => {
     expect(normalized.executedToolResults).toHaveLength(1);
   });
 
-  it("consumes all matching pending calls using original anonymous result multiplicity", () => {
+  it("preserves distinct anonymous results while consuming matching pending calls", () => {
     const call: PendingToolCall = {
       name: "readFile",
       args: { filePath: "src/index.ts" },
@@ -479,10 +479,10 @@ describe("normalizeToolLifecycle", () => {
     );
 
     expect(normalized.pendingToolCalls).toEqual([]);
-    expect(normalized.executedToolResults).toHaveLength(1);
+    expect(normalized.executedToolResults).toHaveLength(2);
   });
 
-  it("dedupes pending calls by signature when toolCallId is missing", () => {
+  it("preserves repeated pending calls when toolCallId is missing", () => {
     const pending: PendingToolCall[] = [
       {
         name: "grepSearch",
@@ -496,10 +496,7 @@ describe("normalizeToolLifecycle", () => {
 
     const normalized = normalizeToolLifecycle(pending, []);
 
-    expect(normalized.pendingToolCalls).toHaveLength(1);
-    expect(normalized.pendingToolCalls[0]).toEqual({
-      name: "grepSearch",
-      args: { pattern: "foo", path: "src" },
-    });
+    expect(normalized.pendingToolCalls).toHaveLength(2);
+    expect(normalized.pendingToolCalls).toEqual(pending);
   });
 });

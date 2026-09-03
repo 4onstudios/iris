@@ -501,141 +501,66 @@ const extractProcessedToolResults = (
   return results;
 };
 
-const reconcileProcessedToolResults = (
-  streamed: ExecutedToolResult[],
-  processed: ExecutedToolResult[],
-): ExecutedToolResult[] => {
-  if (processed.length === 0) return streamed;
+const reconcileToolLifecycleSnapshots = (
+  streamedPending: PendingToolCall[],
+  snapshotPending: PendingToolCall[],
+  streamedResults: ExecutedToolResult[],
+  snapshotResults: ExecutedToolResult[],
+): {
+  pendingToolCalls: PendingToolCall[];
+  executedToolResults: ExecutedToolResult[];
+} => {
+  const reconcile = <T extends PendingToolCall | ExecutedToolResult>(
+    streamed: T[],
+    snapshot: T[],
+  ): T[] => {
+    const merged = [...streamed];
+    const claimedStreamedIndexes = new Set<number>();
+    const streamedById = new Map(
+      streamed
+        .map((entry, index) =>
+          entry.toolCallId ? [entry.toolCallId, index] : undefined,
+        )
+        .filter((entry): entry is [string, number] => entry !== undefined),
+    );
 
-  const processedByCallId = new Map(
-    processed
-      .filter((entry) => entry.toolCallId)
-      .map((entry) => [entry.toolCallId as string, entry]),
-  );
-  const merged = streamed.map((entry) =>
-    entry.toolCallId && processedByCallId.has(entry.toolCallId)
-      ? { ...entry, ...processedByCallId.get(entry.toolCallId)! }
-      : entry,
-  );
-  const streamedCallIds = new Set(
-    streamed.map((entry) => entry.toolCallId).filter(Boolean),
-  );
-  const claimedStreamedIndexes = new Set<number>();
-  streamed.forEach((entry, index) => {
-    if (entry.toolCallId && processedByCallId.has(entry.toolCallId)) {
-      claimedStreamedIndexes.add(index);
-    }
-  });
-
-  for (const entry of processed) {
-    if (entry.toolCallId) {
-      if (streamedCallIds.has(entry.toolCallId)) {
-        continue;
+    for (const entry of snapshot) {
+      if (entry.toolCallId) {
+        const matchingIndex = streamedById.get(entry.toolCallId);
+        if (matchingIndex !== undefined) {
+          merged[matchingIndex] = entry;
+          claimedStreamedIndexes.add(matchingIndex);
+          continue;
+        }
       }
 
-      const matchingAnonymousIndex = streamed.findIndex(
+      const matchingIndex = streamed.findIndex(
         (streamedEntry, index) =>
-          !streamedEntry.toolCallId &&
           !claimedStreamedIndexes.has(index) &&
+          (!streamedEntry.toolCallId || !entry.toolCallId) &&
           getToolCallSignature(streamedEntry.name, streamedEntry.args || {}) ===
             getToolCallSignature(entry.name, entry.args || {}),
       );
-      if (matchingAnonymousIndex === -1) {
+      if (matchingIndex === -1) {
         merged.push(entry);
-      } else {
-        claimedStreamedIndexes.add(matchingAnonymousIndex);
-        merged[matchingAnonymousIndex] = {
-          ...merged[matchingAnonymousIndex],
-          ...entry,
-        };
-      }
-      continue;
-    }
-
-    const matchingStreamedIndexes = streamed.flatMap((streamedEntry, index) =>
-      !claimedStreamedIndexes.has(index) &&
-      getToolCallSignature(streamedEntry.name, streamedEntry.args || {}) ===
-        getToolCallSignature(entry.name, entry.args || {})
-        ? [index]
-        : [],
-    );
-    // Stream and step snapshots preserve invocation order, so consume identical
-    // ID-less snapshots in that order to retain repeated-call multiplicity.
-    const matchingStreamedIndex = matchingStreamedIndexes[0] ?? -1;
-
-    if (matchingStreamedIndex === -1) {
-      merged.push(entry);
-      continue;
-    }
-
-    claimedStreamedIndexes.add(matchingStreamedIndex);
-    const mergedIndex = matchingStreamedIndex;
-    merged[mergedIndex] = {
-      ...merged[mergedIndex],
-      ...entry,
-      toolCallId: entry.toolCallId ?? merged[mergedIndex].toolCallId,
-    };
-  }
-
-  return merged;
-};
-
-const reconcilePendingToolCallSnapshots = (
-  streamed: PendingToolCall[],
-  finalSnapshot: PendingToolCall[],
-): PendingToolCall[] => {
-  const merged = [...streamed];
-  const claimedStreamedIndexes = new Set<number>();
-  const streamedCallIds = new Set(
-    streamed.map((entry) => entry.toolCallId).filter(Boolean),
-  );
-  const finalSnapshotCallIds = new Set(
-    finalSnapshot.map((entry) => entry.toolCallId).filter(Boolean),
-  );
-  streamed.forEach((entry, index) => {
-    if (entry.toolCallId && finalSnapshotCallIds.has(entry.toolCallId)) {
-      claimedStreamedIndexes.add(index);
-    }
-  });
-
-  for (const entry of finalSnapshot) {
-    if (entry.toolCallId) {
-      if (streamedCallIds.has(entry.toolCallId)) {
         continue;
       }
 
-      const matchingAnonymousIndex = streamed.findIndex(
-        (streamedEntry, index) =>
-          !streamedEntry.toolCallId &&
-          !claimedStreamedIndexes.has(index) &&
-          getToolCallSignature(streamedEntry.name, streamedEntry.args || {}) ===
-            getToolCallSignature(entry.name, entry.args || {}),
-      );
-      if (matchingAnonymousIndex === -1) {
-        merged.push(entry);
-      } else {
-        claimedStreamedIndexes.add(matchingAnonymousIndex);
-        merged[matchingAnonymousIndex] = entry;
-      }
-      continue;
+      claimedStreamedIndexes.add(matchingIndex);
+      merged[matchingIndex] = {
+        ...merged[matchingIndex],
+        ...entry,
+        toolCallId: entry.toolCallId ?? merged[matchingIndex].toolCallId,
+      };
     }
 
-    const matchingStreamedIndex = streamed.findIndex(
-      (streamedEntry, index) =>
-        !claimedStreamedIndexes.has(index) &&
-        getToolCallSignature(streamedEntry.name, streamedEntry.args || {}) ===
-          getToolCallSignature(entry.name, entry.args || {}),
-    );
+    return merged;
+  };
 
-    if (matchingStreamedIndex === -1) {
-      merged.push(entry);
-      continue;
-    }
-
-    claimedStreamedIndexes.add(matchingStreamedIndex);
-  }
-
-  return merged;
+  return {
+    pendingToolCalls: reconcile(streamedPending, snapshotPending),
+    executedToolResults: reconcile(streamedResults, snapshotResults),
+  };
 };
 
 type SuspendedToolCall = {
@@ -2841,10 +2766,15 @@ _You have discovered the following in earlier interactions. Use this to avoid re
                   result,
                 };
               }) || [];
-          const reconciledStreamToolResults = reconcileProcessedToolResults(
-            streamedExecutedToolResults,
-            [...processedStreamToolResults, ...bridgedStreamToolResults],
-          );
+          const reconciledStreamLifecycleSnapshots =
+            reconcileToolLifecycleSnapshots(
+              streamedPendingToolCalls,
+              mappedToolCalls,
+              streamedExecutedToolResults,
+              [...processedStreamToolResults, ...bridgedStreamToolResults],
+            );
+          const reconciledStreamToolResults =
+            reconciledStreamLifecycleSnapshots.executedToolResults;
           console.log("[DIFF-TRACE] API reconciled tool results", {
             rawCount: streamedExecutedToolResults.length,
             processedCount: processedStreamToolResults.length,
@@ -2855,10 +2785,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
                 : [],
             ),
           });
-          const streamInputToolCalls = reconcilePendingToolCallSnapshots(
-            streamedPendingToolCalls,
-            mappedToolCalls,
-          );
+          const streamInputToolCalls =
+            reconciledStreamLifecycleSnapshots.pendingToolCalls;
           console.log("DEBUG_STREAM_LIFECYCLE_INPUT", {
             streamedPendingCount: streamInputToolCalls.length,
             streamedPendingToolNames: streamInputToolCalls.map(
@@ -3933,20 +3861,16 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       const budgetLimitReached =
         toolCallsUsed >= maxToolCalls ||
         toolCallBudget.stopReason === "repeated_call";
-      const budgetOverLimitOrRepeated =
-        toolCallsUsed > maxToolCalls ||
-        toolCallBudget.stopReason === "repeated_call";
       const shouldSynthesizeAfterCompletedToolWork =
         pendingConfirmations.length === 0 &&
-        ((hasPendingToolCalls && budgetOverLimitOrRepeated) ||
+        ((hasPendingToolCalls && budgetLimitReached) ||
           (hasTerminalExecutedToolResults &&
             endedWithoutFinalText &&
             !hasPendingToolCalls));
       if (shouldSynthesizeAfterCompletedToolWork) {
-        const synthesisStopReason =
-          budgetOverLimitOrRepeated || toolCallsUsed >= maxToolCalls
-            ? (toolCallBudget.stopReason ?? "limit")
-            : "empty_final_response";
+        const synthesisStopReason = budgetLimitReached
+          ? (toolCallBudget.stopReason ?? "limit")
+          : "empty_final_response";
         const synthesisResult = await generateBackendOnlySynthesis(
           normalizedExecutedToolResults,
           synthesisStopReason,

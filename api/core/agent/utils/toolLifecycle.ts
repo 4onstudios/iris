@@ -230,20 +230,50 @@ export const normalizeToolLifecycle = (
   executedToolResults: ExecutedToolResult[];
 } => {
   const executedByKey = new Map<string, ExecutedToolResult>();
+  const anonymousResultKeysBySignature = new Map<string, string[]>();
 
   for (const item of executedToolResults) {
-    const key = buildDedupKey(item.name, item.args || {}, item.toolCallId);
+    const signatureKey = buildSignatureKey(item.name, item.args || {});
+    const anonymousKeys =
+      anonymousResultKeysBySignature.get(signatureKey) || [];
+    const sameResultKey = anonymousKeys.find((candidateKey) => {
+      const previous = executedByKey.get(candidateKey);
+      return (
+        previous &&
+        stableStringify(previous.result) === stableStringify(item.result)
+      );
+    });
+    const transitionKey = anonymousKeys.find((candidateKey) => {
+      const previous = executedByKey.get(candidateKey);
+      return (
+        previous && getResultRank(item.result) > getResultRank(previous.result)
+      );
+    });
+    const key = item.toolCallId
+      ? buildDedupKey(item.name, item.args || {}, item.toolCallId)
+      : sameResultKey ||
+        transitionKey ||
+        `${signatureKey}:${anonymousKeys.length}`;
     const previous = executedByKey.get(key);
 
     if (!previous) {
       executedByKey.set(key, item);
+      if (!item.toolCallId) {
+        const keys = anonymousResultKeysBySignature.get(signatureKey) || [];
+        keys.push(key);
+        anonymousResultKeysBySignature.set(signatureKey, keys);
+      }
       continue;
     }
 
     const prevRank = getResultRank(previous.result);
     const nextRank = getResultRank(item.result);
 
-    if (nextRank >= prevRank) {
+    if (
+      nextRank > prevRank ||
+      (nextRank === prevRank &&
+        stableStringify(previous.result) === stableStringify(item.result))
+    ) {
       executedByKey.set(key, item);
     }
   }
@@ -310,11 +340,9 @@ export const normalizeToolLifecycle = (
       }
     }
 
-    const preserveDuplicateAnonymousPending =
-      !item.toolCallId &&
-      sameSignaturePendingCalls.length > 1 &&
-      hasSettledMatch;
-    const pendingKey = preserveDuplicateAnonymousPending
+    const preserveAnonymousMultiplicity =
+      !item.toolCallId && sameSignaturePendingCalls.length > 1;
+    const pendingKey = preserveAnonymousMultiplicity
       ? `${signatureKey}:${index}`
       : item.toolCallId || sameSignaturePendingCalls.length === 1
         ? key
