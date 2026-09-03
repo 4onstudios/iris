@@ -2817,7 +2817,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             }));
           const normalizedStreamToolCallsUsed = countUniqueToolCalls(
             streamInputToolCalls,
-            normalizedStreamExecutedResults,
+            reconciledStreamToolResults,
           );
           const streamToolCallsUsed =
             typeof streamToolCallsFromSteps === "number"
@@ -3283,6 +3283,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         toolCalls,
         executedToolResults,
       );
+      let lifecycleToolCallsForCounting = toolCalls;
+      let lifecycleResultsForCounting = executedToolResults;
       let normalizedToolCalls = normalizedLifecycle.pendingToolCalls.map(
         (call) => ({
           name: call.name,
@@ -3341,8 +3343,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       let cumulativeToolCallsUsed = Math.max(
         toolCallBudget.admitted,
         countUniqueToolCalls(
-          normalizedToolCalls,
-          normalizedExecutedToolResults,
+          lifecycleToolCallsForCounting,
+          lifecycleResultsForCounting,
         ),
         countResultToolCalls(result),
       );
@@ -3669,6 +3671,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           normalizedExecutedToolResults.push(
             ...autoFixNormalizedExecutedResults,
           );
+          lifecycleToolCallsForCounting = autoFixToolCalls;
+          lifecycleResultsForCounting = autoFixExecutedToolResults;
           uniqueThoughtSteps.length = 0;
           uniqueThoughtSteps.push(...uniqueAutoFixThoughtSteps);
 
@@ -3841,8 +3845,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       const toolCallsUsed = Math.max(
         cumulativeToolCallsUsed,
         countUniqueToolCalls(
-          normalizedToolCalls,
-          normalizedExecutedToolResults,
+          lifecycleToolCallsForCounting,
+          lifecycleResultsForCounting,
         ),
       );
 

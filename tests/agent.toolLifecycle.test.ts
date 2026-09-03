@@ -295,6 +295,23 @@ describe("normalizeToolLifecycle", () => {
     expect(countUniqueToolCalls([], executed)).toBe(2);
   });
 
+  it("preserves anonymous result multiplicity when counting pre-normalized results", () => {
+    const executed: ExecutedToolResult[] = [
+      {
+        name: "readFile",
+        args: { filePath: "src/index.ts" },
+        result: { status: "completed" },
+      },
+      {
+        name: "readFile",
+        args: { filePath: "src/index.ts" },
+        result: { status: "completed" },
+      },
+    ];
+
+    expect(countUniqueToolCalls([], executed)).toBe(2);
+  });
+
   it("counts an anonymous pending call and its in-progress result once", () => {
     const pending: PendingToolCall[] = [
       {
