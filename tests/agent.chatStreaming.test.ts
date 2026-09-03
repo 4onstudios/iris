@@ -1412,6 +1412,74 @@ describe("agent chat streaming", () => {
     }
   }, 30000);
 
+  it("does not count duplicate anonymous results from stream and step snapshots", async () => {
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+            },
+          },
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+            },
+          },
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              result: { status: "completed", content: "README contents" },
+            },
+          },
+        ]),
+        text: Promise.resolve(""),
+        toolCalls: Promise.resolve([]),
+        steps: Promise.resolve([
+          {
+            content: [
+              {
+                type: "tool-result",
+                toolName: "read_file",
+                args: { filePath: "README.md" },
+                result: { status: "completed", content: "README contents" },
+              },
+            ],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "inspect the README twice",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-duplicate-anonymous-results",
+        isTauri: false,
+        stream: true,
+        maxSteps: 2,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toContain('"toolCalls":[{"name":"read_file"');
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
   it("pauses instead of completing when the tool-call budget is exhausted", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
       generate: jest.fn(async () => ({

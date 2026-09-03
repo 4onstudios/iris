@@ -519,11 +519,34 @@ const reconcileProcessedToolResults = (
   const streamedCallIds = new Set(
     streamed.map((entry) => entry.toolCallId).filter(Boolean),
   );
+  const matchedAnonymousStreamedIndexes = new Set<number>();
+
+  const getAnonymousSignature = (entry: ExecutedToolResult): string =>
+    `${entry.name}:${JSON.stringify(entry.args || {})}`;
 
   for (const entry of processed) {
-    if (!entry.toolCallId || !streamedCallIds.has(entry.toolCallId)) {
-      merged.push(entry);
+    if (entry.toolCallId) {
+      if (!streamedCallIds.has(entry.toolCallId)) {
+        merged.push(entry);
+      }
+      continue;
     }
+
+    const matchingStreamedIndex = streamed.findIndex(
+      (streamedEntry, index) =>
+        !streamedEntry.toolCallId &&
+        !matchedAnonymousStreamedIndexes.has(index) &&
+        getAnonymousSignature(streamedEntry) === getAnonymousSignature(entry),
+    );
+
+    if (matchingStreamedIndex === -1) {
+      merged.push(entry);
+      continue;
+    }
+
+    matchedAnonymousStreamedIndexes.add(matchingStreamedIndex);
+    const mergedIndex = matchingStreamedIndex;
+    merged[mergedIndex] = { ...merged[mergedIndex], ...entry };
   }
 
   return merged;
