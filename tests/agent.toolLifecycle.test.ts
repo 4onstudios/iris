@@ -542,4 +542,78 @@ describe("normalizeToolLifecycle", () => {
       output: "20%",
     });
   });
+
+  it("replaces a corrected anonymous terminal result after allocating its pending slot", () => {
+    const call: PendingToolCall = {
+      name: "readFile",
+      args: { filePath: "src/index.ts" },
+    };
+    const normalized = normalizeToolLifecycle(
+      [call],
+      [
+        { ...call, result: { status: "failed", error: "temporary failure" } },
+        { ...call, result: { status: "completed", content: "hello" } },
+      ],
+    );
+
+    expect(normalized.pendingToolCalls).toEqual([]);
+    expect(normalized.executedToolResults).toHaveLength(1);
+    expect(normalized.executedToolResults[0].result).toEqual({
+      status: "completed",
+      content: "hello",
+    });
+  });
+
+  it("preserves distinct anonymous terminal results when there are no pending calls", () => {
+    const call: PendingToolCall = {
+      name: "readFile",
+      args: { filePath: "src/index.ts" },
+    };
+    const normalized = normalizeToolLifecycle(
+      [],
+      [
+        { ...call, result: { status: "completed", content: "first" } },
+        { ...call, result: { status: "completed", content: "second" } },
+      ],
+    );
+
+    expect(normalized.executedToolResults).toHaveLength(2);
+    expect(
+      normalized.executedToolResults.map((result) => result.result),
+    ).toEqual([
+      { status: "completed", content: "first" },
+      { status: "completed", content: "second" },
+    ]);
+  });
+
+  it("replaces a corrected anonymous terminal result settling an identified pending call", () => {
+    const normalized = normalizeToolLifecycle(
+      [
+        {
+          name: "readFile",
+          args: { filePath: "src/index.ts" },
+          toolCallId: "identified-call",
+        },
+      ],
+      [
+        {
+          name: "readFile",
+          args: { filePath: "src/index.ts" },
+          result: { status: "failed", error: "temporary failure" },
+        },
+        {
+          name: "readFile",
+          args: { filePath: "src/index.ts" },
+          result: { status: "completed", content: "hello" },
+        },
+      ],
+    );
+
+    expect(normalized.pendingToolCalls).toEqual([]);
+    expect(normalized.executedToolResults).toHaveLength(1);
+    expect(normalized.executedToolResults[0].result).toEqual({
+      status: "completed",
+      content: "hello",
+    });
+  });
 });
