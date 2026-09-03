@@ -1057,6 +1057,18 @@ const hasTerminalToolResults = (
     return status === "completed" || status === "failed";
   });
 
+const hasNonterminalToolResults = (
+  toolResults: Array<{ result: unknown }>,
+): boolean =>
+  toolResults.some((toolResult) => {
+    const status = resolveToolExecutionStatus(toolResult.result);
+    return (
+      status === "pending" ||
+      status === "in_progress" ||
+      status === "unknown"
+    );
+  });
+
 const getToolResultPayload = (
   result: unknown,
 ): Record<string, unknown> | null => {
@@ -2874,12 +2886,16 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           const hasStreamTerminalToolResults = hasTerminalToolResults(
             normalizedStreamExecutedResults,
           );
+          const hasStreamNonterminalToolResults = hasNonterminalToolResults(
+            normalizedStreamExecutedResults,
+          );
           const hasStreamResultSnapshots =
             normalizedStreamExecutedResults.length > 0;
           const shouldSynthesizeAfterCompletedToolWork =
             streamedSuspendedTools.length === 0 &&
             streamPendingConfirmations.length === 0 &&
             ((hasStreamPendingToolCalls &&
+              !hasStreamNonterminalToolResults &&
               (hasStreamBudgetOverflow ||
                 toolCallBudget.stopReason === "repeated_call" ||
                 streamToolCallsUsed >= maxToolCalls)) ||
@@ -3885,12 +3901,17 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       const hasTerminalExecutedToolResults = hasTerminalToolResults(
         normalizedExecutedToolResults,
       );
+      const hasNonterminalExecutedToolResults = hasNonterminalToolResults(
+        normalizedExecutedToolResults,
+      );
       const budgetLimitReached =
         toolCallsUsed >= maxToolCalls ||
         toolCallBudget.stopReason === "repeated_call";
       const shouldSynthesizeAfterCompletedToolWork =
         pendingConfirmations.length === 0 &&
-        ((hasPendingToolCalls && budgetLimitReached) ||
+        ((hasPendingToolCalls &&
+          !hasNonterminalExecutedToolResults &&
+          budgetLimitReached) ||
           (hasTerminalExecutedToolResults &&
             endedWithoutFinalText &&
             !hasPendingToolCalls));

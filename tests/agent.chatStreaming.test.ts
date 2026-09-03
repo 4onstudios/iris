@@ -846,6 +846,76 @@ describe("agent chat streaming", () => {
     }
   }, 30000);
 
+  it("does not synthesize a budget-exhausted non-stream response with a pending result", async () => {
+    const generate = jest.fn().mockResolvedValueOnce({
+      text: "The read is still pending.",
+      steps: [
+        {
+          content: [
+            {
+              type: "tool-call",
+              toolName: "read_file",
+              toolCallId: "pending_1",
+              args: { filePath: "README.md" },
+            },
+            {
+              type: "tool-result",
+              toolName: "read_file",
+              toolCallId: "pending_1",
+              args: { filePath: "README.md" },
+              result: { status: "pending" },
+            },
+          ],
+          toolCalls: [
+            {
+              toolName: "read_file",
+              toolCallId: "pending_1",
+              args: { filePath: "README.md" },
+            },
+          ],
+        },
+      ],
+      toolCalls: [],
+    });
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate,
+      stream: mockAgentStream,
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "Inspect the README",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/non-stream-pending-at-budget",
+        isTauri: false,
+        maxSteps: 1,
+      });
+
+      expect(response.status).toBe(200);
+      expect(generate).toHaveBeenCalledTimes(1);
+      expect(response.body.lifecycleState).toBe("waiting_tool");
+      expect(response.body.toolCalls).toEqual([
+        expect.objectContaining({
+          name: "read_file",
+          toolCallId: "pending_1",
+          status: "pending",
+        }),
+      ]);
+      expect(response.body.executedToolResults).toEqual([
+        expect.objectContaining({
+          name: "read_file",
+          toolCallId: "pending_1",
+          status: "pending",
+        }),
+      ]);
+      expect(response.body.maxStepsReached).toBe(true);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
   it("prioritizes the tool budget reason when an empty final response arrives after the budget is reached", async () => {
     const generate = jest.fn(async () => ({
       text: "Final answer from completed evidence.",
@@ -1002,6 +1072,96 @@ describe("agent chat streaming", () => {
         }),
       ]);
       expect(donePayload.maxStepsReached).toBe(false);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
+  it("does not synthesize a budget-exhausted stream with an in-progress tool result", async () => {
+    const generate = jest.fn(async () => ({
+      text: "Unexpected synthesis.",
+      steps: [],
+      toolCalls: [],
+    }));
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate,
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "pending_1",
+            },
+          },
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "pending_1",
+              result: { status: "in_progress", progress: 50 },
+            },
+          },
+        ]),
+        text: Promise.resolve("The read is still running."),
+        toolCalls: Promise.resolve([
+          {
+            toolName: "read_file",
+            args: { filePath: "README.md" },
+            toolCallId: "pending_1",
+          },
+        ]),
+        steps: Promise.resolve([
+          {
+            toolCalls: [{ toolName: "read_file" }],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "Inspect the README",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-in-progress-at-budget",
+        isTauri: false,
+        stream: true,
+        maxSteps: 1,
+      });
+
+      expect(response.status).toBe(200);
+      expect(generate).not.toHaveBeenCalled();
+
+      const doneChunk = response.body
+        .split("\n\n")
+        .find((chunk) => chunk.includes("event: done"));
+      const doneDataLine = (doneChunk || "")
+        .split("\n")
+        .find((line) => line.startsWith("data:"));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      );
+
+      expect(donePayload.lifecycleState).toBe("waiting_tool");
+      expect(donePayload.toolCalls).toEqual([
+        expect.objectContaining({
+          name: "read_file",
+          toolCallId: "pending_1",
+          status: "pending",
+        }),
+      ]);
+      expect(donePayload.executedToolResults).toEqual([
+        expect.objectContaining({
+          name: "read_file",
+          toolCallId: "pending_1",
+          status: "in_progress",
+        }),
+      ]);
+      expect(donePayload.maxStepsReached).toBe(true);
     } finally {
       await stopServer(server);
     }
