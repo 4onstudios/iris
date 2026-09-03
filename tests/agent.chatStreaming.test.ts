@@ -3,15 +3,18 @@ import http from "http";
 
 const mockCreateCodingAgent = jest.fn();
 const mockAgentStream = jest.fn();
-const mockCreateAgentRequestContext = jest.fn((enabledSkills?: string[], requestValues?: Record<string, unknown>) => ({
-  enabledSkills,
-  ...requestValues,
-}));
+const mockCreateAgentRequestContext = jest.fn(
+  (enabledSkills?: string[], requestValues?: Record<string, unknown>) => ({
+    enabledSkills,
+    ...requestValues,
+  }),
+);
 
 jest.mock("../api/core/agent/index", () => ({
   createCodingAgent: (...args: unknown[]) => mockCreateCodingAgent(...args),
-  createAgentRequestContext: (...args: Parameters<typeof mockCreateAgentRequestContext>) =>
-    mockCreateAgentRequestContext(...args),
+  createAgentRequestContext: (
+    ...args: Parameters<typeof mockCreateAgentRequestContext>
+  ) => mockCreateAgentRequestContext(...args),
   getSkillsList: jest.fn(async () => []),
 }));
 
@@ -202,7 +205,11 @@ describe("agent chat streaming", () => {
     });
 
     mockCreateCodingAgent.mockResolvedValue({
-      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
       stream: mockAgentStream,
     });
   });
@@ -281,7 +288,11 @@ describe("agent chat streaming", () => {
       toolCalls: Promise.resolve([]),
     }));
     mockCreateCodingAgent.mockResolvedValueOnce({
-      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
       stream,
     });
 
@@ -298,7 +309,8 @@ describe("agent chat streaming", () => {
         conversationHistory: [
           {
             role: "user",
-            content: "Produce the final answer now using only the evidence above.",
+            content:
+              "Produce the final answer now using only the evidence above.",
             continuationType: "final_synthesis",
           },
         ],
@@ -319,7 +331,11 @@ describe("agent chat streaming", () => {
 
   it("marks the budget reached when stopWhen halts after the last allowed tool", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
-      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
       stream: jest.fn(async () => ({
         fullStream: createMockFullStream([
           {
@@ -402,7 +418,9 @@ describe("agent chat streaming", () => {
         .find((line) => line.startsWith("data:"));
       expect(doneDataLine).toBeDefined();
 
-      const donePayload = JSON.parse(String(doneDataLine).replace(/^data:\s*/, ""));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      );
       expect(donePayload.toolCalls).toEqual([]);
       expect(donePayload.executedToolResults).toEqual([
         {
@@ -418,9 +436,199 @@ describe("agent chat streaming", () => {
     }
   }, 30000);
 
+  it("synthesizes server-side when a stream exceeds the budget even with earlier result snapshots", async () => {
+    const generate = jest.fn(async () => ({
+      text: "Final answer from completed evidence.",
+      steps: [],
+      toolCalls: [],
+    }));
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate,
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md", encoding: "utf-8" },
+              toolCallId: "tool_1",
+            },
+          },
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md", encoding: "utf-8" },
+              toolCallId: "tool_1",
+              result: { status: "ok", content: "README contents" },
+            },
+          },
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "grep",
+              args: { query: "TODO" },
+              toolCallId: "tool_2",
+            },
+          },
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "grep",
+              args: { query: "FIXME" },
+              toolCallId: "tool_3",
+            },
+          },
+        ]),
+        text: Promise.resolve("I need to inspect the README."),
+        toolCalls: Promise.resolve([
+          {
+            toolName: "grep",
+            args: { query: "TODO" },
+            toolCallId: "tool_2",
+          },
+          {
+            toolName: "grep",
+            args: { query: "FIXME" },
+            toolCallId: "tool_3",
+          },
+        ]),
+        steps: Promise.resolve([
+          {
+            toolCalls: [
+              { toolName: "read_file" },
+              { toolName: "grep" },
+              { toolName: "grep" },
+            ],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "Inspect the README",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-over-budget-with-snapshots",
+        isTauri: false,
+        stream: true,
+        maxSteps: 2,
+      });
+
+      expect(response.status).toBe(200);
+      expect(generate).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "The server-side tool-action budget is exhausted.",
+        ),
+        expect.objectContaining({
+          maxSteps: 1,
+          toolChoice: "none",
+        }),
+      );
+
+      const doneChunk = response.body
+        .split("\n\n")
+        .find((chunk) => chunk.includes("event: done"));
+      const doneDataLine = (doneChunk || "")
+        .split("\n")
+        .find((line) => line.startsWith("data:"));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      );
+
+      expect(donePayload.response).toBe(
+        "Final answer from completed evidence.",
+      );
+      expect(donePayload.toolCalls).toEqual([]);
+      expect(donePayload.maxStepsReached).toBe(false);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
   it("synthesizes server-side when a stream ends with pending tool calls", async () => {
     const generate = jest.fn(async () => ({
       text: "Final answer from completed evidence.",
+      steps: [],
+      toolCalls: [],
+    }));
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate,
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md", encoding: "utf-8" },
+              toolCallId: "pending_1",
+            },
+          },
+        ]),
+        text: Promise.resolve("I need to inspect the README."),
+        toolCalls: Promise.resolve([
+          {
+            toolName: "read_file",
+            args: { filePath: "README.md", encoding: "utf-8" },
+            toolCallId: "pending_1",
+          },
+        ]),
+        steps: Promise.resolve([
+          {
+            toolCalls: [{ toolName: "read_file" }],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "Inspect the README",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-pending-tool",
+        isTauri: false,
+        stream: true,
+        maxSteps: 1,
+      });
+
+      expect(response.status).toBe(200);
+      expect(generate).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "The server-side tool-action budget is exhausted.",
+        ),
+        expect.objectContaining({
+          maxSteps: 1,
+          toolChoice: "none",
+        }),
+      );
+
+      const doneChunk = response.body
+        .split("\n\n")
+        .find((chunk) => chunk.includes("event: done"));
+      const doneDataLine = (doneChunk || "")
+        .split("\n")
+        .find((line) => line.startsWith("data:"));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      );
+
+      expect(donePayload.response).toBe(
+        "Final answer from completed evidence.",
+      );
+      expect(donePayload.toolCalls).toEqual([]);
+      expect(donePayload.maxStepsReached).toBe(false);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
+  it("keeps the existing final text when the budget synthesis result is blank", async () => {
+    const generate = jest.fn(async () => ({
+      text: "   ",
       steps: [],
       toolCalls: [],
     }));
@@ -459,15 +667,92 @@ describe("agent chat streaming", () => {
       const response = await postStreaming(baseUrl, "/api/agent/chat", {
         message: "Inspect the README",
         modelId: "gpt-4o-mini",
-        workspaceRoot: "/tmp/stream-pending-tool",
+        workspaceRoot: "/tmp/stream-budget-synthesis-blank",
         isTauri: false,
         stream: true,
         maxSteps: 1,
       });
 
       expect(response.status).toBe(200);
+      const doneChunk = response.body
+        .split("\n\n")
+        .find((chunk) => chunk.includes("event: done"));
+      const doneDataLine = (doneChunk || "")
+        .split("\n")
+        .find((line) => line.startsWith("data:"));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      );
+
+      expect(donePayload.response).toBe("I need to inspect the README.");
+      expect(donePayload.toolCalls).toEqual([
+        expect.objectContaining({
+          name: "read_file",
+          toolCallId: "pending_1",
+          status: "pending",
+        }),
+      ]);
+      expect(donePayload.lifecycleState).toBe("waiting_tool");
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
+  it("synthesizes a final answer when a stream completes with empty text after a string tool result", async () => {
+    const generate = jest.fn(async () => ({
+      text: "Final answer from completed evidence.",
+      steps: [],
+      toolCalls: [],
+    }));
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate,
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "tool_1",
+            },
+          },
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "read_file",
+              toolCallId: "tool_1",
+              args: { filePath: "README.md" },
+              result: "README contents",
+            },
+          },
+        ]),
+        text: Promise.resolve(""),
+        toolCalls: Promise.resolve([]),
+        steps: Promise.resolve([
+          {
+            toolCalls: [{ toolName: "read_file" }],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "Inspect the README",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-empty-final",
+        isTauri: false,
+        stream: true,
+        maxSteps: 2,
+      });
+
+      expect(response.status).toBe(200);
       expect(generate).toHaveBeenCalledWith(
-        expect.stringContaining("The server-side tool-action budget is exhausted."),
+        expect.stringContaining(
+          "Tool execution finished, but the model returned no final response.",
+        ),
         expect.objectContaining({
           maxSteps: 1,
           toolChoice: "none",
@@ -480,9 +765,237 @@ describe("agent chat streaming", () => {
       const doneDataLine = (doneChunk || "")
         .split("\n")
         .find((line) => line.startsWith("data:"));
-      const donePayload = JSON.parse(String(doneDataLine).replace(/^data:\s*/, ""));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      );
 
-      expect(donePayload.response).toBe("Final answer from completed evidence.");
+      expect(donePayload.response).toBe(
+        "Final answer from completed evidence.",
+      );
+      expect(donePayload.toolCalls).toEqual([]);
+      expect(donePayload.maxStepsReached).toBe(false);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
+  it("synthesizes a final answer when a non-stream generation has a string tool result and empty text", async () => {
+    const generate = jest
+      .fn()
+      .mockResolvedValueOnce({
+        text: "",
+        steps: [
+          {
+            content: [
+              {
+                type: "tool-call",
+                toolName: "read_file",
+                toolCallId: "tool_1",
+                args: { filePath: "README.md" },
+              },
+              {
+                type: "tool-result",
+                toolName: "read_file",
+                toolCallId: "tool_1",
+                result: "README contents",
+              },
+            ],
+          },
+        ],
+        toolCalls: [],
+      })
+      .mockResolvedValueOnce({
+        text: "Final answer from completed evidence.",
+        steps: [],
+        toolCalls: [],
+      });
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate,
+      stream: mockAgentStream,
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "Inspect the README",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/non-stream-empty-final",
+        isTauri: false,
+        maxSteps: 2,
+      });
+
+      expect(response.status).toBe(200);
+      expect(generate).toHaveBeenNthCalledWith(
+        2,
+        expect.stringContaining(
+          "Tool execution finished, but the model returned no final response.",
+        ),
+        expect.objectContaining({
+          maxSteps: 1,
+          toolChoice: "none",
+        }),
+      );
+      expect(response.body.response).toBe(
+        "Final answer from completed evidence.",
+      );
+      expect(response.body.toolCalls).toEqual([]);
+      expect(response.body.maxStepsReached).toBe(false);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
+  it("does not synthesize a budget-exhausted non-stream response with a pending result", async () => {
+    const generate = jest.fn().mockResolvedValueOnce({
+      text: "The read is still pending.",
+      steps: [
+        {
+          content: [
+            {
+              type: "tool-call",
+              toolName: "read_file",
+              toolCallId: "pending_1",
+              args: { filePath: "README.md" },
+            },
+            {
+              type: "tool-result",
+              toolName: "read_file",
+              toolCallId: "pending_1",
+              args: { filePath: "README.md" },
+              result: { status: "pending" },
+            },
+          ],
+          toolCalls: [
+            {
+              toolName: "read_file",
+              toolCallId: "pending_1",
+              args: { filePath: "README.md" },
+            },
+          ],
+        },
+      ],
+      toolCalls: [],
+    });
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate,
+      stream: mockAgentStream,
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "Inspect the README",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/non-stream-pending-at-budget",
+        isTauri: false,
+        maxSteps: 1,
+      });
+
+      expect(response.status).toBe(200);
+      expect(generate).toHaveBeenCalledTimes(1);
+      expect(response.body.lifecycleState).toBe("waiting_tool");
+      expect(response.body.toolCalls).toEqual([
+        expect.objectContaining({
+          name: "read_file",
+          toolCallId: "pending_1",
+          status: "pending",
+        }),
+      ]);
+      expect(response.body.executedToolResults).toEqual([
+        expect.objectContaining({
+          name: "read_file",
+          toolCallId: "pending_1",
+          status: "pending",
+        }),
+      ]);
+      expect(response.body.maxStepsReached).toBe(true);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
+  it("prioritizes the tool budget reason when an empty final response arrives after the budget is reached", async () => {
+    const generate = jest.fn(async () => ({
+      text: "Final answer from completed evidence.",
+      steps: [],
+      toolCalls: [],
+    }));
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate,
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "tool_1",
+            },
+          },
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "read_file",
+              toolCallId: "tool_1",
+              args: { filePath: "README.md" },
+              result: { status: "ok", content: "README contents" },
+            },
+          },
+        ]),
+        text: Promise.resolve(""),
+        toolCalls: Promise.resolve([
+          {
+            toolName: "read_file",
+            args: { filePath: "README.md" },
+            toolCallId: "tool_1",
+          },
+        ]),
+        steps: Promise.resolve([
+          {
+            toolCalls: [{ toolName: "read_file" }],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "Inspect the README",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-empty-final-budget",
+        isTauri: false,
+        stream: true,
+        maxSteps: 1,
+      });
+
+      expect(response.status).toBe(200);
+      expect(generate).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "The server-side tool-action budget is exhausted.",
+        ),
+        expect.objectContaining({
+          maxSteps: 1,
+          toolChoice: "none",
+        }),
+      );
+
+      const doneChunk = response.body
+        .split("\n\n")
+        .find((chunk) => chunk.includes("event: done"));
+      const doneDataLine = (doneChunk || "")
+        .split("\n")
+        .find((line) => line.startsWith("data:"));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      );
+
+      expect(donePayload.response).toBe(
+        "Final answer from completed evidence.",
+      );
       expect(donePayload.toolCalls).toEqual([]);
       expect(donePayload.maxStepsReached).toBe(false);
     } finally {
@@ -546,7 +1059,9 @@ describe("agent chat streaming", () => {
       const doneDataLine = (doneChunk || "")
         .split("\n")
         .find((line) => line.startsWith("data:"));
-      const donePayload = JSON.parse(String(doneDataLine).replace(/^data:\s*/, ""));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      );
 
       expect(donePayload.lifecycleState).toBe("waiting_tool");
       expect(donePayload.toolCalls).toEqual([
@@ -562,6 +1077,187 @@ describe("agent chat streaming", () => {
     }
   }, 30000);
 
+  it("does not synthesize a budget-exhausted stream with an in-progress tool result", async () => {
+    const generate = jest.fn(async () => ({
+      text: "Unexpected synthesis.",
+      steps: [],
+      toolCalls: [],
+    }));
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate,
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "pending_1",
+            },
+          },
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "pending_1",
+              result: { status: "in_progress", progress: 50 },
+            },
+          },
+        ]),
+        text: Promise.resolve("The read is still running."),
+        toolCalls: Promise.resolve([
+          {
+            toolName: "read_file",
+            args: { filePath: "README.md" },
+            toolCallId: "pending_1",
+          },
+        ]),
+        steps: Promise.resolve([
+          {
+            toolCalls: [{ toolName: "read_file" }],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "Inspect the README",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-in-progress-at-budget",
+        isTauri: false,
+        stream: true,
+        maxSteps: 1,
+      });
+
+      expect(response.status).toBe(200);
+      expect(generate).not.toHaveBeenCalled();
+
+      const doneChunk = response.body
+        .split("\n\n")
+        .find((chunk) => chunk.includes("event: done"));
+      const doneDataLine = (doneChunk || "")
+        .split("\n")
+        .find((line) => line.startsWith("data:"));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      );
+
+      expect(donePayload.lifecycleState).toBe("waiting_tool");
+      expect(donePayload.toolCalls).toEqual([
+        expect.objectContaining({
+          name: "read_file",
+          toolCallId: "pending_1",
+          status: "pending",
+        }),
+      ]);
+      expect(donePayload.executedToolResults).toEqual([
+        expect.objectContaining({
+          name: "read_file",
+          toolCallId: "pending_1",
+          status: "in_progress",
+        }),
+      ]);
+      expect(donePayload.maxStepsReached).toBe(true);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
+  it("synthesizes at the exact budget when an earlier result precedes a pending tool", async () => {
+    const generate = jest.fn(async () => ({
+      text: "Unexpected synthesis.",
+      steps: [],
+      toolCalls: [],
+    }));
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate,
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "read_1",
+            },
+          },
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "read_1",
+              result: { status: "completed", content: "README contents" },
+            },
+          },
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "grep_search",
+              args: { pattern: "TODO" },
+              toolCallId: "grep_1",
+            },
+          },
+        ]),
+        text: Promise.resolve(""),
+        toolCalls: Promise.resolve([
+          {
+            toolName: "grep_search",
+            args: { pattern: "TODO" },
+            toolCallId: "grep_1",
+          },
+        ]),
+        steps: Promise.resolve([
+          {
+            toolCalls: [{ toolName: "read_file" }, { toolName: "grep_search" }],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "Inspect the README and search for TODOs",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-mixed-tool-state",
+        isTauri: false,
+        stream: true,
+        maxSteps: 2,
+      });
+
+      expect(response.status).toBe(200);
+      expect(generate).toHaveBeenCalled();
+
+      const doneChunk = response.body
+        .split("\n\n")
+        .find((chunk) => chunk.includes("event: done"));
+      const doneDataLine = (doneChunk || "")
+        .split("\n")
+        .find((line) => line.startsWith("data:"));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      );
+
+      expect(donePayload.lifecycleState).toBe("succeeded");
+      expect(donePayload.toolCalls).toEqual([]);
+      expect(donePayload.executedToolResults).toEqual([
+        expect.objectContaining({
+          name: "read_file",
+          toolCallId: "read_1",
+          status: "completed",
+        }),
+      ]);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
   it("returns processed AIRIS diff metadata instead of the raw streamed edit result", async () => {
     const oldSecret = "sk-abcdefghijklmnopqrstuvwxyz123456";
     const newSecret = "sk-zyxwvutsrqponmlkjihgfedcba654321";
@@ -569,9 +1265,9 @@ describe("agent chat streaming", () => {
       success: true,
       filePath: "/tmp/stream-diff/example.ts",
       fileExisted: true,
-      oldContent: "export const token = \"[REDACTED:openai_key]\";\n",
-      newContent: "export const token = \"[REDACTED:openai_key]\";\n",
-      diff: "--- a/example.ts\n+++ b/example.ts\n@@ -1 +1 @@\n-export const token = \"[REDACTED:openai_key]\";\n+export const token = \"[REDACTED:openai_key]\";\n",
+      oldContent: 'export const token = "[REDACTED:openai_key]";\n',
+      newContent: 'export const token = "[REDACTED:openai_key]";\n',
+      diff: '--- a/example.ts\n+++ b/example.ts\n@@ -1 +1 @@\n-export const token = "[REDACTED:openai_key]";\n+export const token = "[REDACTED:openai_key]";\n',
       linesAdded: 1,
       linesRemoved: 1,
     };
@@ -582,7 +1278,11 @@ describe("agent chat streaming", () => {
     );
     const clearProcessedWorkspaceResults = jest.fn();
     mockCreateCodingAgent.mockResolvedValueOnce({
-      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
       takeProcessedWorkspaceResults,
       clearProcessedWorkspaceResults,
       stream: jest.fn(async () => ({
@@ -673,7 +1373,9 @@ describe("agent chat streaming", () => {
       const doneDataLine = (doneChunk || "")
         .split("\n")
         .find((line) => line.startsWith("data:"));
-      const donePayload = JSON.parse(String(doneDataLine).replace(/^data:\s*/, ""));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      );
 
       expect(donePayload.executedToolResults).toEqual([
         expect.objectContaining({
@@ -698,7 +1400,11 @@ describe("agent chat streaming", () => {
     const clearProcessedWorkspaceResults = jest.fn();
     let readCount = 0;
     mockCreateCodingAgent.mockResolvedValueOnce({
-      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
       takeProcessedWorkspaceResults,
       clearProcessedWorkspaceResults,
       stream: jest.fn(async () => ({
@@ -753,7 +1459,11 @@ describe("agent chat streaming", () => {
 
   it("does not mark maxStepsReached when only a final text step exceeds step count", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
-      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
       stream: jest.fn(async () => ({
         fullStream: createMockFullStream([
           {
@@ -812,9 +1522,310 @@ describe("agent chat streaming", () => {
     }
   }, 30000);
 
+  it("preserves observed stream tool activity when steps omit tool calls", async () => {
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "stream-call-1",
+            },
+          },
+        ]),
+        text: Promise.resolve(""),
+        toolCalls: Promise.resolve([]),
+        steps: Promise.resolve([]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "inspect the README",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-steps-without-tools",
+        isTauri: false,
+        stream: true,
+        maxSteps: 1,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toContain('"toolCallsUsed":1');
+      expect(response.body).toContain('"toolCallId":"stream-call-1"');
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
+  it("does not count duplicate anonymous results from stream and step snapshots", async () => {
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md", encoding: "utf-8" },
+            },
+          },
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md", encoding: "utf-8" },
+            },
+          },
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md", encoding: "utf-8" },
+              result: { status: "completed", content: "README contents" },
+            },
+          },
+        ]),
+        text: Promise.resolve(""),
+        toolCalls: Promise.resolve([]),
+        steps: Promise.resolve([
+          {
+            content: [
+              {
+                type: "tool-result",
+                toolName: "read_file",
+                args: { encoding: "utf-8", filePath: "README.md" },
+                result: { status: "completed", content: "README contents" },
+              },
+            ],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "inspect the README twice",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-duplicate-anonymous-results",
+        isTauri: false,
+        stream: true,
+        maxSteps: 2,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toContain('"toolCallsUsed":2');
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
+  it("reconciles duplicate anonymous pending-call snapshots", async () => {
+    const calls = [
+      { toolName: "read_file", args: { filePath: "README.md" } },
+      { toolName: "read_file", args: { filePath: "README.md" } },
+    ];
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream(
+          calls.map((payload) => ({ type: "tool-call", payload })),
+        ),
+        text: Promise.resolve(""),
+        toolCalls: Promise.resolve(calls),
+        steps: Promise.resolve([]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "inspect the README twice",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-duplicate-anonymous-calls",
+        isTauri: false,
+        stream: true,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toContain('"toolCallsUsed":2');
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
+  it("reconciles a missing-ID step result with one identified stream result", async () => {
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "identified-stream-call",
+            },
+          },
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "identified-stream-call",
+              result: { status: "completed", content: "README contents" },
+            },
+          },
+        ]),
+        text: Promise.resolve(""),
+        toolCalls: Promise.resolve([]),
+        steps: Promise.resolve([
+          {
+            content: [
+              {
+                type: "tool-result",
+                toolName: "read_file",
+                args: { filePath: "README.md" },
+                result: { status: "completed", content: "README contents" },
+              },
+            ],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "inspect the README",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-identified-missing-id",
+        isTauri: false,
+        stream: true,
+      });
+
+      expect(response.status).toBe(200);
+      const donePayload = response.body.split("event: done\n")[1];
+      expect(donePayload).toContain(
+        '"executedToolResults":[{"name":"read_file"',
+      );
+      expect(donePayload).toContain('"toolCallId":"identified-stream-call"');
+      expect(donePayload).not.toContain(
+        '"executedToolResults":[{"name":"read_file"},{',
+      );
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
+  it("reconciles repeated missing-ID result snapshots in stream order", async () => {
+    const args = { filePath: "README.md" };
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "read_file",
+              args,
+              toolCallId: "stream-call-1",
+              result: { status: "completed", content: "first" },
+            },
+          },
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "read_file",
+              args,
+              toolCallId: "stream-call-2",
+              result: { status: "completed", content: "second" },
+            },
+          },
+        ]),
+        text: Promise.resolve(""),
+        toolCalls: Promise.resolve([]),
+        steps: Promise.resolve([
+          {
+            content: [
+              {
+                type: "tool-result",
+                toolName: "read_file",
+                args,
+                result: { status: "completed", content: "first" },
+              },
+              {
+                type: "tool-result",
+                toolName: "read_file",
+                args,
+                result: { status: "completed", content: "second" },
+              },
+            ],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "inspect the README twice",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-repeated-missing-id",
+        isTauri: false,
+        stream: true,
+      });
+
+      expect(response.status).toBe(200);
+      const donePayload = response.body.split("event: done\ndata: ")[1];
+      const payload = JSON.parse(donePayload) as {
+        executedToolResults: Array<{ toolCallId?: string }>;
+      };
+      expect(payload.executedToolResults).toHaveLength(2);
+      expect(
+        payload.executedToolResults.map(({ toolCallId }) => toolCallId),
+      ).toEqual(["stream-call-1", "stream-call-2"]);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
   it("pauses instead of completing when the tool-call budget is exhausted", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
-      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
       stream: jest.fn(async () => ({
         fullStream: createMockFullStream([
           {
@@ -866,9 +1877,119 @@ describe("agent chat streaming", () => {
     }
   }, 30000);
 
+  it("emits a tool_call event per anonymous invocation sharing a signature", async () => {
+    const args = { filePath: "README.md" };
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: { toolName: "read_file", args },
+          },
+          {
+            type: "tool-call",
+            payload: { toolName: "read_file", args },
+          },
+        ]),
+        text: Promise.resolve("Read it twice."),
+        toolCalls: Promise.resolve([]),
+        steps: Promise.resolve([
+          {
+            toolCalls: [{ toolName: "read_file" }, { toolName: "read_file" }],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "read the README twice",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-anonymous-emission",
+        isTauri: false,
+        stream: true,
+      });
+
+      expect(response.status).toBe(200);
+      const toolCallEvents = response.body
+        .split("\n")
+        .filter((line) => line === "event: tool_call");
+      expect(toolCallEvents).toHaveLength(2);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
+  it("reports budget reached when an exact-budget step leaves a pending call", async () => {
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({
+        text: "",
+        steps: [],
+        toolCalls: [],
+      })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "call_1",
+            },
+          },
+        ]),
+        text: Promise.resolve("Reading the file now."),
+        toolCalls: Promise.resolve([]),
+        steps: Promise.resolve([
+          {
+            toolCalls: [{ toolName: "read_file" }],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "read the README",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-exact-budget-pending",
+        isTauri: false,
+        stream: true,
+        maxSteps: 1,
+      });
+
+      expect(response.status).toBe(200);
+      const doneChunk = response.body
+        .split("\n\n")
+        .find((chunk) => chunk.includes("event: done"));
+      const doneDataLine = (doneChunk || "")
+        .split("\n")
+        .find((line) => line.startsWith("data:"));
+      const donePayload = JSON.parse(
+        String(doneDataLine).replace(/^data:\s*/, ""),
+      ) as { maxStepsReached: boolean; lifecycleState: string };
+      expect(donePayload.maxStepsReached).toBe(true);
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
   it("emits tool_suspended events and includes suspendedTools in done payload", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
-      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
       stream: jest.fn(async () => ({
         fullStream: createMockFullStream([
           {
@@ -970,7 +2091,9 @@ describe("agent chat streaming", () => {
       expect(response.body.response).toBe("Which file should I edit?");
       expect(Array.isArray(response.body.suspendedTools)).toBe(true);
       expect(response.body.suspendedTools).toHaveLength(1);
-      expect((response.body.suspendedTools as Array<Record<string, unknown>>)[0]).toMatchObject({
+      expect(
+        (response.body.suspendedTools as Array<Record<string, unknown>>)[0],
+      ).toMatchObject({
         name: "ask_user",
         toolCallId: "tool_call_456",
       });
@@ -1091,7 +2214,9 @@ describe("agent chat streaming", () => {
       expect(messages).toHaveLength(1);
       expect(messages[0]?.role).toBe("user");
 
-      const contentParts = messages[0]?.content as Array<Record<string, unknown>>;
+      const contentParts = messages[0]?.content as Array<
+        Record<string, unknown>
+      >;
       expect(Array.isArray(contentParts)).toBe(true);
       expect(contentParts.some((part) => part.type === "text")).toBe(true);
       expect(contentParts.some((part) => part.type === "image")).toBe(true);
@@ -1111,7 +2236,11 @@ describe("agent chat streaming", () => {
 
   it("emits actionable OpenRouter auth errors in stream mode", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
-      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
       stream: jest.fn(async () => {
         const error = new Error("User not found.");
         (error as Error & { data?: unknown }).data = {

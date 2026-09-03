@@ -13,11 +13,20 @@ export type ExecutedToolResult = {
   toolCallId?: string;
 };
 
+export type ToolExecutionStatus =
+  | "pending"
+  | "in_progress"
+  | "completed"
+  | "failed"
+  | "pending_confirmation"
+  | "unknown";
+
 const TERMINAL_STATUSES = new Set([
   "completed",
   "failed",
   "error",
   "success",
+  "ok",
   "rejected",
 ]);
 
@@ -45,32 +54,175 @@ const stableStringify = (value: unknown): string => {
     .join(",")}}`;
 };
 
-const getResultStatus = (result: unknown): string | null => {
-  if (!result || typeof result !== "object") return null;
-  const direct = (result as { status?: unknown }).status;
-  if (typeof direct === "string") return direct.toLowerCase();
+export const resolveToolExecutionStatus = (
+  result: unknown,
+): ToolExecutionStatus => {
+  if (typeof result === "string") return "completed";
 
-  const nested = (result as { value?: { status?: unknown } }).value?.status;
-  if (typeof nested === "string") return nested.toLowerCase();
+  if (result === null || result === undefined) return "unknown";
+  if (typeof result !== "object") return "completed";
 
-  return null;
+  const direct = result as {
+    status?: unknown;
+    success?: unknown;
+    is_error?: unknown;
+    error?: unknown;
+    value?: {
+      status?: unknown;
+      success?: unknown;
+      is_error?: unknown;
+      error?: unknown;
+    };
+  };
+  const nested = direct.value;
+
+  const directStatus =
+    typeof direct.status === "string" ? direct.status.toLowerCase() : null;
+  const nestedStatus =
+    typeof nested?.status === "string" ? nested.status.toLowerCase() : null;
+  const rawStatus = directStatus ?? nestedStatus;
+  const successFlag = direct.success ?? nested?.success;
+
+  if (typeof successFlag === "boolean") {
+    if (successFlag) return "completed";
+    return "failed";
+  }
+
+  if (rawStatus === "pending_confirmation") return rawStatus;
+  if (rawStatus && ["pending", "queued", "started"].includes(rawStatus))
+    return "pending";
+  if (rawStatus && ["in_progress", "running"].includes(rawStatus))
+    return "in_progress";
+  if (rawStatus && ["completed", "success", "ok"].includes(rawStatus))
+    return "completed";
+  if (rawStatus && ["failed", "error", "rejected"].includes(rawStatus))
+    return "failed";
+
+  const hasErrorFlag = direct.is_error === true || nested?.is_error === true;
+  const hasErrorMessage = Boolean(direct.error || nested?.error);
+
+  if (hasErrorFlag || hasErrorMessage) return "failed";
+
+  return "completed";
+};
+
+const isTerminalResult = (result: unknown): boolean => {
+  return TERMINAL_STATUSES.has(resolveToolExecutionStatus(result));
+};
+
+const isSettledForPendingReconciliation = (result: unknown): boolean => {
+  const status = resolveToolExecutionStatus(result);
+  return status === "pending_confirmation" || TERMINAL_STATUSES.has(status);
 };
 
 const getResultRank = (result: unknown): number => {
-  const status = getResultStatus(result);
-  if (!status) return 1;
+  const status = resolveToolExecutionStatus(result);
+  if (status === "unknown") return 1;
   if (TERMINAL_STATUSES.has(status)) return 3;
   if (IN_PROGRESS_STATUSES.has(status)) return 0;
   return 2;
 };
 
-const buildDedupKey = (name: string, args: ToolArgs, toolCallId?: string): string => {
+const buildDedupKey = (
+  name: string,
+  args: ToolArgs,
+  toolCallId?: string,
+): string => {
   if (toolCallId) return `id:${toolCallId}`;
   return buildSignatureKey(name, args);
 };
 
 const buildSignatureKey = (name: string, args: ToolArgs): string =>
   `sig:${name}:${stableStringify(args)}`;
+
+export const getToolCallSignature = (name: string, args: ToolArgs): string =>
+  buildSignatureKey(name, args);
+
+export const countUniqueToolCalls = (
+  pendingToolCalls: Array<{
+    name: string;
+    args: ToolArgs;
+    toolCallId?: string;
+  }>,
+  executedToolResults: Array<{
+    name: string;
+    args: ToolArgs;
+    toolCallId?: string;
+  }>,
+): number => {
+  const seenIds = new Set<string>();
+  const identifiedCounts = new Map<string, number>();
+  const pendingAnonymousCounts = new Map<string, number>();
+  const executedAnonymousCounts = new Map<
+    string,
+    { terminal: number; inProgress: number; unknown: number }
+  >();
+
+  for (const call of [...pendingToolCalls, ...executedToolResults]) {
+    if (call.toolCallId) {
+      const key = buildDedupKey(call.name, call.args || {}, call.toolCallId);
+      if (seenIds.has(key)) continue;
+      seenIds.add(key);
+      const signatureKey = buildSignatureKey(call.name, call.args || {});
+      identifiedCounts.set(
+        signatureKey,
+        (identifiedCounts.get(signatureKey) || 0) + 1,
+      );
+    }
+  }
+
+  for (const call of pendingToolCalls) {
+    if (call.toolCallId) continue;
+    const signatureKey = buildSignatureKey(call.name, call.args || {});
+    pendingAnonymousCounts.set(
+      signatureKey,
+      (pendingAnonymousCounts.get(signatureKey) || 0) + 1,
+    );
+  }
+
+  for (const result of executedToolResults) {
+    if (result.toolCallId) continue;
+    const signatureKey = buildSignatureKey(result.name, result.args || {});
+    const counts = executedAnonymousCounts.get(signatureKey) || {
+      terminal: 0,
+      inProgress: 0,
+      unknown: 0,
+    };
+    const status = resolveToolExecutionStatus(
+      "result" in result ? result.result : undefined,
+    );
+    if (TERMINAL_STATUSES.has(status)) {
+      counts.terminal += 1;
+    } else if (IN_PROGRESS_STATUSES.has(status)) {
+      counts.inProgress += 1;
+    } else {
+      counts.unknown += 1;
+    }
+    executedAnonymousCounts.set(signatureKey, counts);
+  }
+
+  const signatures = new Set([
+    ...identifiedCounts.keys(),
+    ...pendingAnonymousCounts.keys(),
+    ...executedAnonymousCounts.keys(),
+  ]);
+  return Array.from(signatures).reduce((total, signatureKey) => {
+    const executedAnonymous = executedAnonymousCounts.get(signatureKey);
+    // Identified calls and anonymous pending calls are distinct invocations
+    // even when they share a signature, so they contribute additively.
+    const invocations =
+      (identifiedCounts.get(signatureKey) || 0) +
+      (pendingAnonymousCounts.get(signatureKey) || 0);
+    // Anonymous result snapshots are overlapping evidence of invocations
+    // already counted above, so they only raise the floor.
+    const anonymousResultEvidence = Math.max(
+      executedAnonymous?.terminal || 0,
+      executedAnonymous?.inProgress || 0,
+      executedAnonymous?.unknown || 0,
+    );
+    return total + Math.max(invocations, anonymousResultEvidence);
+  }, 0);
+};
 
 export const normalizeToolLifecycle = (
   pendingToolCalls: PendingToolCall[],
@@ -80,35 +232,112 @@ export const normalizeToolLifecycle = (
   executedToolResults: ExecutedToolResult[];
 } => {
   const executedByKey = new Map<string, ExecutedToolResult>();
+  const anonymousResultKeysBySignature = new Map<string, string[]>();
+  const pendingAnonymousCounts = new Map<string, number>();
+  for (const call of pendingToolCalls) {
+    if (call.toolCallId) continue;
+    const signatureKey = buildSignatureKey(call.name, call.args || {});
+    pendingAnonymousCounts.set(
+      signatureKey,
+      (pendingAnonymousCounts.get(signatureKey) || 0) + 1,
+    );
+  }
 
   for (const item of executedToolResults) {
-    const key = buildDedupKey(item.name, item.args || {}, item.toolCallId);
+    const signatureKey = buildSignatureKey(item.name, item.args || {});
+    const anonymousKeys =
+      anonymousResultKeysBySignature.get(signatureKey) || [];
+    const sameResultKey = anonymousKeys.find((candidateKey) => {
+      const previous = executedByKey.get(candidateKey);
+      return (
+        previous &&
+        stableStringify(previous.result) === stableStringify(item.result)
+      );
+    });
+    const transitionKey = anonymousKeys.find((candidateKey) => {
+      const previous = executedByKey.get(candidateKey);
+      return (
+        previous && getResultRank(item.result) > getResultRank(previous.result)
+      );
+    });
+    const sameRankProgressKey =
+      anonymousKeys.length >= (pendingAnonymousCounts.get(signatureKey) || 0)
+        ? anonymousKeys.find((candidateKey) => {
+            const previous = executedByKey.get(candidateKey);
+            return (
+              previous &&
+              resolveToolExecutionStatus(previous.result) === "in_progress" &&
+              resolveToolExecutionStatus(item.result) === "in_progress"
+            );
+          })
+        : undefined;
+    const key = item.toolCallId
+      ? buildDedupKey(item.name, item.args || {}, item.toolCallId)
+      : sameResultKey ||
+        transitionKey ||
+        sameRankProgressKey ||
+        `${signatureKey}:${anonymousKeys.length}`;
     const previous = executedByKey.get(key);
 
     if (!previous) {
       executedByKey.set(key, item);
+      if (!item.toolCallId) {
+        const keys = anonymousResultKeysBySignature.get(signatureKey) || [];
+        keys.push(key);
+        anonymousResultKeysBySignature.set(signatureKey, keys);
+      }
       continue;
     }
 
     const prevRank = getResultRank(previous.result);
     const nextRank = getResultRank(item.result);
+    const isInProgressUpdate =
+      resolveToolExecutionStatus(previous.result) === "in_progress" &&
+      resolveToolExecutionStatus(item.result) === "in_progress";
 
-    // Prefer terminal states (completed/failed) over in-progress snapshots.
-    if (nextRank >= prevRank) {
+    if (
+      nextRank > prevRank ||
+      isInProgressUpdate ||
+      (nextRank === prevRank &&
+        stableStringify(previous.result) === stableStringify(item.result))
+    ) {
       executedByKey.set(key, item);
     }
   }
 
   const normalizedExecuted = Array.from(executedByKey.values());
-  const executedKeys = new Set(executedByKey.keys());
+  const settledExecutedKeys = new Set(
+    normalizedExecuted
+      .filter((result) => isSettledForPendingReconciliation(result.result))
+      .map((result) => {
+        const key = buildDedupKey(
+          result.name,
+          result.args || {},
+          result.toolCallId,
+        );
+        return key;
+      }),
+  );
 
   const pendingByKey = new Map<string, PendingToolCall>();
-  for (const item of pendingToolCalls) {
+  const settledAnonymousResultsBySignature = new Map<string, number>();
+  for (const result of executedToolResults) {
+    if (
+      !result.toolCallId &&
+      isSettledForPendingReconciliation(result.result)
+    ) {
+      const signatureKey = buildSignatureKey(result.name, result.args || {});
+      settledAnonymousResultsBySignature.set(
+        signatureKey,
+        (settledAnonymousResultsBySignature.get(signatureKey) || 0) + 1,
+      );
+    }
+  }
+
+  for (const [index, item] of pendingToolCalls.entries()) {
     const key = buildDedupKey(item.name, item.args || {}, item.toolCallId);
 
-    // If we already observed a tool-result for this key, don't ask client
-    // to execute it again.
-    if (executedKeys.has(key)) {
+    if (item.toolCallId && settledExecutedKeys.has(key)) {
       continue;
     }
 
@@ -118,15 +347,34 @@ export const normalizeToolLifecycle = (
         !result.toolCallId &&
         buildSignatureKey(result.name, result.args || {}) === signatureKey,
     );
+    const sameSignaturePendingCalls = pendingToolCalls.filter(
+      (pending) =>
+        buildSignatureKey(pending.name, pending.args || {}) === signatureKey,
+    );
+    const hasSettledMatch = matchingResultWithoutId.some((result) =>
+      isSettledForPendingReconciliation(result.result),
+    );
 
-    // Some provider stream adapters omit the ID on a tool-result even when the
-    // matching tool-call has one. Match only a single unambiguous result so
-    // separate, repeated calls with their own IDs remain distinct.
-    if (item.toolCallId && matchingResultWithoutId.length === 1) {
-      continue;
+    if (hasSettledMatch) {
+      const remainingSettledResults =
+        settledAnonymousResultsBySignature.get(signatureKey) || 0;
+      if (remainingSettledResults > 0) {
+        settledAnonymousResultsBySignature.set(
+          signatureKey,
+          remainingSettledResults - 1,
+        );
+        continue;
+      }
     }
 
-    pendingByKey.set(key, item);
+    const preserveAnonymousMultiplicity =
+      !item.toolCallId && sameSignaturePendingCalls.length > 1;
+    const pendingKey = preserveAnonymousMultiplicity
+      ? `${signatureKey}:${index}`
+      : item.toolCallId || sameSignaturePendingCalls.length === 1
+        ? key
+        : signatureKey;
+    pendingByKey.set(pendingKey, item);
   }
 
   return {
