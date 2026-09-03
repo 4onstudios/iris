@@ -2648,7 +2648,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           ((hasStreamPendingToolCalls &&
             (hasStreamBudgetOverflow ||
               toolCallBudget.stopReason === "repeated_call" ||
-              (streamToolCallsUsed >= maxToolCalls && !hasStreamResultSnapshots))) ||
+              (streamToolCallsUsed >= maxToolCalls &&
+                (!hasStreamResultSnapshots || !streamLastStepHadToolCalls)))) ||
             (hasStreamTerminalToolResults &&
               streamEndedWithoutFinalText &&
               !hasStreamPendingToolCalls));
@@ -3521,9 +3522,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       toolCallsUsed > maxToolCalls || toolCallBudget.stopReason === "repeated_call";
     if (
       pendingConfirmations.length === 0 &&
-      ((hasPendingToolCalls &&
-        (budgetOverLimitOrRepeated ||
-          (budgetLimitReached && !hasExecutedToolSnapshots))) ||
+      ((hasPendingToolCalls && budgetLimitReached) ||
         (hasTerminalExecutedToolResults && endedWithoutFinalText && !hasPendingToolCalls)))
     {
       const synthesisStopReason = budgetLimitReached

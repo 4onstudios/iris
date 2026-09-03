@@ -125,13 +125,30 @@ export const countUniqueToolCalls = (
   pendingToolCalls: Array<{ name: string; args: ToolArgs; toolCallId?: string }>,
   executedToolResults: Array<{ name: string; args: ToolArgs; toolCallId?: string }>,
 ): number => {
-  const seen = new Set<string>();
+  const seenIds = new Set<string>();
+  const seenAnonymous = new Set<string>();
 
-  for (const call of [...pendingToolCalls, ...executedToolResults]) {
-    seen.add(buildDedupKey(call.name, call.args || {}, call.toolCallId));
+  let count = 0;
+  const calls = [...pendingToolCalls, ...executedToolResults];
+
+  for (const [index, call] of calls.entries()) {
+    if (call.toolCallId) {
+      const key = buildDedupKey(call.name, call.args || {}, call.toolCallId);
+      if (!seenIds.has(key)) {
+        seenIds.add(key);
+        count += 1;
+      }
+      continue;
+    }
+
+    const anonymousKey = `${buildSignatureKey(call.name, call.args || {})}:${index}`;
+    if (!seenAnonymous.has(anonymousKey)) {
+      seenAnonymous.add(anonymousKey);
+      count += 1;
+    }
   }
 
-  return seen.size;
+  return count;
 };
 
 export const normalizeToolLifecycle = (
