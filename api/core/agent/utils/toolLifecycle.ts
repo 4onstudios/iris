@@ -250,7 +250,7 @@ export const normalizeToolLifecycle = (
 
   const pendingByKey = new Map<string, PendingToolCall>();
   const settledAnonymousResultsBySignature = new Map<string, number>();
-  for (const result of normalizedExecuted) {
+  for (const result of executedToolResults) {
     if (
       !result.toolCallId &&
       isSettledForPendingReconciliation(result.result)

@@ -395,6 +395,23 @@ describe("normalizeToolLifecycle", () => {
     expect(normalized.executedToolResults).toHaveLength(1);
   });
 
+  it("consumes all matching pending calls using original anonymous result multiplicity", () => {
+    const call: PendingToolCall = {
+      name: "readFile",
+      args: { filePath: "src/index.ts" },
+    };
+    const normalized = normalizeToolLifecycle(
+      [call, call],
+      [
+        { ...call, result: { status: "completed", content: "first" } },
+        { ...call, result: { status: "completed", content: "second" } },
+      ],
+    );
+
+    expect(normalized.pendingToolCalls).toEqual([]);
+    expect(normalized.executedToolResults).toHaveLength(1);
+  });
+
   it("dedupes pending calls by signature when toolCallId is missing", () => {
     const pending: PendingToolCall[] = [
       {
