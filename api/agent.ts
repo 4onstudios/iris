@@ -3337,16 +3337,13 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             status: resolveToolExecutionStatus(toolResult.result),
           }));
 
-        cumulativeToolCallsUsed = Math.max(
-          cumulativeToolCallsUsed,
-          toolCallBudget.admitted,
-          admittedBeforeReflection === toolCallBudget.admitted
-            ? countUniqueToolCalls(
-                autoFixNormalizedToolCalls,
-                autoFixNormalizedExecutedResults,
-              )
-            : 0,
+        const reflectionToolCallsUsed = countUniqueToolCalls(
+          autoFixNormalizedToolCalls,
+          autoFixNormalizedExecutedResults,
         );
+        const admissionDelta = toolCallBudget.admitted - admittedBeforeReflection;
+        cumulativeToolCallsUsed +=
+          admissionDelta > 0 ? admissionDelta : reflectionToolCallsUsed;
 
         const uniqueAutoFixThoughtSteps = Array.from(
           new Set(
