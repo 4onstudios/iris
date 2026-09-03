@@ -36,6 +36,7 @@ import {
 import { executeCommand } from "./core/agent/tools/executeCommand";
 import {
   countUniqueToolCalls,
+  getToolCallSignature,
   normalizeToolLifecycle,
   resolveToolExecutionStatus,
   type PendingToolCall,
@@ -519,10 +520,7 @@ const reconcileProcessedToolResults = (
   const streamedCallIds = new Set(
     streamed.map((entry) => entry.toolCallId).filter(Boolean),
   );
-  const matchedAnonymousStreamedIndexes = new Set<number>();
-
-  const getAnonymousSignature = (entry: ExecutedToolResult): string =>
-    `${entry.name}:${JSON.stringify(entry.args || {})}`;
+  const claimedStreamedIndexes = new Set<number>();
 
   for (const entry of processed) {
     if (entry.toolCallId) {
@@ -532,21 +530,34 @@ const reconcileProcessedToolResults = (
       continue;
     }
 
-    const matchingStreamedIndex = streamed.findIndex(
-      (streamedEntry, index) =>
-        !streamedEntry.toolCallId &&
-        !matchedAnonymousStreamedIndexes.has(index) &&
-        getAnonymousSignature(streamedEntry) === getAnonymousSignature(entry),
+    const matchingStreamedIndexes = streamed.flatMap((streamedEntry, index) =>
+      !claimedStreamedIndexes.has(index) &&
+      getToolCallSignature(streamedEntry.name, streamedEntry.args || {}) ===
+        getToolCallSignature(entry.name, entry.args || {})
+        ? [index]
+        : [],
     );
+    const identifiedMatches = matchingStreamedIndexes.filter(
+      (index) => streamed[index].toolCallId,
+    );
+    const matchingStreamedIndex =
+      matchingStreamedIndexes.length === 1 ||
+      (identifiedMatches.length === 0 && matchingStreamedIndexes.length > 0)
+        ? matchingStreamedIndexes[0]
+        : -1;
 
     if (matchingStreamedIndex === -1) {
       merged.push(entry);
       continue;
     }
 
-    matchedAnonymousStreamedIndexes.add(matchingStreamedIndex);
+    claimedStreamedIndexes.add(matchingStreamedIndex);
     const mergedIndex = matchingStreamedIndex;
-    merged[mergedIndex] = { ...merged[mergedIndex], ...entry };
+    merged[mergedIndex] = {
+      ...merged[mergedIndex],
+      ...entry,
+      toolCallId: entry.toolCallId ?? merged[mergedIndex].toolCallId,
+    };
   }
 
   return merged;
@@ -2805,7 +2816,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
               status: resolveToolExecutionStatus(toolResult.result),
             }));
           const normalizedStreamToolCallsUsed = countUniqueToolCalls(
-            normalizedStreamToolCalls,
+            streamInputToolCalls,
             normalizedStreamExecutedResults,
           );
           const streamToolCallsUsed =

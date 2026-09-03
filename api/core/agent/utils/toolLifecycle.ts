@@ -135,6 +135,9 @@ const buildDedupKey = (
 const buildSignatureKey = (name: string, args: ToolArgs): string =>
   `sig:${name}:${stableStringify(args)}`;
 
+export const getToolCallSignature = (name: string, args: ToolArgs): string =>
+  buildSignatureKey(name, args);
+
 export const countUniqueToolCalls = (
   pendingToolCalls: Array<{
     name: string;

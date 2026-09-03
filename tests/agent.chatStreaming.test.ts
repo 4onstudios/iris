@@ -450,7 +450,7 @@ describe("agent chat streaming", () => {
             type: "tool-call",
             payload: {
               toolName: "read_file",
-              args: { filePath: "README.md" },
+              args: { filePath: "README.md", encoding: "utf-8" },
               toolCallId: "tool_1",
             },
           },
@@ -458,7 +458,7 @@ describe("agent chat streaming", () => {
             type: "tool-result",
             payload: {
               toolName: "read_file",
-              args: { filePath: "README.md" },
+              args: { filePath: "README.md", encoding: "utf-8" },
               toolCallId: "tool_1",
               result: { status: "ok", content: "README contents" },
             },
@@ -562,7 +562,7 @@ describe("agent chat streaming", () => {
             type: "tool-call",
             payload: {
               toolName: "read_file",
-              args: { filePath: "README.md" },
+              args: { filePath: "README.md", encoding: "utf-8" },
               toolCallId: "pending_1",
             },
           },
@@ -571,7 +571,7 @@ describe("agent chat streaming", () => {
         toolCalls: Promise.resolve([
           {
             toolName: "read_file",
-            args: { filePath: "README.md" },
+            args: { filePath: "README.md", encoding: "utf-8" },
             toolCallId: "pending_1",
           },
         ]),
@@ -1425,14 +1425,76 @@ describe("agent chat streaming", () => {
             type: "tool-call",
             payload: {
               toolName: "read_file",
-              args: { filePath: "README.md" },
+              args: { filePath: "README.md", encoding: "utf-8" },
             },
           },
           {
             type: "tool-call",
             payload: {
               toolName: "read_file",
+              args: { filePath: "README.md", encoding: "utf-8" },
+            },
+          },
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md", encoding: "utf-8" },
+              result: { status: "completed", content: "README contents" },
+            },
+          },
+        ]),
+        text: Promise.resolve(""),
+        toolCalls: Promise.resolve([]),
+        steps: Promise.resolve([
+          {
+            content: [
+              {
+                type: "tool-result",
+                toolName: "read_file",
+                args: { encoding: "utf-8", filePath: "README.md" },
+                result: { status: "completed", content: "README contents" },
+              },
+            ],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "inspect the README twice",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-duplicate-anonymous-results",
+        isTauri: false,
+        stream: true,
+        maxSteps: 2,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toContain('"toolCallsUsed":2');
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
+  it("reconciles a missing-ID step result with one identified stream result", async () => {
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
               args: { filePath: "README.md" },
+              toolCallId: "identified-stream-call",
             },
           },
           {
@@ -1440,6 +1502,7 @@ describe("agent chat streaming", () => {
             payload: {
               toolName: "read_file",
               args: { filePath: "README.md" },
+              toolCallId: "identified-stream-call",
               result: { status: "completed", content: "README contents" },
             },
           },
@@ -1465,16 +1528,22 @@ describe("agent chat streaming", () => {
 
     try {
       const response = await postStreaming(baseUrl, "/api/agent/chat", {
-        message: "inspect the README twice",
+        message: "inspect the README",
         modelId: "gpt-4o-mini",
-        workspaceRoot: "/tmp/stream-duplicate-anonymous-results",
+        workspaceRoot: "/tmp/stream-identified-missing-id",
         isTauri: false,
         stream: true,
-        maxSteps: 2,
       });
 
       expect(response.status).toBe(200);
-      expect(response.body).toContain('"toolCalls":[{"name":"read_file"');
+      const donePayload = response.body.split("event: done\n")[1];
+      expect(donePayload).toContain(
+        '"executedToolResults":[{"name":"read_file"',
+      );
+      expect(donePayload).toContain('"toolCallId":"identified-stream-call"');
+      expect(donePayload).not.toContain(
+        '"executedToolResults":[{"name":"read_file"},{',
+      );
     } finally {
       await stopServer(server);
     }
