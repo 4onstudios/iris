@@ -537,14 +537,9 @@ const reconcileProcessedToolResults = (
         ? [index]
         : [],
     );
-    const identifiedMatches = matchingStreamedIndexes.filter(
-      (index) => streamed[index].toolCallId,
-    );
-    const matchingStreamedIndex =
-      matchingStreamedIndexes.length === 1 ||
-      (identifiedMatches.length === 0 && matchingStreamedIndexes.length > 0)
-        ? matchingStreamedIndexes[0]
-        : -1;
+    // Stream and step snapshots preserve invocation order, so consume identical
+    // ID-less snapshots in that order to retain repeated-call multiplicity.
+    const matchingStreamedIndex = matchingStreamedIndexes[0] ?? -1;
 
     if (matchingStreamedIndex === -1) {
       merged.push(entry);
@@ -558,6 +553,42 @@ const reconcileProcessedToolResults = (
       ...entry,
       toolCallId: entry.toolCallId ?? merged[mergedIndex].toolCallId,
     };
+  }
+
+  return merged;
+};
+
+const reconcilePendingToolCallSnapshots = (
+  streamed: PendingToolCall[],
+  finalSnapshot: PendingToolCall[],
+): PendingToolCall[] => {
+  const merged = [...streamed];
+  const claimedStreamedIndexes = new Set<number>();
+  const streamedCallIds = new Set(
+    streamed.map((entry) => entry.toolCallId).filter(Boolean),
+  );
+
+  for (const entry of finalSnapshot) {
+    if (entry.toolCallId) {
+      if (!streamedCallIds.has(entry.toolCallId)) {
+        merged.push(entry);
+      }
+      continue;
+    }
+
+    const matchingStreamedIndex = streamed.findIndex(
+      (streamedEntry, index) =>
+        !claimedStreamedIndexes.has(index) &&
+        getToolCallSignature(streamedEntry.name, streamedEntry.args || {}) ===
+          getToolCallSignature(entry.name, entry.args || {}),
+    );
+
+    if (matchingStreamedIndex === -1) {
+      merged.push(entry);
+      continue;
+    }
+
+    claimedStreamedIndexes.add(matchingStreamedIndex);
   }
 
   return merged;
@@ -2780,10 +2811,10 @@ _You have discovered the following in earlier interactions. Use this to avoid re
                 : [],
             ),
           });
-          const streamInputToolCalls = [
-            ...streamedPendingToolCalls,
-            ...mappedToolCalls,
-          ];
+          const streamInputToolCalls = reconcilePendingToolCallSnapshots(
+            streamedPendingToolCalls,
+            mappedToolCalls,
+          );
           console.log("DEBUG_STREAM_LIFECYCLE_INPUT", {
             streamedPendingCount: streamInputToolCalls.length,
             streamedPendingToolNames: streamInputToolCalls.map(
@@ -3649,8 +3680,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             );
 
           const reflectionToolCallsUsed = countUniqueToolCalls(
-            autoFixNormalizedToolCalls,
-            autoFixNormalizedExecutedResults,
+            autoFixToolCalls,
+            autoFixExecutedToolResults,
           );
           const admissionDelta =
             toolCallBudget.admitted - admittedBeforeReflection;

@@ -1480,6 +1480,45 @@ describe("agent chat streaming", () => {
     }
   }, 30000);
 
+  it("reconciles duplicate anonymous pending-call snapshots", async () => {
+    const calls = [
+      { toolName: "read_file", args: { filePath: "README.md" } },
+      { toolName: "read_file", args: { filePath: "README.md" } },
+    ];
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream(
+          calls.map((payload) => ({ type: "tool-call", payload })),
+        ),
+        text: Promise.resolve(""),
+        toolCalls: Promise.resolve(calls),
+        steps: Promise.resolve([]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "inspect the README twice",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-duplicate-anonymous-calls",
+        isTauri: false,
+        stream: true,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toContain('"toolCallsUsed":2');
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
   it("reconciles a missing-ID step result with one identified stream result", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
       generate: jest.fn(async () => ({
@@ -1544,6 +1583,83 @@ describe("agent chat streaming", () => {
       expect(donePayload).not.toContain(
         '"executedToolResults":[{"name":"read_file"},{',
       );
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
+  it("reconciles repeated missing-ID result snapshots in stream order", async () => {
+    const args = { filePath: "README.md" };
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "read_file",
+              args,
+              toolCallId: "stream-call-1",
+              result: { status: "completed", content: "first" },
+            },
+          },
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "read_file",
+              args,
+              toolCallId: "stream-call-2",
+              result: { status: "completed", content: "second" },
+            },
+          },
+        ]),
+        text: Promise.resolve(""),
+        toolCalls: Promise.resolve([]),
+        steps: Promise.resolve([
+          {
+            content: [
+              {
+                type: "tool-result",
+                toolName: "read_file",
+                args,
+                result: { status: "completed", content: "first" },
+              },
+              {
+                type: "tool-result",
+                toolName: "read_file",
+                args,
+                result: { status: "completed", content: "second" },
+              },
+            ],
+          },
+        ]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "inspect the README twice",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-repeated-missing-id",
+        isTauri: false,
+        stream: true,
+      });
+
+      expect(response.status).toBe(200);
+      const donePayload = response.body.split("event: done\ndata: ")[1];
+      const payload = JSON.parse(donePayload) as {
+        executedToolResults: Array<{ toolCallId?: string }>;
+      };
+      expect(payload.executedToolResults).toHaveLength(2);
+      expect(
+        payload.executedToolResults.map(({ toolCallId }) => toolCallId),
+      ).toEqual(["stream-call-1", "stream-call-2"]);
     } finally {
       await stopServer(server);
     }
