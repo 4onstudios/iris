@@ -233,13 +233,16 @@ export const normalizeToolLifecycle = (
 } => {
   const executedByKey = new Map<string, ExecutedToolResult>();
   const anonymousResultKeysBySignature = new Map<string, string[]>();
-  const pendingAnonymousCounts = new Map<string, number>();
+  // Include identified pending calls when establishing cardinality: an
+  // anonymous (missing-ID) executed result can settle an identified pending
+  // call (see the pending-reconciliation pass below), so an identified
+  // pending call also represents a known invocation slot for its signature.
+  const pendingSignatureCounts = new Map<string, number>();
   for (const call of pendingToolCalls) {
-    if (call.toolCallId) continue;
     const signatureKey = buildSignatureKey(call.name, call.args || {});
-    pendingAnonymousCounts.set(
+    pendingSignatureCounts.set(
       signatureKey,
-      (pendingAnonymousCounts.get(signatureKey) || 0) + 1,
+      (pendingSignatureCounts.get(signatureKey) || 0) + 1,
     );
   }
 
@@ -247,16 +250,16 @@ export const normalizeToolLifecycle = (
     const signatureKey = buildSignatureKey(item.name, item.args || {});
     const anonymousKeys =
       anonymousResultKeysBySignature.get(signatureKey) || [];
-    const pendingCount = pendingAnonymousCounts.get(signatureKey) || 0;
+    const pendingCount = pendingSignatureCounts.get(signatureKey) || 0;
     // Prefer completing an outstanding lower-rank result (transitionKey) before
     // collapsing into an identical terminal snapshot (sameResultKey). Only
     // treat an identical payload as a duplicate once we already have at least
-    // as many results as known pending invocations for this signature. A
-    // pendingCount of 0 means there is no established invocation cardinality
-    // for anonymous calls (e.g. only executed results, no pending calls), so
-    // these same-rank collapsing rules must not apply — otherwise distinct
-    // anonymous results with the same signature would be merged as if they
-    // were snapshots of a single invocation.
+    // as many results as known pending invocations (identified or anonymous)
+    // for this signature. A pendingCount of 0 means there is no established
+    // invocation cardinality for anonymous calls (e.g. only executed results,
+    // no pending calls at all), so these same-rank collapsing rules must not
+    // apply — otherwise distinct anonymous results with the same signature
+    // would be merged as if they were snapshots of a single invocation.
     const hasEstablishedCardinality =
       pendingCount > 0 && anonymousKeys.length >= pendingCount;
     const transitionKey = anonymousKeys.find((candidateKey) => {

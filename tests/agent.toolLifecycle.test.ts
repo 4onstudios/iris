@@ -585,4 +585,35 @@ describe("normalizeToolLifecycle", () => {
       { status: "completed", content: "second" },
     ]);
   });
+
+  it("replaces a corrected anonymous terminal result settling an identified pending call", () => {
+    const normalized = normalizeToolLifecycle(
+      [
+        {
+          name: "readFile",
+          args: { filePath: "src/index.ts" },
+          toolCallId: "identified-call",
+        },
+      ],
+      [
+        {
+          name: "readFile",
+          args: { filePath: "src/index.ts" },
+          result: { status: "failed", error: "temporary failure" },
+        },
+        {
+          name: "readFile",
+          args: { filePath: "src/index.ts" },
+          result: { status: "completed", content: "hello" },
+        },
+      ],
+    );
+
+    expect(normalized.pendingToolCalls).toEqual([]);
+    expect(normalized.executedToolResults).toHaveLength(1);
+    expect(normalized.executedToolResults[0].result).toEqual({
+      status: "completed",
+      content: "hello",
+    });
+  });
 });
