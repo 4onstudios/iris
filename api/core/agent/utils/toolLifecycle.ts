@@ -251,46 +251,50 @@ export const normalizeToolLifecycle = (
     // Prefer completing an outstanding lower-rank result (transitionKey) before
     // collapsing into an identical terminal snapshot (sameResultKey). Only
     // treat an identical payload as a duplicate once we already have at least
-    // as many results as known pending invocations for this signature.
+    // as many results as known pending invocations for this signature. A
+    // pendingCount of 0 means there is no established invocation cardinality
+    // for anonymous calls (e.g. only executed results, no pending calls), so
+    // these same-rank collapsing rules must not apply — otherwise distinct
+    // anonymous results with the same signature would be merged as if they
+    // were snapshots of a single invocation.
+    const hasEstablishedCardinality =
+      pendingCount > 0 && anonymousKeys.length >= pendingCount;
     const transitionKey = anonymousKeys.find((candidateKey) => {
       const previous = executedByKey.get(candidateKey);
       return (
         previous && getResultRank(item.result) > getResultRank(previous.result)
       );
     });
-    const sameResultKey =
-      anonymousKeys.length >= pendingCount
-        ? anonymousKeys.find((candidateKey) => {
-            const previous = executedByKey.get(candidateKey);
-            return (
-              previous &&
-              stableStringify(previous.result) === stableStringify(item.result)
-            );
-          })
-        : undefined;
-    const sameRankProgressKey =
-      anonymousKeys.length >= pendingCount
-        ? anonymousKeys.find((candidateKey) => {
-            const previous = executedByKey.get(candidateKey);
-            return (
-              previous &&
-              resolveToolExecutionStatus(previous.result) === "in_progress" &&
-              resolveToolExecutionStatus(item.result) === "in_progress"
-            );
-          })
-        : undefined;
-    const sameRankTerminalKey =
-      anonymousKeys.length >= pendingCount
-        ? anonymousKeys.find((candidateKey) => {
-            const previous = executedByKey.get(candidateKey);
-            return (
-              previous &&
-              isTerminalResult(previous.result) &&
-              isTerminalResult(item.result) &&
-              getResultRank(item.result) === getResultRank(previous.result)
-            );
-          })
-        : undefined;
+    const sameResultKey = hasEstablishedCardinality
+      ? anonymousKeys.find((candidateKey) => {
+          const previous = executedByKey.get(candidateKey);
+          return (
+            previous &&
+            stableStringify(previous.result) === stableStringify(item.result)
+          );
+        })
+      : undefined;
+    const sameRankProgressKey = hasEstablishedCardinality
+      ? anonymousKeys.find((candidateKey) => {
+          const previous = executedByKey.get(candidateKey);
+          return (
+            previous &&
+            resolveToolExecutionStatus(previous.result) === "in_progress" &&
+            resolveToolExecutionStatus(item.result) === "in_progress"
+          );
+        })
+      : undefined;
+    const sameRankTerminalKey = hasEstablishedCardinality
+      ? anonymousKeys.find((candidateKey) => {
+          const previous = executedByKey.get(candidateKey);
+          return (
+            previous &&
+            isTerminalResult(previous.result) &&
+            isTerminalResult(item.result) &&
+            getResultRank(item.result) === getResultRank(previous.result)
+          );
+        })
+      : undefined;
     const key = item.toolCallId
       ? buildDedupKey(item.name, item.args || {}, item.toolCallId)
       : transitionKey ||

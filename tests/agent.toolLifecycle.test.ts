@@ -563,4 +563,26 @@ describe("normalizeToolLifecycle", () => {
       content: "hello",
     });
   });
+
+  it("preserves distinct anonymous terminal results when there are no pending calls", () => {
+    const call: PendingToolCall = {
+      name: "readFile",
+      args: { filePath: "src/index.ts" },
+    };
+    const normalized = normalizeToolLifecycle(
+      [],
+      [
+        { ...call, result: { status: "completed", content: "first" } },
+        { ...call, result: { status: "completed", content: "second" } },
+      ],
+    );
+
+    expect(normalized.executedToolResults).toHaveLength(2);
+    expect(
+      normalized.executedToolResults.map((result) => result.result),
+    ).toEqual([
+      { status: "completed", content: "first" },
+      { status: "completed", content: "second" },
+    ]);
+  });
 });
