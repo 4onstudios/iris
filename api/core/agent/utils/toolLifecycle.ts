@@ -247,21 +247,29 @@ export const normalizeToolLifecycle = (
     const signatureKey = buildSignatureKey(item.name, item.args || {});
     const anonymousKeys =
       anonymousResultKeysBySignature.get(signatureKey) || [];
-    const sameResultKey = anonymousKeys.find((candidateKey) => {
-      const previous = executedByKey.get(candidateKey);
-      return (
-        previous &&
-        stableStringify(previous.result) === stableStringify(item.result)
-      );
-    });
+    const pendingCount = pendingAnonymousCounts.get(signatureKey) || 0;
+    // Prefer completing an outstanding lower-rank result (transitionKey) before
+    // collapsing into an identical terminal snapshot (sameResultKey). Only
+    // treat an identical payload as a duplicate once we already have at least
+    // as many results as known pending invocations for this signature.
     const transitionKey = anonymousKeys.find((candidateKey) => {
       const previous = executedByKey.get(candidateKey);
       return (
         previous && getResultRank(item.result) > getResultRank(previous.result)
       );
     });
+    const sameResultKey =
+      anonymousKeys.length >= pendingCount
+        ? anonymousKeys.find((candidateKey) => {
+            const previous = executedByKey.get(candidateKey);
+            return (
+              previous &&
+              stableStringify(previous.result) === stableStringify(item.result)
+            );
+          })
+        : undefined;
     const sameRankProgressKey =
-      anonymousKeys.length >= (pendingAnonymousCounts.get(signatureKey) || 0)
+      anonymousKeys.length >= pendingCount
         ? anonymousKeys.find((candidateKey) => {
             const previous = executedByKey.get(candidateKey);
             return (
@@ -273,8 +281,8 @@ export const normalizeToolLifecycle = (
         : undefined;
     const key = item.toolCallId
       ? buildDedupKey(item.name, item.args || {}, item.toolCallId)
-      : sameResultKey ||
-        transitionKey ||
+      : transitionKey ||
+        sameResultKey ||
         sameRankProgressKey ||
         `${signatureKey}:${anonymousKeys.length}`;
     const previous = executedByKey.get(key);
@@ -295,12 +303,12 @@ export const normalizeToolLifecycle = (
       resolveToolExecutionStatus(previous.result) === "in_progress" &&
       resolveToolExecutionStatus(item.result) === "in_progress";
 
-    if (
-      nextRank > prevRank ||
-      isInProgressUpdate ||
-      (nextRank === prevRank &&
-        stableStringify(previous.result) === stableStringify(item.result))
-    ) {
+    // Once two results share this key, they are already confirmed to be the
+    // same invocation (via toolCallId, or via transitionKey/sameResultKey/
+    // sameRankProgressKey for anonymous calls). So an equal-rank update should
+    // always replace the prior snapshot with the latest one, even when the
+    // payloads differ (e.g. a corrected failed -> completed status).
+    if (nextRank >= prevRank || isInProgressUpdate) {
       executedByKey.set(key, item);
     }
   }
@@ -321,7 +329,7 @@ export const normalizeToolLifecycle = (
 
   const pendingByKey = new Map<string, PendingToolCall>();
   const settledAnonymousResultsBySignature = new Map<string, number>();
-  for (const result of executedToolResults) {
+  for (const result of normalizedExecuted) {
     if (
       !result.toolCallId &&
       isSettledForPendingReconciliation(result.result)
