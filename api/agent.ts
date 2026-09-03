@@ -3520,12 +3520,14 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       toolCallsUsed >= maxToolCalls || toolCallBudget.stopReason === "repeated_call";
     const budgetOverLimitOrRepeated =
       toolCallsUsed > maxToolCalls || toolCallBudget.stopReason === "repeated_call";
-    if (
+    const shouldSynthesizeAfterCompletedToolWork =
       pendingConfirmations.length === 0 &&
-      ((hasPendingToolCalls && budgetLimitReached) ||
-        (hasTerminalExecutedToolResults && endedWithoutFinalText && !hasPendingToolCalls)))
-    {
-      const synthesisStopReason = budgetLimitReached
+      ((hasPendingToolCalls &&
+        (budgetOverLimitOrRepeated ||
+          (toolCallsUsed >= maxToolCalls && !hasExecutedToolSnapshots))) ||
+        (hasTerminalExecutedToolResults && endedWithoutFinalText && !hasPendingToolCalls));
+    if (shouldSynthesizeAfterCompletedToolWork) {
+      const synthesisStopReason = budgetOverLimitOrRepeated || toolCallsUsed >= maxToolCalls
         ? (toolCallBudget.stopReason ?? "limit")
         : "empty_final_response";
       const synthesisResult = await generateBackendOnlySynthesis(
