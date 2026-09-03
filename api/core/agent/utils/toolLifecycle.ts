@@ -57,16 +57,7 @@ const stableStringify = (value: unknown): string => {
 export const resolveToolExecutionStatus = (
   result: unknown,
 ): ToolExecutionStatus => {
-  if (typeof result === "string") {
-    const normalized = result.trim().toLowerCase();
-    if (!normalized) return "completed";
-    if (normalized === "pending_confirmation") return normalized;
-    if (["pending", "queued", "started"].includes(normalized)) return "pending";
-    if (["in_progress", "running"].includes(normalized)) return "in_progress";
-    if (["completed", "success", "ok"].includes(normalized)) return "completed";
-    if (["failed", "error", "rejected"].includes(normalized)) return "failed";
-    return "completed";
-  }
+  if (typeof result === "string") return "completed";
 
   if (!result || typeof result !== "object") return "completed";
 

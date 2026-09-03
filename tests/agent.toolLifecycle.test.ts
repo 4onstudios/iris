@@ -174,7 +174,7 @@ describe("normalizeToolLifecycle", () => {
     expect(normalized.executedToolResults).toHaveLength(2);
   });
 
-  it("defaults opaque string results to terminal while preserving explicit in-progress values", () => {
+  it("treats raw string results as completed payloads", () => {
     const normalized = normalizeToolLifecycle(
       [
         {
@@ -185,7 +185,7 @@ describe("normalizeToolLifecycle", () => {
         {
           name: "listFiles",
           args: { path: "src" },
-          toolCallId: "tool-pending-string",
+          toolCallId: "tool-reserved-string",
         },
       ],
       [
@@ -198,21 +198,29 @@ describe("normalizeToolLifecycle", () => {
         {
           name: "listFiles",
           args: { path: "src" },
-          toolCallId: "tool-pending-string",
-          result: "in_progress",
+          toolCallId: "tool-reserved-string",
+          result: "error",
         },
       ],
     );
 
-    expect(normalized.pendingToolCalls).toHaveLength(1);
-    expect(normalized.pendingToolCalls[0]).toEqual({
-      name: "listFiles",
-      args: { path: "src" },
-      toolCallId: "tool-pending-string",
-    });
+    expect(normalized.pendingToolCalls).toHaveLength(0);
     expect(normalized.executedToolResults).toHaveLength(2);
-    expect(resolveToolExecutionStatus("opaque output")).toBe("completed");
-    expect(resolveToolExecutionStatus("in_progress")).toBe("in_progress");
+    for (const payload of [
+      "opaque output",
+      "in_progress",
+      "error",
+      "pending_confirmation",
+    ]) {
+      expect(resolveToolExecutionStatus(payload)).toBe("completed");
+    }
+    expect(resolveToolExecutionStatus({ status: "in_progress" })).toBe(
+      "in_progress",
+    );
+    expect(resolveToolExecutionStatus({ status: "failed" })).toBe("failed");
+    expect(resolveToolExecutionStatus({ status: "pending_confirmation" })).toBe(
+      "pending_confirmation",
+    );
   });
 
   it("treats a successful background-task launch as terminal even when status is in_progress", () => {
