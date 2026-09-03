@@ -542,4 +542,25 @@ describe("normalizeToolLifecycle", () => {
       output: "20%",
     });
   });
+
+  it("replaces a corrected anonymous terminal result after allocating its pending slot", () => {
+    const call: PendingToolCall = {
+      name: "readFile",
+      args: { filePath: "src/index.ts" },
+    };
+    const normalized = normalizeToolLifecycle(
+      [call],
+      [
+        { ...call, result: { status: "failed", error: "temporary failure" } },
+        { ...call, result: { status: "completed", content: "hello" } },
+      ],
+    );
+
+    expect(normalized.pendingToolCalls).toEqual([]);
+    expect(normalized.executedToolResults).toHaveLength(1);
+    expect(normalized.executedToolResults[0].result).toEqual({
+      status: "completed",
+      content: "hello",
+    });
+  });
 });

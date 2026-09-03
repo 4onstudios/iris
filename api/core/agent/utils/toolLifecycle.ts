@@ -279,11 +279,24 @@ export const normalizeToolLifecycle = (
             );
           })
         : undefined;
+    const sameRankTerminalKey =
+      anonymousKeys.length >= pendingCount
+        ? anonymousKeys.find((candidateKey) => {
+            const previous = executedByKey.get(candidateKey);
+            return (
+              previous &&
+              isTerminalResult(previous.result) &&
+              isTerminalResult(item.result) &&
+              getResultRank(item.result) === getResultRank(previous.result)
+            );
+          })
+        : undefined;
     const key = item.toolCallId
       ? buildDedupKey(item.name, item.args || {}, item.toolCallId)
       : transitionKey ||
         sameResultKey ||
         sameRankProgressKey ||
+        sameRankTerminalKey ||
         `${signatureKey}:${anonymousKeys.length}`;
     const previous = executedByKey.get(key);
 
@@ -305,9 +318,9 @@ export const normalizeToolLifecycle = (
 
     // Once two results share this key, they are already confirmed to be the
     // same invocation (via toolCallId, or via transitionKey/sameResultKey/
-    // sameRankProgressKey for anonymous calls). So an equal-rank update should
-    // always replace the prior snapshot with the latest one, even when the
-    // payloads differ (e.g. a corrected failed -> completed status).
+    // sameRankProgressKey/sameRankTerminalKey for anonymous calls). So an
+    // equal-rank update should always replace the prior snapshot with the
+    // latest one, even when the payloads differ (e.g. failed -> completed).
     if (nextRank >= prevRank || isInProgressUpdate) {
       executedByKey.set(key, item);
     }
