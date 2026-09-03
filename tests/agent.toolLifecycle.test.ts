@@ -258,7 +258,7 @@ describe("normalizeToolLifecycle", () => {
     expect(normalized.executedToolResults).toHaveLength(1);
   });
 
-  it("does not consume one anonymous result for multiple same-signature pending calls", () => {
+  it("consumes anonymous results one-for-one for same-signature pending calls", () => {
     const normalized = normalizeToolLifecycle(
       [
         {
@@ -279,7 +279,7 @@ describe("normalizeToolLifecycle", () => {
       ],
     );
 
-    expect(normalized.pendingToolCalls).toHaveLength(2);
+    expect(normalized.pendingToolCalls).toHaveLength(1);
     expect(normalized.executedToolResults).toHaveLength(1);
   });
 

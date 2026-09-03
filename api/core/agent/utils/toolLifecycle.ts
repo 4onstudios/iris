@@ -186,6 +186,17 @@ export const normalizeToolLifecycle = (
   );
 
   const pendingByKey = new Map<string, PendingToolCall>();
+  const terminalAnonymousResultsBySignature = new Map<string, number>();
+  for (const result of normalizedExecuted) {
+    if (!result.toolCallId && isTerminalResult(result.result)) {
+      const signatureKey = buildSignatureKey(result.name, result.args || {});
+      terminalAnonymousResultsBySignature.set(
+        signatureKey,
+        (terminalAnonymousResultsBySignature.get(signatureKey) || 0) + 1,
+      );
+    }
+  }
+
   for (const [index, item] of pendingToolCalls.entries()) {
     const key = buildDedupKey(item.name, item.args || {}, item.toolCallId);
 
@@ -219,15 +230,20 @@ export const normalizeToolLifecycle = (
       continue;
     }
 
-    const shouldPreserveAmbiguousAnonymousResult =
-      !item.toolCallId &&
-      sameSignaturePendingCalls.length > 1 &&
-      matchingResultWithoutId.length > 0 &&
-      hasTerminalMatch;
+    if (!item.toolCallId && hasTerminalMatch) {
+      const remainingTerminalResults =
+        terminalAnonymousResultsBySignature.get(signatureKey) || 0;
+      if (remainingTerminalResults > 0) {
+        terminalAnonymousResultsBySignature.set(signatureKey, remainingTerminalResults - 1);
+        continue;
+      }
+    }
 
-    const pendingKey = shouldPreserveAmbiguousAnonymousResult
+    const preserveDuplicateAnonymousPending =
+      !item.toolCallId && sameSignaturePendingCalls.length > 1 && hasTerminalMatch;
+    const pendingKey = preserveDuplicateAnonymousPending
       ? `${signatureKey}:${index}`
-      : item.toolCallId
+      : item.toolCallId || sameSignaturePendingCalls.length === 1
         ? key
         : signatureKey;
     pendingByKey.set(pendingKey, item);
