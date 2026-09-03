@@ -84,6 +84,57 @@ describe("normalizeToolLifecycle", () => {
     });
   });
 
+  it("removes a pending call once it requires confirmation without making it terminal", () => {
+    const result = {
+      status: "pending_confirmation",
+      confirmationId: "confirm-1",
+      command: "git status",
+    };
+    const normalized = normalizeToolLifecycle(
+      [
+        {
+          name: "runTerminalCommand",
+          args: { command: "git status" },
+          toolCallId: "tool-confirmation",
+        },
+      ],
+      [
+        {
+          name: "runTerminalCommand",
+          args: { command: "git status" },
+          toolCallId: "tool-confirmation",
+          result,
+        },
+      ],
+    );
+
+    expect(resolveToolExecutionStatus(result)).toBe("pending_confirmation");
+    expect(normalized.pendingToolCalls).toEqual([]);
+    expect(normalized.executedToolResults).toHaveLength(1);
+  });
+
+  it("reconciles anonymous confirmation results one-for-one", () => {
+    const call: PendingToolCall = {
+      name: "runTerminalCommand",
+      args: { command: "git status" },
+    };
+    const normalized = normalizeToolLifecycle(
+      [call, call],
+      [
+        {
+          ...call,
+          result: {
+            status: "pending_confirmation",
+            confirmationId: "confirm-1",
+          },
+        },
+      ],
+    );
+
+    expect(normalized.pendingToolCalls).toHaveLength(1);
+    expect(normalized.executedToolResults).toHaveLength(1);
+  });
+
   it("treats opaque results as terminal unless they explicitly say they are in progress", () => {
     const normalized = normalizeToolLifecycle(
       [
@@ -252,6 +303,32 @@ describe("normalizeToolLifecycle", () => {
     ];
 
     expect(countUniqueToolCalls(pending, executed)).toBe(1);
+  });
+
+  it("counts an identified pending call and its anonymous in-progress result once", () => {
+    const pending: PendingToolCall[] = [
+      {
+        name: "readFile",
+        args: { filePath: "src/index.ts" },
+        toolCallId: "tool-usage-anonymous-result",
+      },
+    ];
+    const executed: ExecutedToolResult[] = [
+      {
+        name: "readFile",
+        args: { filePath: "src/index.ts" },
+        result: { status: "in_progress" },
+      },
+    ];
+    const normalized = normalizeToolLifecycle(pending, executed);
+
+    expect(normalized.pendingToolCalls).toHaveLength(1);
+    expect(
+      countUniqueToolCalls(
+        normalized.pendingToolCalls,
+        normalized.executedToolResults,
+      ),
+    ).toBe(1);
   });
 
   it("reconciles anonymous calls by signature multiplicity", () => {

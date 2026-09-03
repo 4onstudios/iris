@@ -54,7 +54,9 @@ const stableStringify = (value: unknown): string => {
     .join(",")}}`;
 };
 
-export const resolveToolExecutionStatus = (result: unknown): ToolExecutionStatus => {
+export const resolveToolExecutionStatus = (
+  result: unknown,
+): ToolExecutionStatus => {
   if (typeof result === "string") {
     const normalized = result.trim().toLowerCase();
     if (!normalized) return "completed";
@@ -73,12 +75,19 @@ export const resolveToolExecutionStatus = (result: unknown): ToolExecutionStatus
     success?: unknown;
     is_error?: unknown;
     error?: unknown;
-    value?: { status?: unknown; success?: unknown; is_error?: unknown; error?: unknown };
+    value?: {
+      status?: unknown;
+      success?: unknown;
+      is_error?: unknown;
+      error?: unknown;
+    };
   };
   const nested = direct.value;
 
-  const directStatus = typeof direct.status === "string" ? direct.status.toLowerCase() : null;
-  const nestedStatus = typeof nested?.status === "string" ? nested.status.toLowerCase() : null;
+  const directStatus =
+    typeof direct.status === "string" ? direct.status.toLowerCase() : null;
+  const nestedStatus =
+    typeof nested?.status === "string" ? nested.status.toLowerCase() : null;
   const rawStatus = directStatus ?? nestedStatus;
   const successFlag = direct.success ?? nested?.success;
 
@@ -88,10 +97,14 @@ export const resolveToolExecutionStatus = (result: unknown): ToolExecutionStatus
   }
 
   if (rawStatus === "pending_confirmation") return rawStatus;
-  if (rawStatus && ["pending", "queued", "started"].includes(rawStatus)) return "pending";
-  if (rawStatus && ["in_progress", "running"].includes(rawStatus)) return "in_progress";
-  if (rawStatus && ["completed", "success", "ok"].includes(rawStatus)) return "completed";
-  if (rawStatus && ["failed", "error", "rejected"].includes(rawStatus)) return "failed";
+  if (rawStatus && ["pending", "queued", "started"].includes(rawStatus))
+    return "pending";
+  if (rawStatus && ["in_progress", "running"].includes(rawStatus))
+    return "in_progress";
+  if (rawStatus && ["completed", "success", "ok"].includes(rawStatus))
+    return "completed";
+  if (rawStatus && ["failed", "error", "rejected"].includes(rawStatus))
+    return "failed";
 
   const hasErrorFlag = direct.is_error === true || nested?.is_error === true;
   const hasErrorMessage = Boolean(direct.error || nested?.error);
@@ -105,6 +118,11 @@ const isTerminalResult = (result: unknown): boolean => {
   return TERMINAL_STATUSES.has(resolveToolExecutionStatus(result));
 };
 
+const isSettledForPendingReconciliation = (result: unknown): boolean => {
+  const status = resolveToolExecutionStatus(result);
+  return status === "pending_confirmation" || TERMINAL_STATUSES.has(status);
+};
+
 const getResultRank = (result: unknown): number => {
   const status = resolveToolExecutionStatus(result);
   if (status === "unknown") return 1;
@@ -113,7 +131,11 @@ const getResultRank = (result: unknown): number => {
   return 2;
 };
 
-const buildDedupKey = (name: string, args: ToolArgs, toolCallId?: string): string => {
+const buildDedupKey = (
+  name: string,
+  args: ToolArgs,
+  toolCallId?: string,
+): string => {
   if (toolCallId) return `id:${toolCallId}`;
   return buildSignatureKey(name, args);
 };
@@ -122,17 +144,32 @@ const buildSignatureKey = (name: string, args: ToolArgs): string =>
   `sig:${name}:${stableStringify(args)}`;
 
 export const countUniqueToolCalls = (
-  pendingToolCalls: Array<{ name: string; args: ToolArgs; toolCallId?: string }>,
-  executedToolResults: Array<{ name: string; args: ToolArgs; toolCallId?: string }>,
+  pendingToolCalls: Array<{
+    name: string;
+    args: ToolArgs;
+    toolCallId?: string;
+  }>,
+  executedToolResults: Array<{
+    name: string;
+    args: ToolArgs;
+    toolCallId?: string;
+  }>,
 ): number => {
   const seenIds = new Set<string>();
+  const identifiedCounts = new Map<string, number>();
   const pendingAnonymousCounts = new Map<string, number>();
   const executedAnonymousCounts = new Map<string, number>();
 
   for (const call of [...pendingToolCalls, ...executedToolResults]) {
     if (call.toolCallId) {
       const key = buildDedupKey(call.name, call.args || {}, call.toolCallId);
+      if (seenIds.has(key)) continue;
       seenIds.add(key);
+      const signatureKey = buildSignatureKey(call.name, call.args || {});
+      identifiedCounts.set(
+        signatureKey,
+        (identifiedCounts.get(signatureKey) || 0) + 1,
+      );
     }
   }
 
@@ -154,21 +191,21 @@ export const countUniqueToolCalls = (
     );
   }
 
-  const anonymousSignatures = new Set([
+  const signatures = new Set([
+    ...identifiedCounts.keys(),
     ...pendingAnonymousCounts.keys(),
     ...executedAnonymousCounts.keys(),
   ]);
-  const anonymousCount = Array.from(anonymousSignatures).reduce(
+  return Array.from(signatures).reduce(
     (total, signatureKey) =>
       total +
       Math.max(
+        identifiedCounts.get(signatureKey) || 0,
         pendingAnonymousCounts.get(signatureKey) || 0,
         executedAnonymousCounts.get(signatureKey) || 0,
       ),
     0,
   );
-
-  return seenIds.size + anonymousCount;
 };
 
 export const normalizeToolLifecycle = (
@@ -198,21 +235,30 @@ export const normalizeToolLifecycle = (
   }
 
   const normalizedExecuted = Array.from(executedByKey.values());
-  const terminalExecutedKeys = new Set(
-    normalizedExecuted.filter((result) => isTerminalResult(result.result)).map((result) => {
-      const key = buildDedupKey(result.name, result.args || {}, result.toolCallId);
-      return key;
-    }),
+  const settledExecutedKeys = new Set(
+    normalizedExecuted
+      .filter((result) => isSettledForPendingReconciliation(result.result))
+      .map((result) => {
+        const key = buildDedupKey(
+          result.name,
+          result.args || {},
+          result.toolCallId,
+        );
+        return key;
+      }),
   );
 
   const pendingByKey = new Map<string, PendingToolCall>();
-  const terminalAnonymousResultsBySignature = new Map<string, number>();
+  const settledAnonymousResultsBySignature = new Map<string, number>();
   for (const result of normalizedExecuted) {
-    if (!result.toolCallId && isTerminalResult(result.result)) {
+    if (
+      !result.toolCallId &&
+      isSettledForPendingReconciliation(result.result)
+    ) {
       const signatureKey = buildSignatureKey(result.name, result.args || {});
-      terminalAnonymousResultsBySignature.set(
+      settledAnonymousResultsBySignature.set(
         signatureKey,
-        (terminalAnonymousResultsBySignature.get(signatureKey) || 0) + 1,
+        (settledAnonymousResultsBySignature.get(signatureKey) || 0) + 1,
       );
     }
   }
@@ -220,7 +266,7 @@ export const normalizeToolLifecycle = (
   for (const [index, item] of pendingToolCalls.entries()) {
     const key = buildDedupKey(item.name, item.args || {}, item.toolCallId);
 
-    if (item.toolCallId && terminalExecutedKeys.has(key)) {
+    if (item.toolCallId && settledExecutedKeys.has(key)) {
       continue;
     }
 
@@ -231,36 +277,46 @@ export const normalizeToolLifecycle = (
         buildSignatureKey(result.name, result.args || {}) === signatureKey,
     );
     const sameSignaturePendingCalls = pendingToolCalls.filter(
-      (pending) => buildSignatureKey(pending.name, pending.args || {}) === signatureKey,
+      (pending) =>
+        buildSignatureKey(pending.name, pending.args || {}) === signatureKey,
     );
-    const hasTerminalMatch = matchingResultWithoutId.some((result) =>
-      isTerminalResult(result.result),
+    const hasSettledMatch = matchingResultWithoutId.some((result) =>
+      isSettledForPendingReconciliation(result.result),
     );
 
     if (
       item.toolCallId &&
       sameSignaturePendingCalls.length === 1 &&
       matchingResultWithoutId.length === 1 &&
-      hasTerminalMatch
+      hasSettledMatch
     ) {
       continue;
     }
 
-    if (!item.toolCallId && sameSignaturePendingCalls.length === 1 && hasTerminalMatch) {
+    if (
+      !item.toolCallId &&
+      sameSignaturePendingCalls.length === 1 &&
+      hasSettledMatch
+    ) {
       continue;
     }
 
-    if (!item.toolCallId && hasTerminalMatch) {
-      const remainingTerminalResults =
-        terminalAnonymousResultsBySignature.get(signatureKey) || 0;
-      if (remainingTerminalResults > 0) {
-        terminalAnonymousResultsBySignature.set(signatureKey, remainingTerminalResults - 1);
+    if (!item.toolCallId && hasSettledMatch) {
+      const remainingSettledResults =
+        settledAnonymousResultsBySignature.get(signatureKey) || 0;
+      if (remainingSettledResults > 0) {
+        settledAnonymousResultsBySignature.set(
+          signatureKey,
+          remainingSettledResults - 1,
+        );
         continue;
       }
     }
 
     const preserveDuplicateAnonymousPending =
-      !item.toolCallId && sameSignaturePendingCalls.length > 1 && hasTerminalMatch;
+      !item.toolCallId &&
+      sameSignaturePendingCalls.length > 1 &&
+      hasSettledMatch;
     const pendingKey = preserveDuplicateAnonymousPending
       ? `${signatureKey}:${index}`
       : item.toolCallId || sameSignaturePendingCalls.length === 1
