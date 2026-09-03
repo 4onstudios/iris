@@ -1007,7 +1007,7 @@ describe("agent chat streaming", () => {
     }
   }, 30000);
 
-  it("keeps a later pending tool when an earlier result already completed in the same stream", async () => {
+  it("synthesizes at the exact budget when an earlier result precedes a pending tool", async () => {
     const generate = jest.fn(async () => ({
       text: "Unexpected synthesis.",
       steps: [],
@@ -1072,7 +1072,7 @@ describe("agent chat streaming", () => {
       });
 
       expect(response.status).toBe(200);
-      expect(generate).not.toHaveBeenCalled();
+      expect(generate).toHaveBeenCalled();
 
       const doneChunk = response.body
         .split("\n\n")
@@ -1084,14 +1084,8 @@ describe("agent chat streaming", () => {
         String(doneDataLine).replace(/^data:\s*/, ""),
       );
 
-      expect(donePayload.lifecycleState).toBe("waiting_tool");
-      expect(donePayload.toolCalls).toEqual([
-        expect.objectContaining({
-          name: "grep_search",
-          toolCallId: "grep_1",
-          status: "pending",
-        }),
-      ]);
+      expect(donePayload.lifecycleState).toBe("succeeded");
+      expect(donePayload.toolCalls).toEqual([]);
       expect(donePayload.executedToolResults).toEqual([
         expect.objectContaining({
           name: "read_file",

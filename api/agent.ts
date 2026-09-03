@@ -2878,8 +2878,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             ((hasStreamPendingToolCalls &&
               (hasStreamBudgetOverflow ||
                 toolCallBudget.stopReason === "repeated_call" ||
-                (streamToolCallsUsed >= maxToolCalls &&
-                  !hasStreamResultSnapshots))) ||
+                streamToolCallsUsed >= maxToolCalls)) ||
               (hasStreamTerminalToolResults &&
                 streamEndedWithoutFinalText &&
                 !hasStreamPendingToolCalls));

@@ -499,4 +499,24 @@ describe("normalizeToolLifecycle", () => {
     expect(normalized.pendingToolCalls).toHaveLength(2);
     expect(normalized.pendingToolCalls).toEqual(pending);
   });
+
+  it("collapses changed in-progress payloads into one anonymous invocation", () => {
+    const call: PendingToolCall = {
+      name: "readFile",
+      args: { filePath: "src/index.ts" },
+    };
+    const normalized = normalizeToolLifecycle(
+      [call],
+      [
+        { ...call, result: { status: "in_progress", output: "10%" } },
+        { ...call, result: { status: "in_progress", output: "20%" } },
+      ],
+    );
+
+    expect(normalized.executedToolResults).toHaveLength(1);
+    expect(normalized.executedToolResults[0].result).toEqual({
+      status: "in_progress",
+      output: "20%",
+    });
+  });
 });

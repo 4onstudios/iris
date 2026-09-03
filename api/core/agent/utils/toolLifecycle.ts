@@ -231,6 +231,15 @@ export const normalizeToolLifecycle = (
 } => {
   const executedByKey = new Map<string, ExecutedToolResult>();
   const anonymousResultKeysBySignature = new Map<string, string[]>();
+  const pendingAnonymousCounts = new Map<string, number>();
+  for (const call of pendingToolCalls) {
+    if (call.toolCallId) continue;
+    const signatureKey = buildSignatureKey(call.name, call.args || {});
+    pendingAnonymousCounts.set(
+      signatureKey,
+      (pendingAnonymousCounts.get(signatureKey) || 0) + 1,
+    );
+  }
 
   for (const item of executedToolResults) {
     const signatureKey = buildSignatureKey(item.name, item.args || {});
@@ -249,10 +258,22 @@ export const normalizeToolLifecycle = (
         previous && getResultRank(item.result) > getResultRank(previous.result)
       );
     });
+    const sameRankProgressKey =
+      anonymousKeys.length >= (pendingAnonymousCounts.get(signatureKey) || 0)
+        ? anonymousKeys.find((candidateKey) => {
+            const previous = executedByKey.get(candidateKey);
+            return (
+              previous &&
+              resolveToolExecutionStatus(previous.result) === "in_progress" &&
+              resolveToolExecutionStatus(item.result) === "in_progress"
+            );
+          })
+        : undefined;
     const key = item.toolCallId
       ? buildDedupKey(item.name, item.args || {}, item.toolCallId)
       : sameResultKey ||
         transitionKey ||
+        sameRankProgressKey ||
         `${signatureKey}:${anonymousKeys.length}`;
     const previous = executedByKey.get(key);
 
@@ -268,9 +289,13 @@ export const normalizeToolLifecycle = (
 
     const prevRank = getResultRank(previous.result);
     const nextRank = getResultRank(item.result);
+    const isInProgressUpdate =
+      resolveToolExecutionStatus(previous.result) === "in_progress" &&
+      resolveToolExecutionStatus(item.result) === "in_progress";
 
     if (
       nextRank > prevRank ||
+      isInProgressUpdate ||
       (nextRank === prevRank &&
         stableStringify(previous.result) === stableStringify(item.result))
     ) {
