@@ -1368,6 +1368,50 @@ describe("agent chat streaming", () => {
     }
   }, 30000);
 
+  it("preserves observed stream tool activity when steps omit tool calls", async () => {
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({
+        text: "fallback",
+        steps: [],
+        toolCalls: [],
+      })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "README.md" },
+              toolCallId: "stream-call-1",
+            },
+          },
+        ]),
+        text: Promise.resolve(""),
+        toolCalls: Promise.resolve([]),
+        steps: Promise.resolve([]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "inspect the README",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-steps-without-tools",
+        isTauri: false,
+        stream: true,
+        maxSteps: 1,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toContain('"toolCallsUsed":1');
+      expect(response.body).toContain('"toolCallId":"stream-call-1"');
+    } finally {
+      await stopServer(server);
+    }
+  }, 30000);
+
   it("pauses instead of completing when the tool-call budget is exhausted", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
       generate: jest.fn(async () => ({

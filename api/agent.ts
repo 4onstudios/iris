@@ -2781,13 +2781,17 @@ _You have discovered the following in earlier interactions. Use this to avoid re
               toolCallId: toolResult.toolCallId,
               status: resolveToolExecutionStatus(toolResult.result),
             }));
+          const normalizedStreamToolCallsUsed = countUniqueToolCalls(
+            normalizedStreamToolCalls,
+            normalizedStreamExecutedResults,
+          );
           const streamToolCallsUsed =
             typeof streamToolCallsFromSteps === "number"
-              ? streamToolCallsFromSteps
-              : countUniqueToolCalls(
-                  normalizedStreamToolCalls,
-                  normalizedStreamExecutedResults,
-                );
+              ? Math.max(
+                  streamToolCallsFromSteps,
+                  normalizedStreamToolCallsUsed,
+                )
+              : normalizedStreamToolCallsUsed;
           const hasStreamToolActivity =
             normalizedStreamToolCalls.length > 0 ||
             normalizedStreamExecutedResults.length > 0 ||
