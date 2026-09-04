@@ -835,6 +835,8 @@ app.use(express.json({ limit: REQUEST_BODY_LIMIT }));
 app.use(express.urlencoded({ extended: true, limit: REQUEST_BODY_LIMIT }));
 
 // API routes
+app.use("/api/agent", agentRouter);
+
 app.post("/api/extensions/check-installed", requireDesktopAuth, async (req: Request, res: Response) => {
   const extensionId =
     typeof req.body?.extensionId === "string" ? req.body.extensionId.trim() : "";
