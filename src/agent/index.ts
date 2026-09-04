@@ -4,6 +4,6 @@ export {
   getSkillsList,
   getSkillsDir,
   resetSkillsCache,
-} from "../../api/core/agent/index";
+} from "@4onstudios/iris-agent/api/core/agent/index";
 
-export type { AgentRequestValues } from "../../api/core/agent/index";
+export type { AgentRequestValues } from "@4onstudios/iris-agent/api/core/agent/index";
