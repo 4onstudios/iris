@@ -272,6 +272,100 @@ describe("agent bounded reflection loop", () => {
     }
   });
 
+  it("preserves equal anonymous terminal auto-fix results from different steps", async () => {
+    mockGenerate.mockReset();
+    const repairResult = { status: "completed", content: "same" };
+    mockGenerate
+      .mockResolvedValueOnce({
+        text: "initial response",
+        steps: [
+          {
+            content: [
+              {
+                type: "tool-result",
+                toolName: "writeFile",
+                result: {
+                  success: true,
+                  validation: {
+                    lint: { enabled: true, success: false, error: "lint failed" },
+                  },
+                },
+              },
+            ],
+            toolCalls: [],
+          },
+        ],
+        toolCalls: [],
+      })
+      .mockResolvedValueOnce({
+        text: "repair response",
+        steps: [
+          {
+            content: [
+              {
+                type: "tool-call",
+                toolName: "readFile",
+                args: { filePath: "src/index.ts" },
+              },
+              {
+                type: "tool-result",
+                toolName: "readFile",
+                args: { filePath: "src/index.ts" },
+                result: repairResult,
+              },
+            ],
+            toolCalls: [],
+          },
+          {
+            content: [
+              {
+                type: "tool-call",
+                toolName: "readFile",
+                args: { filePath: "src/index.ts" },
+              },
+              {
+                type: "tool-result",
+                toolName: "readFile",
+                args: { filePath: "src/index.ts" },
+                result: repairResult,
+              },
+            ],
+            toolCalls: [],
+          },
+        ],
+        toolCalls: [],
+      });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "please update file",
+        modelId: "gpt-4o",
+        workspaceRoot: "/tmp/reflection-equal-results",
+        isTauri: false,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body.response).toBe("repair response");
+      expect(response.body.autoFixAttempted).toBe(true);
+      expect(response.body.executedToolResults).toEqual([
+        expect.objectContaining({
+          name: "readFile",
+          args: { filePath: "src/index.ts" },
+          result: repairResult,
+        }),
+        expect.objectContaining({
+          name: "readFile",
+          args: { filePath: "src/index.ts" },
+          result: repairResult,
+        }),
+      ]);
+    } finally {
+      await stopServer(server);
+    }
+  });
+
   it("does not start reflection after the shared tool budget is exhausted", async () => {
     mockGenerate.mockReset();
     mockGenerate.mockImplementationOnce(async (_prompt, options) => {
