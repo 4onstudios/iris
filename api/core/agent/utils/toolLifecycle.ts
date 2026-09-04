@@ -11,6 +11,7 @@ export type ExecutedToolResult = {
   args: ToolArgs;
   result: unknown;
   toolCallId?: string;
+  lifecycleStepIndex?: number;
 };
 
 export type ToolExecutionStatus =
@@ -137,6 +138,14 @@ const buildSignatureKey = (name: string, args: ToolArgs): string =>
 
 export const getToolCallSignature = (name: string, args: ToolArgs): string =>
   buildSignatureKey(name, args);
+
+const hasSameLifecycleStep = (
+  current: ExecutedToolResult,
+  previous: ExecutedToolResult,
+): boolean =>
+  current.lifecycleStepIndex === undefined ||
+  previous.lifecycleStepIndex === undefined ||
+  current.lifecycleStepIndex === previous.lifecycleStepIndex;
 
 export const countUniqueToolCalls = (
   pendingToolCalls: Array<{
@@ -292,6 +301,7 @@ export const normalizeToolLifecycle = (
           const previous = executedByKey.get(candidateKey);
           return (
             previous &&
+            hasSameLifecycleStep(item, previous) &&
             isTerminalResult(previous.result) &&
             isTerminalResult(item.result) &&
             getResultRank(item.result) === getResultRank(previous.result)

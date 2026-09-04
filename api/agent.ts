@@ -435,6 +435,7 @@ type ExecutedToolResult = {
   args: Record<string, unknown>;
   result: any;
   toolCallId?: string;
+  lifecycleStepIndex?: number;
 };
 
 type StreamStep = {
@@ -3175,6 +3176,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
                   args: args,
                   result: safeToolResult,
                   toolCallId: item.toolCallId,
+                  lifecycleStepIndex: index,
                 });
               }
 

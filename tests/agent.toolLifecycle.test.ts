@@ -586,6 +586,37 @@ describe("normalizeToolLifecycle", () => {
     ]);
   });
 
+  it("preserves distinct anonymous terminal results from different lifecycle steps", () => {
+    const call: PendingToolCall = {
+      name: "readFile",
+      args: { filePath: "src/index.ts" },
+    };
+    const normalized = normalizeToolLifecycle(
+      [call],
+      [
+        {
+          ...call,
+          lifecycleStepIndex: 0,
+          result: { status: "completed", content: "first" },
+        },
+        {
+          ...call,
+          lifecycleStepIndex: 1,
+          result: { status: "completed", content: "second" },
+        },
+      ],
+    );
+
+    expect(normalized.pendingToolCalls).toEqual([]);
+    expect(normalized.executedToolResults).toHaveLength(2);
+    expect(
+      normalized.executedToolResults.map((result) => result.result),
+    ).toEqual([
+      { status: "completed", content: "first" },
+      { status: "completed", content: "second" },
+    ]);
+  });
+
   it("replaces a corrected anonymous terminal result settling an identified pending call", () => {
     const normalized = normalizeToolLifecycle(
       [
