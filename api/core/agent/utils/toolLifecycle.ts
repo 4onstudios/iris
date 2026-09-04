@@ -147,6 +147,17 @@ const hasSameLifecycleStep = (
   previous.lifecycleStepIndex === undefined ||
   current.lifecycleStepIndex === previous.lifecycleStepIndex;
 
+const canReuseSameResultKey = (
+  current: ExecutedToolResult,
+  previous: ExecutedToolResult,
+): boolean => {
+  if (isTerminalResult(current.result) && isTerminalResult(previous.result)) {
+    return hasSameLifecycleStep(current, previous);
+  }
+
+  return true;
+};
+
 export const countUniqueToolCalls = (
   pendingToolCalls: Array<{
     name: string;
@@ -282,6 +293,7 @@ export const normalizeToolLifecycle = (
           const previous = executedByKey.get(candidateKey);
           return (
             previous &&
+            canReuseSameResultKey(item, previous) &&
             stableStringify(previous.result) === stableStringify(item.result)
           );
         })
