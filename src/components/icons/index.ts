@@ -7,6 +7,7 @@ export { default as Support } from "./Support";
 export { default as Exit } from "./Exit";
 export { default as Edit } from "./Edit";
 export { default as Minimize } from "./Minimize";
+export { default as Maximize } from "./Maximize";
 export { default as PullRequest } from "./PullRequest";
 export { default as AiAgent } from "./AiAgent";
 export { default as AIAssistant } from "./AIAssistant";

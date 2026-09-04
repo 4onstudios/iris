@@ -32,6 +32,8 @@ import {
   Refresh,
   ChevronRight,
   DiffCollapse,
+  Maximize,
+  Minimize,
 } from "../components/icons";
 import TodoPanel, {
   type TodoPanelItem,
@@ -597,9 +599,11 @@ type SlashCommandDescriptor = {
 type ChatBotProps = {
   auth: AnyRecord;
   isExpanded: boolean;
+  isFullscreen?: boolean;
   terminalRef?: any;
   onOpenTerminal?: () => void;
   onHide?: () => void;
+  onToggleFullscreen?: () => void;
 };
 
 /**
@@ -1075,7 +1079,15 @@ const buildQuestionKnowledgeGraphContext = ({
   }
 };
 
-const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: ChatBotProps) => {
+const ChatBot = ({
+  auth,
+  isExpanded,
+  isFullscreen = false,
+  terminalRef,
+  onOpenTerminal,
+  onHide,
+  onToggleFullscreen,
+}: ChatBotProps) => {
   const { workspaceRoot, currentFile } = useWorkspace();
 
   // Keep a ref to currentFile so callbacks that only need the path/content
@@ -4169,6 +4181,21 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     </button>
                   )}
                   {onHide && <span className="chatbot-header-separator" aria-hidden="true" />}
+                  {onToggleFullscreen && (
+                    <button
+                      type="button"
+                      className="chatbot-fullscreen-button"
+                      onClick={onToggleFullscreen}
+                      title={isFullscreen ? "Exit full screen chat" : "Expand chat to full screen"}
+                      aria-label={isFullscreen ? "Exit full screen chat" : "Expand chat to full screen"}
+                    >
+                      {isFullscreen ? (
+                        <Minimize width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                      ) : (
+                        <Maximize width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                      )}
+                    </button>
+                  )}
                   {onHide && (
                     <button
                       type="button"

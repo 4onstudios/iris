@@ -549,6 +549,7 @@ const App = (props: any) => {
   const [isSidebarVisible, setIsSidebarVisible] = useState(true);
   const [isSidebarPanelExpanded, setIsSidebarPanelExpanded] = useState(true);
   const [isChatBotVisible, setIsChatBotVisible] = useState(true);
+  const [isChatFullscreen, setIsChatFullscreen] = useState(false);
   const [currentFile, setCurrentFile] = useState<any>(null);
   // Cursor info is stored in a ref, NOT state, to avoid re-rendering the
   // entire app (including ChatBot) on every cursor movement in the editor.
@@ -5783,14 +5784,14 @@ const App = (props: any) => {
                 isTerminalOpen ? "with-terminal" : ""
               }`}
             >
-              {isSidebarVisible && (
+              {isSidebarVisible && !isChatFullscreen && (
                 <div
                   id="sidebar-activity-bar-host"
                   className="sidebar-activity-bar-host"
                 />
               )}
 
-              {isSidebarVisible && (
+              {isSidebarVisible && !isChatFullscreen && (
                 <ResizablePanel
                   defaultWidth={300}
                   minWidth={48}
@@ -5832,6 +5833,7 @@ const App = (props: any) => {
               <div
                 className="editor-column"
                 style={{
+                  display: isChatFullscreen ? "none" : undefined,
                   order:
                     layoutArrangement === "editor-sidebar-assistant"
                       ? 0
@@ -6302,7 +6304,21 @@ const App = (props: any) => {
               </div>{/* end editor-column */}
 
               {/* Conditionally render ChatBot */}
-              {isChatBotVisible && (
+              {isChatBotVisible && isChatFullscreen && (
+                <div className="chatbot-fullscreen-panel" style={{ flex: 1, display: "flex", minWidth: 0 }}>
+                  <ChatBot
+                    isExpanded={isChatBotVisible}
+                    isFullscreen={isChatFullscreen}
+                    pendingDiffChanges={pendingDiffChanges}
+                    onHide={handleHideChatBot}
+                    onToggleFullscreen={() => setIsChatFullscreen((prev) => !prev)}
+                    terminalRef={terminalRef}
+                    onOpenTerminal={handleOpenTerminalFromChat}
+                  />
+                </div>
+              )}
+
+              {isChatBotVisible && !isChatFullscreen && (
                 <ResizablePanel
                   defaultWidth={400}
                   minWidth={300}
@@ -6326,8 +6342,10 @@ const App = (props: any) => {
                 >
                   <ChatBot
                     isExpanded={isChatBotVisible}
+                    isFullscreen={isChatFullscreen}
                     pendingDiffChanges={pendingDiffChanges}
                     onHide={handleHideChatBot}
+                    onToggleFullscreen={() => setIsChatFullscreen((prev) => !prev)}
                     terminalRef={terminalRef}
                     onOpenTerminal={handleOpenTerminalFromChat}
                   />
