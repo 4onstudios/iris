@@ -9,8 +9,7 @@ import { exec, execFile } from "child_process";
 import { promisify } from "util";
 import { structuredPatch } from "diff";
 import git from "isomorphic-git";
-import { requireDesktopAuth } from "./api/agent";
-import { getBackendApiRouter } from "./api/backendService";
+import agentRouter, { requireDesktopAuth } from "./api/agent";
 import { hydrateDesktopApiKeys } from "./src/agent/acpRuntime";
 
 // Node explicitly documents that a process must not resume normal operation
@@ -836,7 +835,7 @@ app.use(express.json({ limit: REQUEST_BODY_LIMIT }));
 app.use(express.urlencoded({ extended: true, limit: REQUEST_BODY_LIMIT }));
 
 // API routes
-app.use("/api/agent", getBackendApiRouter());
+app.use("/api/agent", agentRouter);
 
 app.post("/api/extensions/check-installed", requireDesktopAuth, async (req: Request, res: Response) => {
   const extensionId =
