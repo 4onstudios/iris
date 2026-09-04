@@ -304,6 +304,9 @@ APP_STRIPE_PK=pk_test_your_dev_key
 
 This enables developers to set local values without affecting production `.env` or committing secrets.
 
+The agent API is provided by the local
+[`@4onstudios/iris-agent`](https://github.com/4onstudios/iris-agent) package.
+
 ### Agent Stream Retry Policy (Optional)
 
 You can configure the coding-agent stream retry processor globally with environment variables.
