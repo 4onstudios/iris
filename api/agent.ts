@@ -3572,7 +3572,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             const lastStep =
               autoFixResult.steps[autoFixResult.steps.length - 1];
 
-            autoFixResult.steps.forEach((step) => {
+            autoFixResult.steps.forEach((step, index) => {
               if (!step.content || !Array.isArray(step.content)) return;
 
               step.content.forEach((item) => {
@@ -3625,6 +3625,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
                     args: safeArgs,
                     result: safeToolResult,
                     toolCallId: item.toolCallId,
+                    lifecycleStepIndex: index,
                   });
                 }
               });
