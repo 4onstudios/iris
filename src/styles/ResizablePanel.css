@@ -180,8 +180,8 @@ body.resizing * {
   }
 }
 
-/* Responsive adjustments */
-@media (max-width: 700px) {
+/* Responsive adjustments - only stack below the desktop minimum width (600px) */
+@media (max-width: 599px) {
   .resizable-panel {
     width: 100% !important;
     max-width: 100% !important;
