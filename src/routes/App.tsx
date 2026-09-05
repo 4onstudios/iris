@@ -625,7 +625,13 @@ const App = (props: any) => {
 
   // Stable callbacks for ChatBot — inline arrows would create a new reference
   // on every App render and defeat ChatBot's React.memo.
-  const handleHideChatBot = useCallback(() => setIsChatBotVisible(false), []);
+  const handleHideChatBot = useCallback(() => {
+    setIsChatBotVisible(false);
+    setIsChatFullscreen(false);
+  }, []);
+  const handleToggleChatFullscreen = useCallback(() => {
+    setIsChatFullscreen((prev) => !prev);
+  }, []);
   const handleOpenTerminalFromChat = useCallback(() => {
     setIsTerminalOpen(true);
   }, []);
@@ -1243,6 +1249,9 @@ const App = (props: any) => {
         (nextDirectoryHandle !== null && hasDirectoryHandleIdentityChanged);
       if (isNewWorkspaceContext) {
         setIsChatBotVisible(!summary.isDefinitelyEmpty);
+        if (summary.isDefinitelyEmpty) {
+          setIsChatFullscreen(false);
+        }
       }
     };
 
@@ -5375,7 +5384,12 @@ const App = (props: any) => {
       },
       toggleTerminal: () => setIsTerminalOpen((prev) => !prev),
       toggleSidebar: () => setIsSidebarVisible((prev) => !prev),
-      toggleChatBot: () => setIsChatBotVisible((prev) => !prev),
+      toggleChatBot: () =>
+        setIsChatBotVisible((prev) => {
+          const next = !prev;
+          if (!next) setIsChatFullscreen(false);
+          return next;
+        }),
       focusQuickOpen: () => eventBus.emit(Events.FOCUS_FILE_QUICK_OPEN),
       toggleSettings: () => setIsSettingsOpen((prev) => !prev),
       closeSettings: () => setIsSettingsOpen(false),
@@ -5770,7 +5784,13 @@ const App = (props: any) => {
             isPanelVisible={isTerminalOpen}
             isSecondarySidebarVisible={isChatBotVisible}
             layoutArrangement={layoutArrangement}
-            onToggleChatBot={() => setIsChatBotVisible((prev) => !prev)}
+            onToggleChatBot={() =>
+              setIsChatBotVisible((prev) => {
+                const next = !prev;
+                if (!next) setIsChatFullscreen(false);
+                return next;
+              })
+            }
             onToggleSidebar={() => setIsSidebarVisible((prev) => !prev)}
             onToggleTerminal={() => setIsTerminalOpen((prev) => !prev)}
             onToggleSettings={() => setIsSettingsOpen((prev) => !prev)}
@@ -6303,22 +6323,10 @@ const App = (props: any) => {
                 </div>
               </div>{/* end editor-column */}
 
-              {/* Conditionally render ChatBot */}
-              {isChatBotVisible && isChatFullscreen && (
-                <div className="chatbot-fullscreen-panel" style={{ flex: 1, display: "flex", minWidth: 0 }}>
-                  <ChatBot
-                    isExpanded={isChatBotVisible}
-                    isFullscreen={isChatFullscreen}
-                    pendingDiffChanges={pendingDiffChanges}
-                    onHide={handleHideChatBot}
-                    onToggleFullscreen={() => setIsChatFullscreen((prev) => !prev)}
-                    terminalRef={terminalRef}
-                    onOpenTerminal={handleOpenTerminalFromChat}
-                  />
-                </div>
-              )}
-
-              {isChatBotVisible && !isChatFullscreen && (
+              {/* Single stable ChatBot mount — only the wrapper's presentation
+                  (fullscreen vs resizable) changes so ChatBot's local state
+                  (draft, messages, in-flight generation) survives toggling. */}
+              {isChatBotVisible && (
                 <ResizablePanel
                   defaultWidth={400}
                   minWidth={300}
@@ -6331,21 +6339,27 @@ const App = (props: any) => {
                         : "right"
                   }
                   storageKey="chatbot"
-                  style={{
-                    order:
-                      layoutArrangement === "assistant-editor-sidebar"
-                        ? 0
-                        : layoutArrangement === "sidebar-assistant-editor"
-                          ? 1
-                          : 2,
-                  }}
+                  hideResizeHandle={isChatFullscreen}
+                  className={isChatFullscreen ? "chatbot-fullscreen-panel" : undefined}
+                  style={
+                    isChatFullscreen
+                      ? { flex: "1 1 auto", width: "100%", minWidth: 0, order: 0 }
+                      : {
+                          order:
+                            layoutArrangement === "assistant-editor-sidebar"
+                              ? 0
+                              : layoutArrangement === "sidebar-assistant-editor"
+                                ? 1
+                                : 2,
+                        }
+                  }
                 >
                   <ChatBot
                     isExpanded={isChatBotVisible}
                     isFullscreen={isChatFullscreen}
                     pendingDiffChanges={pendingDiffChanges}
                     onHide={handleHideChatBot}
-                    onToggleFullscreen={() => setIsChatFullscreen((prev) => !prev)}
+                    onToggleFullscreen={handleToggleChatFullscreen}
                     terminalRef={terminalRef}
                     onOpenTerminal={handleOpenTerminalFromChat}
                   />

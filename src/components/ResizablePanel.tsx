@@ -13,6 +13,8 @@ type ResizablePanelProps = {
   onSnap?: (() => void) | null;
   onExpand?: (() => void) | null;
   style?: React.CSSProperties;
+  className?: string;
+  hideResizeHandle?: boolean;
 };
 
 const ResizablePanel = ({
@@ -27,6 +29,8 @@ const ResizablePanel = ({
   onSnap = null,
   onExpand = null,
   style = {},
+  className = "",
+  hideResizeHandle = false,
 }: ResizablePanelProps) => {
   // Load saved width from localStorage if storageKey is provided
   const getSavedWidth = () => {
@@ -187,18 +191,20 @@ const ResizablePanel = ({
   return (
     <div
       ref={panelRef}
-      className={`resizable-panel ${displaySide}`}
+      className={`resizable-panel ${displaySide}${className ? ` ${className}` : ""}`}
       style={{ width: `${actualWidth}px`, ...style }}
     >
       <div className="panel-content">{children}</div>
-      <div
-        className={`resize-handle ${displaySide}${isCollapsed ? " collapsed" : ""}`}
-        onMouseDown={handleMouseDown}
-        onClick={handleHandleClick}
-        style={{ cursor: "col-resize" }}
-      >
-        <div className="resize-handle-bar" />
-      </div>
+      {!hideResizeHandle && (
+        <div
+          className={`resize-handle ${displaySide}${isCollapsed ? " collapsed" : ""}`}
+          onMouseDown={handleMouseDown}
+          onClick={handleHandleClick}
+          style={{ cursor: "col-resize" }}
+        >
+          <div className="resize-handle-bar" />
+        </div>
+      )}
     </div>
   );
 };
