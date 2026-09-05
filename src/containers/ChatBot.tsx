@@ -4049,6 +4049,35 @@ const ChatBot = ({
                 >
                   <TrashBin width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
                 </button>
+                {onToggleFullscreen && (
+                  <>
+                    <span className="chatbot-header-separator" aria-hidden="true" />
+                    <button
+                      type="button"
+                      className="chatbot-fullscreen-button"
+                      onClick={onToggleFullscreen}
+                      title={isFullscreen ? "Exit full screen chat" : "Expand chat to full screen"}
+                      aria-label={isFullscreen ? "Exit full screen chat" : "Expand chat to full screen"}
+                    >
+                      {isFullscreen ? (
+                        <Minimize width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                      ) : (
+                        <Maximize width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                      )}
+                    </button>
+                  </>
+                )}
+                {onHide && (
+                  <button
+                    type="button"
+                    className="chatbot-hide-button"
+                    onClick={onHide}
+                    title="Hide chat panel"
+                    aria-label="Hide chat panel"
+                  >
+                    <Close width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                  </button>
+                )}
               </div>
             </div>
             <div className="chatbot-session-list-header">SESSIONS</div>
