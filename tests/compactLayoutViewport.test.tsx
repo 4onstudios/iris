@@ -17,6 +17,7 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { pathToFileURL } from "url";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Browser, Page } from "puppeteer";
@@ -160,8 +161,15 @@ const buildHtml = (options: LayoutOptions): string => {
   // Order matches production: ResizablePanel.css (imported by the component)
   // before App.css (imported by App.tsx), which is what makes App.css win
   // equal-specificity ties.
+  //
+  // `pathToFileURL` rather than the raw path: on Windows a bare
+  // `C:\repo\src\styles\App.css` href parses as a `c:` URL, not a `file:` one,
+  // so the stylesheets would silently fail to load and every measurement here
+  // would be taken against unstyled markup.
   const link = (file: string) =>
-    `<link rel="stylesheet" href="${path.join(STYLES_DIR, file)}">`;
+    `<link rel="stylesheet" href="${pathToFileURL(
+      path.join(STYLES_DIR, file),
+    ).href}">`;
 
   return `<!doctype html>
 <html>
@@ -221,7 +229,7 @@ const measure = async (options: LayoutOptions): Promise<Measurements> => {
   // Each variant gets its own file so Chrome never serves a cached layout.
   const file = path.join(tmpDir, `layout-${htmlIndex++}.html`);
   fs.writeFileSync(file, buildHtml(options));
-  await page.goto(`file://${file}`, { waitUntil: "load" });
+  await page.goto(pathToFileURL(file).href, { waitUntil: "load" });
 
   return page.evaluate(() => {
     const box = (selector: string) => {
