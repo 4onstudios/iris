@@ -425,6 +425,27 @@ describe(`compact layout at ${MIN_WIDTH}x${MIN_HEIGHT} (minimum desktop window)`
     expect(after.chatPanel.height).toBe(before.chatPanel.height);
   }, 90000);
 
+  it("keeps the stacked compact layout active just above the original 700px cutoff", async () => {
+    await page.setViewport({ width: 800, height: 680 });
+    try {
+      const compact = await measure({});
+
+      expect(compact.sidebarPanel.visible).toBe(true);
+      expect(compact.editorColumn.visible).toBe(true);
+      expect(compact.chatPanel.visible).toBe(true);
+      expect(compact.sidebarPanel.width).toBe(800);
+      expect(compact.editorColumn.top).toBeGreaterThanOrEqual(
+        compact.sidebarPanel.bottom,
+      );
+      expect(compact.chatPanel.top).toBeGreaterThanOrEqual(
+        compact.editorColumn.bottom,
+      );
+      expect(compact.overflowsVertically).toBe(false);
+    } finally {
+      await page.setViewport({ width: MIN_WIDTH, height: MIN_HEIGHT });
+    }
+  }, 60000);
+
   it("does not leak the stacked layout into wide windows", async () => {
     await page.setViewport({ width: 1400, height: 900 });
     try {

@@ -522,7 +522,7 @@ body.resizing * {
 }
 
 /* Better mobile responsiveness */
-@media (max-width: 700px) {
+@media (max-width: 1048px) {
   .chatbot-toggle-btn {
     bottom: 10px;
     right: 10px;
@@ -533,7 +533,7 @@ body.resizing * {
 
   .terminal-container {
     max-height: 300px;
-    /* Smaller on mobile */
+    /* Smaller on small desktop windows */
   }
 
   /* Touch-friendly resize handle */
@@ -549,12 +549,11 @@ body.resizing * {
   /*
    * Compact stacked layout.
    *
-   * The side-by-side layout needs the 48px activity bar plus the minimum
-   * panel widths (48px sidebar + 300px editor + 300px chat ~= 696px), so at
-   * or below 700px we stack the panels vertically instead. Because
-   * `.main-content` hides overflow, every stacked child must have a bounded,
-   * flexible height — otherwise the first full-height panel eats the whole
-   * viewport and the ones below it become unreachable.
+   * The default desktop panel widths are retained in the layout (sidebar 300px,
+   * chat 400px), and the activity bar contributes 48px. With the editor's own
+   * minimum width, those totals already exceed the 700px shorthand, so a 700px
+   * breakpoint still clips the editor until roughly 1048px. We stack before the
+   * saved/default widths begin to consume the editor entirely.
    *
    * This breakpoint must stay in sync with the one in ResizablePanel.css.
    */
@@ -640,7 +639,7 @@ body.resizing * {
 }
 
 /* Tablet breakpoint */
-@media (min-width: 701px) and (max-width: 1024px) {
+@media (min-width: 1049px) and (max-width: 1400px) {
   .terminal-container {
     max-height: 400px;
   }

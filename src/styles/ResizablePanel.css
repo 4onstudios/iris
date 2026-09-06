@@ -182,12 +182,13 @@ body.resizing * {
 
 /*
  * Responsive adjustments - keep in sync with the stacking breakpoint in
- * App.css. Below 700px the panels stack vertically, so they take the full
- * width, drop their fixed full height (the parent hides overflow, so a
- * 100%-height panel would push its siblings out of view), and the
- * horizontal resize handles are hidden.
+ * App.css. Below ~1048px the saved/default panel widths (sidebar 300px,
+ * chat 400px, activity bar 48px) still exceed the editor's minimum width,
+ * so the layout must stack vertically to avoid clipping. The main content
+ * container hides overflow, so each stacked panel must drop its fixed full
+ * height and the horizontal resize handles are hidden.
  */
-@media (max-width: 700px) {
+@media (max-width: 1048px) {
   .resizable-panel {
     width: 100% !important;
     max-width: 100% !important;
