@@ -39,6 +39,15 @@ type LayoutOptions = {
   chatFullscreen?: boolean;
   terminalOpen?: boolean;
   terminalHeight?: number;
+  /**
+   * Restored panel widths. `ResizablePanel` seeds its width state from
+   * localStorage (`panel-width-<storageKey>`) and falls back to `defaultWidth`,
+   * so injecting the restored value as `defaultWidth` exercises the exact same
+   * initial render a saved width produces — without depending on localStorage,
+   * which Chrome denies on `file://` origins.
+   */
+  sidebarWidth?: number;
+  chatWidth?: number;
 };
 
 /**
@@ -53,6 +62,8 @@ const renderMainContent = ({
   chatFullscreen = false,
   terminalOpen = false,
   terminalHeight = 250,
+  sidebarWidth = 300,
+  chatWidth = 400,
 }: LayoutOptions): string => {
   const showSidebar = sidebarVisible && !chatFullscreen;
 
@@ -72,7 +83,7 @@ const renderMainContent = ({
 
         {showSidebar && (
           <ResizablePanel
-            defaultWidth={300}
+            defaultWidth={sidebarWidth}
             minWidth={48}
             maxWidth={600}
             side="left"
@@ -113,7 +124,7 @@ const renderMainContent = ({
         </div>
 
         <ResizablePanel
-          defaultWidth={400}
+          defaultWidth={chatWidth}
           minWidth={300}
           maxWidth={800}
           side="right"
@@ -446,6 +457,22 @@ describe(`compact layout at ${MIN_WIDTH}x${MIN_HEIGHT} (minimum desktop window)`
     }
   }, 60000);
 
+  it("stacks cleanly at maximum saved panel widths in a compact window", async () => {
+    await page.setViewport({ width: 800, height: 680 });
+    try {
+      const compact = await measure({ sidebarWidth: 600, chatWidth: 800 });
+
+      // Restored widths must not survive into the stacked layout.
+      expect(compact.sidebarPanel.width).toBe(800);
+      expect(compact.chatPanel.width).toBe(800);
+      expect(compact.editorColumn.visible).toBe(true);
+      expect(compact.overflowsHorizontally).toBe(false);
+      expect(compact.overflowsVertically).toBe(false);
+    } finally {
+      await page.setViewport({ width: MIN_WIDTH, height: MIN_HEIGHT });
+    }
+  }, 60000);
+
   it("does not leak the stacked layout into wide windows", async () => {
     await page.setViewport({ width: 1400, height: 900 });
     try {
@@ -459,6 +486,41 @@ describe(`compact layout at ${MIN_WIDTH}x${MIN_HEIGHT} (minimum desktop window)`
       // Side-by-side means they share the same vertical band.
       expect(wide.sidebarPanel.top).toBe(wide.chatPanel.top);
       expect(wide.editorColumn.top).toBe(wide.sidebarPanel.top);
+      expect(wide.overflowsHorizontally).toBe(false);
+    } finally {
+      await page.setViewport({ width: MIN_WIDTH, height: MIN_HEIGHT });
+    }
+  }, 60000);
+
+  it("keeps the editor usable at maximum saved panel widths in a wide window", async () => {
+    // Worst case above the compact breakpoint: a sidebar restored at its 600px
+    // maximum plus a chat restored at its 800px maximum plus the 48px activity
+    // bar needs 1448px — more than this 1400px window has.
+    await page.setViewport({ width: 1400, height: 900 });
+    try {
+      const wide = await measure({ sidebarWidth: 600, chatWidth: 800 });
+
+      // The panels are side by side (not stacked), so this is the wide layout.
+      expect(wide.sidebarPanel.top).toBe(wide.chatPanel.top);
+      expect(wide.editorColumn.top).toBe(wide.sidebarPanel.top);
+
+      // The editor must survive with usable width rather than collapsing.
+      expect(wide.editorColumn.width).toBeGreaterThanOrEqual(300);
+      expect(wide.editorContainer.visible).toBe(true);
+      expect(wide.editorContainer.width).toBeGreaterThanOrEqual(300);
+
+      // The panels give up the overflow instead, while staying above their own
+      // configured minimums (sidebar 48, chat 300).
+      expect(wide.sidebarPanel.width).toBeLessThan(600);
+      expect(wide.chatPanel.width).toBeLessThan(800);
+      expect(wide.sidebarPanel.width).toBeGreaterThanOrEqual(48);
+      expect(wide.chatPanel.width).toBeGreaterThanOrEqual(300);
+
+      // Everything still fits: no clipping, no horizontal scroll.
+      expect(
+        wide.activityBar.width + wide.sidebarPanel.width +
+          wide.editorColumn.width + wide.chatPanel.width,
+      ).toBeLessThanOrEqual(1400);
       expect(wide.overflowsHorizontally).toBe(false);
     } finally {
       await page.setViewport({ width: MIN_WIDTH, height: MIN_HEIGHT });

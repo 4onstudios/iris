@@ -195,7 +195,18 @@ const ResizablePanel = ({
       className={`resizable-panel ${displaySide}${
         isFullyCollapsed ? " collapsed" : ""
       }${className ? ` ${className}` : ""}`}
-      style={{ width: `${actualWidth}px`, ...style }}
+      style={{
+        width: `${actualWidth}px`,
+        /*
+         * The panel may shrink when the restored widths of all panels exceed
+         * the window (see `.main-content > .resizable-panel` in App.css). Flex
+         * items default to `min-width: auto`, which would block that shrinking,
+         * so publish the configured minimum as the floor. A collapsed panel
+         * (forced to 0) must be free to reach 0.
+         */
+        minWidth: isFullyCollapsed ? 0 : Math.min(minWidth, actualWidth),
+        ...style,
+      }}
     >
       <div className="panel-content">{children}</div>
       {!hideResizeHandle && (

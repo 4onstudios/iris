@@ -182,16 +182,24 @@ body.resizing * {
 
 /*
  * Responsive adjustments - keep in sync with the stacking breakpoint in
- * App.css. Below ~1048px the saved/default panel widths (sidebar 300px,
- * chat 400px, activity bar 48px) still exceed the editor's minimum width,
- * so the layout must stack vertically to avoid clipping. The main content
- * container hides overflow, so each stacked panel must drop its fixed full
- * height and the horizontal resize handles are hidden.
+ * App.css. Below ~1048px even the default panel widths (sidebar 300px,
+ * chat 400px, activity bar 48px) leave the editor below its minimum width,
+ * so the layout must stack vertically to avoid clipping. Above this width,
+ * over-subscribed *restored* widths are handled by shrinking the panels (see
+ * `.main-content > .editor-column` in App.css) rather than stacking. The main
+ * content container hides overflow, so each stacked panel must drop its fixed
+ * full height and the horizontal resize handles are hidden.
  */
 @media (max-width: 1048px) {
   .resizable-panel {
     width: 100% !important;
     max-width: 100% !important;
+    /*
+     * The component publishes its configured minimum inline so the side-by-side
+     * layout can shrink panels without starving the editor. Stacked panels are
+     * full-width, so that floor would only risk horizontal overflow here.
+     */
+    min-width: 0 !important;
     height: auto;
     min-height: 0;
     flex-shrink: 1;

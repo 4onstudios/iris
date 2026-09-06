@@ -46,6 +46,25 @@
   flex: 1;
 }
 
+/*
+ * Above the compact breakpoint the panels sit side by side at their own
+ * (possibly restored) widths. A saved sidebar of 600px plus a saved chat of
+ * 800px plus the 48px activity bar needs 1448px, which is more than a 1400px
+ * window has, so the editor would be squeezed to zero and its content clipped.
+ *
+ * Give the editor column a hard floor equal to the editor's own minimum width
+ * and let the panels shrink instead: flexbox then shrinks the two panels
+ * proportionally by exactly the overflow amount, so restored widths are
+ * clamped to whatever space is left over rather than starving the editor.
+ */
+.main-content > .editor-column {
+  min-width: 300px;
+}
+
+.main-content > .resizable-panel {
+  flex-shrink: 1;
+}
+
 .chatbot-fullscreen-panel {
   flex: 1 1 auto;
   min-width: 0;
@@ -549,11 +568,15 @@ body.resizing * {
   /*
    * Compact stacked layout.
    *
-   * The default desktop panel widths are retained in the layout (sidebar 300px,
-   * chat 400px), and the activity bar contributes 48px. With the editor's own
-   * minimum width, those totals already exceed the 700px shorthand, so a 700px
-   * breakpoint still clips the editor until roughly 1048px. We stack before the
-   * saved/default widths begin to consume the editor entirely.
+   * Below this width even the *default* panel widths (sidebar 300px, chat
+   * 400px) plus the 48px activity bar leave the editor below its 300px
+   * minimum, so side-by-side stops being viable and we stack instead.
+   *
+   * Wider windows can still be over-subscribed by *restored* widths (sidebar
+   * up to 600px, chat up to 800px). That case is not handled by this
+   * breakpoint — see the `.main-content > .editor-column` min-width and the
+   * panel `flex-shrink` rules above, which clamp restored widths against the
+   * space the editor requires.
    *
    * This breakpoint must stay in sync with the one in ResizablePanel.css.
    */
