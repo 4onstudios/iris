@@ -573,13 +573,13 @@ fn open_new_workspace_window<R: Runtime>(
         tauri::WebviewUrl::App(window_url.into()),
     )
     .title(&workspace_window_title(workspace_path))
-    .center()
-    .inner_size(1400.0, 900.0)
-    .min_inner_size(1024.0, 680.0)
-    .focused(true)
-    .visible(true)
-    .resizable(true)
-    .use_https_scheme(true);
+    .center();
+    builder = crate::window_size::apply(builder);
+    builder = builder
+        .focused(true)
+        .visible(true)
+        .resizable(true)
+        .use_https_scheme(true);
 
     #[cfg(target_os = "macos")]
     {
