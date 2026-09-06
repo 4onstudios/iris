@@ -180,6 +180,7 @@ jest.mock("../src/addons/extensions", () => ({
 }));
 
 import ChatBot from "../src/containers/ChatBot";
+import * as chatSessionStoreModule from "../src/library/chatSessionStore";
 
 const makeJsonResponse = (data: unknown, ok = true, status = 200) => ({
   ok,
@@ -251,10 +252,51 @@ describe("ChatBot fullscreen toggle across session list navigation", () => {
     root.unmount();
     container.remove();
     jest.clearAllMocks();
+    jest.restoreAllMocks();
   });
 
   it("keeps the fullscreen toggle reachable after navigating back to the session list", async () => {
     const onToggleFullscreen = jest.fn();
+    const sessionId = "session-1";
+    const now = Date.now();
+    const sessions = [
+      {
+        id: sessionId,
+        title: "Session 1",
+        createdAt: now,
+        updatedAt: now,
+        messageCount: 0,
+      },
+    ];
+
+    jest.spyOn(chatSessionStoreModule, "createChatSessionStore").mockReturnValue({
+      bootstrap: async () => ({
+        activeSessionId: sessionId,
+        sessions,
+        messages: [],
+        timelineState: undefined,
+      }),
+      createSession: async () => ({
+        activeSessionId: sessionId,
+        sessions,
+        messages: [],
+        timelineState: undefined,
+      }),
+      openSession: async () => ({
+        activeSessionId: sessionId,
+        sessions,
+        messages: [],
+        timelineState: undefined,
+      }),
+      persistSession: async () => ({ sessions }),
+      deleteSession: async () => ({
+        activeSessionId: null,
+        sessions: [],
+        messages: [],
+        timelineState: undefined,
+      }),
+      clearAllLocal: () => {},
+    } as any);
 
     await act(async () => {
       root.render(
@@ -268,12 +310,28 @@ describe("ChatBot fullscreen toggle across session list navigation", () => {
     });
     await flush(6);
 
-    // In the default (session) view, the fullscreen control lives in chatbot-main.
-    const mainFullscreenButton = await waitForSelector(container, ".chatbot-main .chatbot-fullscreen-button", 30);
-    expect(mainFullscreenButton).toBeTruthy();
+    // Navigate the way a user does: open a session from the visible list.
+    const sessionListItem = (await waitForSelector(
+      container,
+      ".chatbot-session-list-item",
+      30,
+    )) as HTMLElement | null;
+    expect(sessionListItem).toBeTruthy();
 
-    // Navigate to "Back to chat sessions".
-    const backToSessionsButton = Array.from(container.querySelectorAll("button")).find(
+    await act(async () => {
+      sessionListItem?.click();
+    });
+    await flush(6);
+
+    // The main chat view is now the visible one and owns the fullscreen control.
+    const chatbotMain = container.querySelector(".chatbot-main");
+    expect(chatbotMain?.classList.contains("chatbot-view-hidden")).toBe(false);
+    expect(chatbotMain?.querySelector(".chatbot-fullscreen-button")).toBeTruthy();
+
+    // Navigate back to the session list using the visible back button.
+    const backToSessionsButton = Array.from(
+      chatbotMain?.querySelectorAll("button") || [],
+    ).find(
       (button) => (button.getAttribute("aria-label") || "") === "Back to chat sessions",
     ) as HTMLButtonElement | undefined;
     expect(backToSessionsButton).toBeTruthy();

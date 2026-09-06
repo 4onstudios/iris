@@ -545,15 +545,14 @@ body.resizing * {
     top: 7px;
     height: 1px;
   }
-}
 
-/*
- * Stack the sidebar/editor/chat panels vertically only below the desktop
- * (Tauri) window's minimum width (600px). Above that, keep the normal
- * side-by-side resizable layout so the app remains usable at the narrower
- * desktop widths the window can now be resized down to.
- */
-@media (max-width: 599px) {
+  /*
+   * Stack the sidebar/editor/chat panels vertically at or below 700px.
+   * The side-by-side layout needs the 48px activity bar plus the minimum
+   * panel widths (48px sidebar + 300px editor + 300px chat ≈ 696px), so
+   * below this width `.main-content` would clip its non-shrinking panels.
+   * This breakpoint must stay in sync with the one in ResizablePanel.css.
+   */
   .app .body {
     flex-direction: column;
     width: 100%;

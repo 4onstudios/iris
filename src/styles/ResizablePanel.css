@@ -180,8 +180,12 @@ body.resizing * {
   }
 }
 
-/* Responsive adjustments - only stack below the desktop minimum width (600px) */
-@media (max-width: 599px) {
+/*
+ * Responsive adjustments - keep in sync with the stacking breakpoint in
+ * App.css. Below 700px the panels' stored pixel widths no longer fit
+ * side-by-side, so they go full width and the resize handles are hidden.
+ */
+@media (max-width: 700px) {
   .resizable-panel {
     width: 100% !important;
     max-width: 100% !important;
