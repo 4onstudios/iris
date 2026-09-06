@@ -547,10 +547,15 @@ body.resizing * {
   }
 
   /*
-   * Stack the sidebar/editor/chat panels vertically at or below 700px.
+   * Compact stacked layout.
+   *
    * The side-by-side layout needs the 48px activity bar plus the minimum
-   * panel widths (48px sidebar + 300px editor + 300px chat ≈ 696px), so
-   * below this width `.main-content` would clip its non-shrinking panels.
+   * panel widths (48px sidebar + 300px editor + 300px chat ~= 696px), so at
+   * or below 700px we stack the panels vertically instead. Because
+   * `.main-content` hides overflow, every stacked child must have a bounded,
+   * flexible height — otherwise the first full-height panel eats the whole
+   * viewport and the ones below it become unreachable.
+   *
    * This breakpoint must stay in sync with the one in ResizablePanel.css.
    */
   .app .body {
@@ -560,6 +565,42 @@ body.resizing * {
 
   .main-content {
     flex-direction: column;
+  }
+
+  /* The activity bar becomes a horizontal strip above the stacked panels. */
+  .sidebar-activity-bar-host {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    flex: 0 0 auto;
+    border-right: none;
+    border-bottom: 1px solid var(--color-border);
+    overflow-x: auto;
+  }
+
+  .sidebar-activity-bar-host .sidebar-icons {
+    flex-direction: row;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    flex: 1 1 auto;
+    border-right: none;
+  }
+
+  /*
+   * Share the remaining height between the stacked panels instead of letting
+   * each one claim 100%. The editor gets double weight since it is the
+   * primary work surface.
+   */
+  .main-content > .resizable-panel {
+    height: auto;
+    min-height: 0;
+    flex: 1 1 0;
+  }
+
+  .main-content > .editor-column {
+    min-height: 0;
+    flex: 2 1 0;
   }
 
   .editor-container {
