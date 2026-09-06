@@ -15,7 +15,7 @@ pub const DEFAULT_HEIGHT: f64 = 900.0;
 
 /// Minimum window width.
 ///
-/// The frontend stacks its panels at or below 700px (see the coordinated
+/// The frontend stacks its panels at or below 1048px (see the coordinated
 /// breakpoints in `src/styles/App.css` and `src/styles/ResizablePanel.css`),
 /// so the app stays usable down to this width.
 pub const MIN_WIDTH: f64 = 600.0;

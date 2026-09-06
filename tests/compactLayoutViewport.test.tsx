@@ -65,7 +65,10 @@ const renderMainContent = ({
   sidebarWidth = 300,
   chatWidth = 400,
 }: LayoutOptions): string => {
-  const showSidebar = sidebarVisible && !chatFullscreen;
+  // Kept mounted while chat is fullscreen and hidden instead, so the sidebar's
+  // local state survives the toggle (mirrors App.tsx).
+  const showSidebar = sidebarVisible;
+  const hideSidebar = sidebarVisible && chatFullscreen;
 
   return renderToStaticMarkup(
     <div className="body">
@@ -74,6 +77,7 @@ const renderMainContent = ({
           <div
             id="sidebar-activity-bar-host"
             className="sidebar-activity-bar-host"
+            style={{ display: hideSidebar ? "none" : undefined }}
           >
             <div className="sidebar-icons">
               <div className="sidebar-icon" data-testid="activity-icon" />
@@ -90,7 +94,8 @@ const renderMainContent = ({
             storageKey={null}
             forceWidth={sidebarExpanded ? null : 0}
             snapThreshold={120}
-            style={{ order: 0 }}
+            hideResizeHandle={hideSidebar}
+            style={{ display: hideSidebar ? "none" : undefined, order: 0 }}
           >
             <div data-testid="sidebar-body" className="sidebar-probe">
               sidebar
@@ -415,9 +420,12 @@ describe(`compact layout at ${MIN_WIDTH}x${MIN_HEIGHT} (minimum desktop window)`
     const fullscreen = await measure({ chatFullscreen: true });
     const after = await measure({ chatFullscreen: false });
 
-    // Fullscreen: sidebar and activity bar unmount, editor column is hidden.
-    expect(fullscreen.sidebarPanel.present).toBe(false);
-    expect(fullscreen.activityBar.present).toBe(false);
+    // Fullscreen: sidebar and activity bar stay mounted (preserving their
+    // state) but are hidden, as is the editor column.
+    expect(fullscreen.sidebarPanel.present).toBe(true);
+    expect(fullscreen.sidebarPanel.visible).toBe(false);
+    expect(fullscreen.activityBar.present).toBe(true);
+    expect(fullscreen.activityBar.visible).toBe(false);
     expect(fullscreen.editorColumn.visible).toBe(false);
 
     // Chat takes the whole content area rather than a stacked slice.

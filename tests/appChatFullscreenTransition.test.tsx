@@ -240,9 +240,33 @@ jest.mock("../src/library/iconSizes", () => ({
   ICON_SIZE: { illustration: 48 },
 }));
 
+let mockSidebarMountCount = 0;
 jest.mock("../src/containers/SideBar", () => ({
   __esModule: true,
-  default: () => mockReact.createElement("div", { className: "sidebar-stub" }),
+  default: () => {
+    const React = require("react");
+    // Stands in for SideBar's local transient state (typed commit message,
+    // source filter, selected path, active tab) that a remount would discard.
+    const [commitMessage, setCommitMessage] = React.useState("");
+    const instanceId = React.useRef(null);
+    if (instanceId.current === null) {
+      mockSidebarMountCount += 1;
+      instanceId.current = mockSidebarMountCount;
+    }
+    return React.createElement(
+      "div",
+      { className: "sidebar-stub", "data-instance": String(instanceId.current) },
+      React.createElement(
+        "span",
+        { className: "sidebar-commit-message" },
+        commitMessage,
+      ),
+      React.createElement("button", {
+        className: "sidebar-set-commit-message",
+        onClick: () => setCommitMessage("wip: unsent commit message"),
+      }),
+    );
+  },
 }));
 
 jest.mock("../src/components/icons", () => ({
@@ -284,6 +308,7 @@ describe("App chat fullscreen transition", () => {
 
   beforeEach(() => {
     mockChatBotMountCount = 0;
+    mockSidebarMountCount = 0;
     container = document.createElement("div");
     document.body.appendChild(container);
 
@@ -326,17 +351,29 @@ describe("App chat fullscreen transition", () => {
     ) as HTMLElement | null;
     expect(editorColumn).toBeTruthy();
 
-    // Normal layout: activity bar, sidebar and editor are all present.
-    expect(container.querySelector("#sidebar-activity-bar-host")).toBeTruthy();
+    const sidebarPanel = () =>
+      container.querySelector(".sidebar-stub")?.closest(".resizable-panel") as
+        | HTMLElement
+        | null;
+
+    // Normal layout: activity bar, sidebar and editor are all visible.
+    const activityBar = () =>
+      container.querySelector("#sidebar-activity-bar-host") as HTMLElement | null;
+    expect(activityBar()).toBeTruthy();
+    expect(activityBar()?.style.display).not.toBe("none");
     expect(container.querySelector(".sidebar-stub")).toBeTruthy();
+    expect(sidebarPanel()?.style.display).not.toBe("none");
     expect(editorColumn?.style.display).not.toBe("none");
 
     await clickFullscreenToggle(container);
 
-    // Fullscreen: the sidebar (and its activity bar) unmount and the editor
-    // column is hidden, leaving the chat as the only visible surface.
-    expect(container.querySelector("#sidebar-activity-bar-host")).toBeNull();
-    expect(container.querySelector(".sidebar-stub")).toBeNull();
+    // Fullscreen: the sidebar and its activity bar stay mounted (so their state
+    // survives) but are hidden, as is the editor column, leaving the chat as
+    // the only visible surface.
+    expect(activityBar()).toBeTruthy();
+    expect(activityBar()?.style.display).toBe("none");
+    expect(container.querySelector(".sidebar-stub")).toBeTruthy();
+    expect(sidebarPanel()?.style.display).toBe("none");
     expect(
       (container.querySelector(".editor-column") as HTMLElement).style.display,
     ).toBe("none");
@@ -347,14 +384,52 @@ describe("App chat fullscreen transition", () => {
     await clickFullscreenToggle(container);
 
     // Exiting restores the normal layout.
-    expect(container.querySelector("#sidebar-activity-bar-host")).toBeTruthy();
+    expect(activityBar()).toBeTruthy();
+    expect(activityBar()?.style.display).not.toBe("none");
     expect(container.querySelector(".sidebar-stub")).toBeTruthy();
+    expect(sidebarPanel()?.style.display).not.toBe("none");
     expect(
       (container.querySelector(".editor-column") as HTMLElement).style.display,
     ).not.toBe("none");
     expect(
       container.querySelector(".resizable-panel.chatbot-fullscreen-panel"),
     ).toBeNull();
+  });
+
+  it("keeps the same Sidebar instance and its state across the round trip", async () => {
+    await renderApp();
+
+    const instanceBefore = container
+      .querySelector(".sidebar-stub")
+      ?.getAttribute("data-instance");
+    expect(instanceBefore).toBe("1");
+
+    // Stand-in for a typed-but-uncommitted commit message, which SideBar keeps
+    // in local state and would lose on a remount.
+    await act(async () => {
+      (
+        container.querySelector(
+          ".sidebar-set-commit-message",
+        ) as HTMLButtonElement
+      ).click();
+    });
+    expect(
+      container.querySelector(".sidebar-commit-message")?.textContent,
+    ).toBe("wip: unsent commit message");
+
+    await clickFullscreenToggle(container);
+    await clickFullscreenToggle(container);
+
+    expect(
+      container.querySelector(".sidebar-stub")?.getAttribute("data-instance"),
+    ).toBe(instanceBefore);
+    expect(
+      container.querySelector(".sidebar-commit-message")?.textContent,
+    ).toBe("wip: unsent commit message");
+
+    // The stub increments on every mount, so this proves Sidebar was never
+    // unmounted and remounted during the transition.
+    expect(mockSidebarMountCount).toBe(1);
   });
 
   it("keeps the same ChatBot instance and its state across the round trip", async () => {

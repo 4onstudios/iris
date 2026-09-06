@@ -5804,14 +5804,28 @@ const App = (props: any) => {
                 isTerminalOpen ? "with-terminal" : ""
               }`}
             >
-              {isSidebarVisible && !isChatFullscreen && (
+              {/*
+                * Kept mounted while chat is fullscreen (only hidden) so the
+                * Sidebar subtree below survives the toggle. Unmounting it would
+                * also destroy the portal target the sidebar resolves once on
+                * mount, stranding the activity bar on restore.
+                */}
+              {isSidebarVisible && (
                 <div
                   id="sidebar-activity-bar-host"
                   className="sidebar-activity-bar-host"
+                  style={{ display: isChatFullscreen ? "none" : undefined }}
                 />
               )}
 
-              {isSidebarVisible && !isChatFullscreen && (
+              {/*
+                * Single stable Sidebar mount — same rationale as the ChatBot
+                * panel below. Sidebar keeps transient state locally (typed
+                * commit message, source filter, selected path, active tab), so
+                * unmounting it on fullscreen would silently discard a user's
+                * in-progress work. Hide the panel's presentation instead.
+                */}
+              {isSidebarVisible && (
                 <ResizablePanel
                   defaultWidth={300}
                   minWidth={48}
@@ -5826,7 +5840,9 @@ const App = (props: any) => {
                   storageKey="sidebar"
                   forceWidth={isSidebarPanelExpanded ? null : 0}
                   snapThreshold={120}
+                  hideResizeHandle={isChatFullscreen}
                   style={{
+                    display: isChatFullscreen ? "none" : undefined,
                     order:
                       layoutArrangement === "assistant-editor-sidebar"
                         ? 2
