@@ -186,12 +186,15 @@ const ResizablePanel = ({
   };
 
   const isCollapsed = forceWidth !== null;
+  const isFullyCollapsed = actualWidth === 0;
   const displaySide = side === "between" ? "left" : side;
 
   return (
     <div
       ref={panelRef}
-      className={`resizable-panel ${displaySide}${className ? ` ${className}` : ""}`}
+      className={`resizable-panel ${displaySide}${
+        isFullyCollapsed ? " collapsed" : ""
+      }${className ? ` ${className}` : ""}`}
       style={{ width: `${actualWidth}px`, ...style }}
     >
       <div className="panel-content">{children}</div>

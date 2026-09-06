@@ -199,4 +199,16 @@ body.resizing * {
   .resize-handle {
     display: none;
   }
+
+  /*
+   * A collapsed panel is width-forced to 0, but the `width: 100% !important`
+   * above overrides that in the stacked layout. Zero out its height instead
+   * so collapsing still releases its share of the vertical space.
+   */
+  .resizable-panel.collapsed {
+    height: 0;
+    min-height: 0;
+    flex: 0 0 0;
+    overflow: hidden;
+  }
 }

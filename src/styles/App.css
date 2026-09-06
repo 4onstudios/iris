@@ -598,6 +598,19 @@ body.resizing * {
     flex: 1 1 0;
   }
 
+  /*
+   * A collapsed panel is width-forced to 0, but the stacked layout forces
+   * panels to full width, so zero out its height instead. This lives here
+   * (not only in ResizablePanel.css) because the rule above has equal
+   * specificity and App.css is loaded last.
+   */
+  .main-content > .resizable-panel.collapsed {
+    height: 0;
+    min-height: 0;
+    flex: 0 0 0;
+    overflow: hidden;
+  }
+
   .main-content > .editor-column {
     min-height: 0;
     flex: 2 1 0;
