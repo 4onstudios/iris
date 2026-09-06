@@ -5851,7 +5851,7 @@ const App = (props: any) => {
               )}
 
               <div
-                className="editor-column"
+                className={`editor-column${isTerminalOpen ? " has-terminal" : ""}`}
                 style={{
                   display: isChatFullscreen ? "none" : undefined,
                   order:

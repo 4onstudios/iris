@@ -616,8 +616,26 @@ body.resizing * {
     flex: 2 1 0;
   }
 
+  /*
+   * Reserve room for the editor itself. The editor column also holds the
+   * terminal, whose inline height (250px by default, and up to 600px when
+   * restored from saved window state) would otherwise consume the whole
+   * column and leave the editor at a few pixels. Let the terminal shrink and
+   * cap it relative to the column so the editor always keeps usable height.
+   */
+  .main-content > .editor-column.has-terminal {
+    min-height: 240px;
+  }
+
   .editor-container {
     min-width: 100%;
+    min-height: 140px;
+  }
+
+  .main-content > .editor-column .terminal-container {
+    flex-shrink: 1;
+    min-height: 80px;
+    max-height: 45%;
   }
 }
 
