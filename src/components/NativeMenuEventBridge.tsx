@@ -3,6 +3,8 @@ import { listen } from "@tauri-apps/api/event";
 
 import { eventBus, Events } from "../library/eventBus";
 import { isTauri } from "../library/tauri";
+import { tauriImport } from "../library/tauriImport";
+import { getRecentWorkspaces } from "../library/workspaceRecents";
 
 const menuEvents: Array<[string, string]> = [
   ["airis-menu-open-folder", Events.OPEN_WORKSPACE_DIALOG],
@@ -31,7 +33,23 @@ const NativeMenuEventBridge = () => {
       }),
     );
 
+    const syncRecentWorkspaces = async () => {
+      const recents = await getRecentWorkspaces(8);
+      const { invoke } = await tauriImport("@tauri-apps/api/tauri");
+      await invoke("update_recent_workspace_menu", {
+        workspaces: recents.map((workspace) => ({
+          name: workspace.name || workspace.path,
+          path: workspace.path,
+        })),
+      });
+    };
+    void syncRecentWorkspaces().catch((error) => {
+      console.warn("Failed to sync native recent workspaces:", error);
+    });
+    window.addEventListener("workspaceChanged", syncRecentWorkspaces);
+
     return () => {
+      window.removeEventListener("workspaceChanged", syncRecentWorkspaces);
       void Promise.all(registrations).then((cleanups) => {
         cleanups.forEach((cleanup) => cleanup());
       });

@@ -158,6 +158,31 @@ fn open_empty_workspace_window(app: tauri::AppHandle) -> Result<bool, String> {
     create_workspace_window(&app, None)
 }
 
+#[derive(serde::Deserialize)]
+struct RecentWorkspaceMenuItem {
+    name: String,
+    path: String,
+}
+
+#[tauri::command]
+fn update_recent_workspace_menu(
+    app: tauri::AppHandle,
+    workspaces: Vec<RecentWorkspaceMenuItem>,
+) -> Result<(), String> {
+    let items = workspaces
+        .into_iter()
+        .enumerate()
+        .map(|(index, workspace)| {
+            (
+                format!("recent-workspace-{}", index),
+                workspace.name,
+                workspace.path,
+            )
+        })
+        .collect::<Vec<_>>();
+    menu::update_recent_workspaces(&app, items).map_err(|error| error.to_string())
+}
+
 pub(crate) fn create_empty_workspace_window(
     app: &tauri::AppHandle,
 ) -> Result<bool, String> {
@@ -616,6 +641,7 @@ fn main() {
             get_agent_port,
             open_workspace_window,
             open_empty_workspace_window,
+            update_recent_workspace_menu,
             open_workspace_in_new_instance,
             note_recent_workspace,
             search::search_files,

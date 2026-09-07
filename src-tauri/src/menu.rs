@@ -3,11 +3,35 @@ use tauri::{
     AppHandle, Emitter, Manager, Runtime,
 };
 use tauri_plugin_shell::ShellExt;
+use std::sync::{Mutex, OnceLock};
+
+static RECENT_WORKSPACES: OnceLock<Mutex<Vec<(String, String, String)>>> = OnceLock::new();
+
+fn recent_workspaces() -> &'static Mutex<Vec<(String, String, String)>> {
+    RECENT_WORKSPACES.get_or_init(|| Mutex::new(Vec::new()))
+}
 
 pub fn handle_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
     let event_id = event.id().0.as_str();
 
     match event_id {
+        id if id.starts_with("recent-workspace-") => {
+            let path = recent_workspaces()
+                .lock()
+                .ok()
+                .and_then(|items| {
+                    items
+                        .iter()
+                        .find(|(item_id, _, _)| item_id == id)
+                        .map(|(_, _, path)| path.clone())
+                });
+            if let Some(path) = path {
+                if let Err(error) = crate::create_workspace_window(app, Some(&path)) {
+                    eprintln!("[menu] Failed to open recent workspace: {}", error);
+                }
+            }
+            return;
+        }
         "new-window" => {
             if let Err(error) = crate::create_empty_workspace_window(app) {
                 eprintln!("[menu] Failed to open new window: {}", error);
@@ -39,7 +63,6 @@ pub fn handle_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
         "open-folder" => Some("airis-menu-open-folder"),
         "new-file" => Some("airis-menu-new-file"),
         "new-folder" => Some("airis-menu-new-folder"),
-        "open-recent" => Some("airis-menu-open-recent"),
         "close-workspace" => Some("airis-menu-close-workspace"),
         "refresh-workspace" => Some("airis-menu-refresh-workspace"),
         "search" => Some("airis-menu-search"),
@@ -76,6 +99,24 @@ pub fn build_app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> 
         .separator()
         .item(&PredefinedMenuItem::quit(app, Some("Quit AIRIS"))?)
         .build()?;
+    let recent_items = recent_workspaces()
+        .lock()
+        .map(|items| items.clone())
+        .unwrap_or_default();
+    let mut recent = SubmenuBuilder::with_id(app, "open-recent", "Open Recent");
+    if recent_items.is_empty() {
+        recent = recent.item(
+            &MenuItemBuilder::with_id("no-recent-workspaces", "No Recent Workspaces")
+                .enabled(false)
+                .build(app)?,
+        );
+    } else {
+        for (item_id, name, _) in &recent_items {
+            recent = recent.item(&MenuItemBuilder::with_id(item_id, name).build(app)?);
+        }
+    }
+    let recent = recent.build()?;
+
     let file = SubmenuBuilder::new(app, "File")
         .item(&MenuItemBuilder::with_id("new-file", "New File").build(app)?)
         .item(&MenuItemBuilder::with_id("new-folder", "New Folder").build(app)?)
@@ -92,13 +133,7 @@ pub fn build_app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> 
         )
         .separator()
         .item(
-            &SubmenuBuilder::with_id(app, "open-recent", "Open Recent")
-                .item(
-                    &MenuItemBuilder::with_id("no-recent-workspaces", "No Recent Workspaces")
-                        .enabled(false)
-                        .build(app)?,
-                )
-                .build()?,
+            &recent,
         )
         .separator()
         .item(
@@ -157,4 +192,14 @@ pub fn build_app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> 
     MenuBuilder::new(app)
         .items(&[&about, &file, &edit, &view, &window, &help])
         .build()
+}
+
+pub fn update_recent_workspaces<R: Runtime>(
+    app: &AppHandle<R>,
+    workspaces: Vec<(String, String, String)>,
+) -> tauri::Result<()> {
+    if let Ok(mut recent) = recent_workspaces().lock() {
+        *recent = workspaces;
+    }
+    app.set_menu(build_app_menu(app)?).map(|_| ())
 }
