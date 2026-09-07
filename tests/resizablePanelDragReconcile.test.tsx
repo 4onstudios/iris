@@ -212,10 +212,6 @@ describe("ResizablePanel drag reconciliation", () => {
     });
 
     const panel = container.querySelector(".resizable-panel") as HTMLElement;
-    // `side="left"` measures from the container's left edge.
-    jest
-      .spyOn(container, "getBoundingClientRect")
-      .mockReturnValue({ left: 0, right: 1400, width: 1400 } as DOMRect);
 
     const restore = stubRenderedWidth(panel, 700);
     await mouseDownOnHandle(
@@ -226,10 +222,98 @@ describe("ResizablePanel drag reconciliation", () => {
 
     expect(panelWidth(panel)).toBe(700);
 
-    // Pointer moves to 650: the panel follows it rather than tracking from a
-    // stale 800px origin.
+    // Pointer moves 50px left: the panel follows it rather than tracking from
+    // a stale 800px origin.
     await mouseMove(650);
     expect(panelWidth(panel)).toBe(650);
+
+    await mouseUp();
+  });
+
+  it("resizes by pointer delta when the panel is offset from the container edge", async () => {
+    // App renders the 48px activity-bar host before a `side="left"` sidebar,
+    // so the panel does not start at the container's left edge. Deriving the
+    // width as `clientX - containerRect.left` would add that 48px offset and
+    // jump the panel on the very first move.
+    const ACTIVITY_BAR = 48;
+    const RENDERED = 700;
+
+    await act(async () => {
+      ReactDOM.render(
+        <div>
+          <div className="activity-bar-host" />
+          <ResizablePanel
+            defaultWidth={800}
+            minWidth={300}
+            maxWidth={800}
+            side="left"
+            storageKey="sidebar"
+          >
+            <div />
+          </ResizablePanel>
+        </div>,
+        container,
+      );
+    });
+
+    const panel = container.querySelector(".resizable-panel") as HTMLElement;
+    const row = panel.parentElement as HTMLElement;
+    jest
+      .spyOn(row, "getBoundingClientRect")
+      .mockReturnValue({ left: 0, right: 1400, width: 1400 } as DOMRect);
+
+    const restore = stubRenderedWidth(panel, RENDERED);
+    // The panel's right edge — and so the handle — sits at 48 + 700 = 748.
+    await mouseDownOnHandle(
+      container.querySelector(".resize-handle") as HTMLElement,
+      ACTIVITY_BAR + RENDERED,
+    );
+    restore();
+
+    expect(panelWidth(panel)).toBe(RENDERED);
+
+    // The pointer has not moved, so the width must not change. The absolute
+    // formula would report 748 here and shove the edge 48px off the pointer.
+    await mouseMove(ACTIVITY_BAR + RENDERED);
+    expect(panelWidth(panel)).toBe(RENDERED);
+
+    // A real 60px drag moves the edge by exactly 60px.
+    await mouseMove(ACTIVITY_BAR + RENDERED - 60);
+    expect(panelWidth(panel)).toBe(RENDERED - 60);
+
+    await mouseUp();
+  });
+
+  it("inverts the delta for a right-side panel", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        <ResizablePanel
+          defaultWidth={800}
+          minWidth={300}
+          maxWidth={800}
+          side="right"
+          storageKey="chatbot"
+        >
+          <div />
+        </ResizablePanel>,
+        container,
+      );
+    });
+
+    const panel = container.querySelector(".resizable-panel") as HTMLElement;
+    const restore = stubRenderedWidth(panel, 700);
+    await mouseDownOnHandle(
+      container.querySelector(".resize-handle") as HTMLElement,
+      600,
+    );
+    restore();
+
+    // The handle is on the panel's left edge, so dragging left widens it.
+    await mouseMove(540);
+    expect(panelWidth(panel)).toBe(760);
+
+    await mouseMove(660);
+    expect(panelWidth(panel)).toBe(640);
 
     await mouseUp();
   });

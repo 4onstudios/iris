@@ -62,8 +62,8 @@ const ResizablePanel = ({
   const onSnapRef = useRef(onSnap);
   const snapThresholdRef = useRef(snapThreshold);
   const defaultWidthRef = useRef(defaultWidth);
-  const betweenStartXRef = useRef(0);
-  const betweenStartWidthRef = useRef(0);
+  const dragStartXRef = useRef(0);
+  const dragStartWidthRef = useRef(0);
   useEffect(() => {
     forceWidthRef.current = forceWidth;
   }, [forceWidth]);
@@ -118,19 +118,22 @@ const ResizablePanel = ({
     const handleMouseMove = (e: { clientX: number; }) => {
       if (!isDragging) return;
 
-      const container = panelRef.current?.parentElement;
-      if (!container) return;
-
-      const containerRect = container.getBoundingClientRect();
-      let newWidth;
-
-      if (side === "left") {
-        newWidth = e.clientX - containerRect.left;
-      } else if (side === "right") {
-        newWidth = containerRect.right - e.clientX;
-      } else {
-        newWidth = betweenStartWidthRef.current + (e.clientX - betweenStartXRef.current);
-      }
+      /*
+       * Always resize by the pointer *delta* from the drag start, never from
+       * an absolute position within the container.
+       *
+       * `clientX - containerRect.left` only equals the width when the panel
+       * starts flush against the container's left edge. In App's layouts a
+       * `side="left"` sidebar is preceded by the 48px activity-bar host, so
+       * that formula overstates the width by 48px and the panel jumps on the
+       * first move even if the pointer has not travelled. Seeding from the
+       * rendered width and applying the delta (inverted when the handle is on
+       * the left of the panel) keeps the edge under the pointer for every
+       * side.
+       */
+      const deltaX = e.clientX - dragStartXRef.current;
+      let newWidth =
+        dragStartWidthRef.current + (side === "right" ? -deltaX : deltaX);
 
       // If currently forced to collapsed width and user drags outward, expand
       const currentForceWidth = forceWidthRef.current;
@@ -218,12 +221,10 @@ const ResizablePanel = ({
      */
     window.dispatchEvent(new Event(PANEL_RECONCILE_EVENT));
 
-    if (side === "between") {
-      betweenStartXRef.current = e.clientX;
-      const rendered = panelRef.current?.getBoundingClientRect().width;
-      betweenStartWidthRef.current =
-        rendered !== undefined ? Math.round(rendered) : actualWidth;
-    }
+    dragStartXRef.current = e.clientX;
+    const rendered = panelRef.current?.getBoundingClientRect().width;
+    dragStartWidthRef.current =
+      rendered !== undefined ? Math.round(rendered) : actualWidth;
     setIsDragging(true);
   };
 
