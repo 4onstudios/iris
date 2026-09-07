@@ -80,9 +80,7 @@ const renderMainContent = ({
             className="sidebar-activity-bar-host"
             style={{ display: hideSidebar ? "none" : undefined }}
           >
-            <div className="sidebar-icons">
-              <div className="sidebar-icon" data-testid="activity-icon" />
-            </div>
+            {renderActivityBar()}
           </div>
         )}
 
@@ -156,11 +154,46 @@ const renderMainContent = ({
   );
 };
 
+/**
+ * Mirrors the activity bar `SideBar` portals into
+ * `#sidebar-activity-bar-host` (see the `activityBar` element in
+ * `src/containers/SideBar.tsx`).
+ *
+ * The shape matters as much as the class names: each control is a
+ * `button.icon-button` (12px padding) wrapping a 20px `svg.icon-lg`, so the
+ * strip is ~44px tall. A placeholder `div` carrying an invented class would
+ * collapse to just the host's 1px border and hand these vertical-fit
+ * assertions ~40px of space the real App never has, hiding exactly the
+ * clipping this suite exists to catch. All five production tabs are rendered
+ * because the compact layout lays them out in a row.
+ */
+const SIDEBAR_TAB_COUNT = 5;
+
+const renderActivityBar = () => (
+  <div
+    className="sidebar-icons"
+    role="navigation"
+    aria-label="Sidebar sections"
+  >
+    {Array.from({ length: SIDEBAR_TAB_COUNT }, (_, index) => (
+      <button
+        key={index}
+        type="button"
+        className={`icon-button ${index === 0 ? "active" : ""}`}
+        data-testid="activity-icon"
+      >
+        <svg className="icon-lg" viewBox="0 0 24 24" aria-hidden="true" />
+      </button>
+    ))}
+  </div>
+);
+
 const buildHtml = (options: LayoutOptions): string => {
   // Link the real stylesheets so their own `@import` rules resolve on disk.
-  // Order matches production: ResizablePanel.css (imported by the component)
-  // before App.css (imported by App.tsx), which is what makes App.css win
-  // equal-specificity ties.
+  // Order matches production: component stylesheets (ResizablePanel.css,
+  // SideBar.css) before App.css (imported by App.tsx), which is what makes
+  // App.css win equal-specificity ties — including the compact overrides that
+  // turn the activity bar into a horizontal strip.
   //
   // `pathToFileURL` rather than the raw path: on Windows a bare
   // `C:\repo\src\styles\App.css` href parses as a `c:` URL, not a `file:` one,
@@ -177,6 +210,7 @@ const buildHtml = (options: LayoutOptions): string => {
     <meta charset="utf-8">
     ${link("theme.css")}
     ${link("ResizablePanel.css")}
+    ${link("SideBar.css")}
     ${link("App.css")}
     <style>
       /* Minimal app shell: only the chrome the layout has to fit around.
@@ -330,6 +364,7 @@ describe("harness fidelity", () => {
 
     const appSource = read("../src/routes/App.tsx");
     const footerSource = read("../src/components/StatusFooter.tsx");
+    const sidebarSource = read("../src/containers/SideBar.tsx");
 
     for (const token of [
       "main-content",
@@ -341,6 +376,14 @@ describe("harness fidelity", () => {
       "chatbot-fullscreen-panel",
     ]) {
       expect(appSource).toContain(token);
+    }
+
+    // The activity bar stands in for the subtree SideBar portals into the
+    // host, so its controls must keep production's shape. A placeholder with
+    // an invented class would silently measure as ~1px and inflate the
+    // vertical budget these tests check.
+    for (const token of ["sidebar-icons", "icon-button", "icon-lg"]) {
+      expect(sidebarSource).toContain(token);
     }
 
     expect(footerSource).toContain("app-footer-bar");
