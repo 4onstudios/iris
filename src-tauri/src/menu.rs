@@ -26,7 +26,9 @@ pub fn handle_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
                         .map(|(_, _, path)| path.clone())
                 });
             if let Some(path) = path {
-                if let Err(error) = crate::create_workspace_window(app, Some(&path)) {
+                if let Err(error) =
+                    crate::dock_menu::open_workspace_window_or_focus(app, &path)
+                {
                     eprintln!("[menu] Failed to open recent workspace: {}", error);
                 }
             }

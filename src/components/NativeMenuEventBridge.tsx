@@ -43,13 +43,18 @@ const NativeMenuEventBridge = () => {
         })),
       });
     };
+    const handleWorkspaceChanged = () => {
+      void syncRecentWorkspaces().catch((error) => {
+        console.warn("Failed to sync native recent workspaces:", error);
+      });
+    };
     void syncRecentWorkspaces().catch((error) => {
       console.warn("Failed to sync native recent workspaces:", error);
     });
-    window.addEventListener("workspaceChanged", syncRecentWorkspaces);
+    window.addEventListener("workspaceChanged", handleWorkspaceChanged);
 
     return () => {
-      window.removeEventListener("workspaceChanged", syncRecentWorkspaces);
+      window.removeEventListener("workspaceChanged", handleWorkspaceChanged);
       void Promise.all(registrations).then((cleanups) => {
         cleanups.forEach((cleanup) => cleanup());
       });

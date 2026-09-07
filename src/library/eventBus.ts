@@ -13,6 +13,9 @@ const ONE_SHOT_EVENTS = new Set([
   "ui:workspace:new_folder",
   "ui:workspace:refresh",
   "ui:workspace:close",
+  "ui:search:open",
+  "ui:navigate:back",
+  "ui:navigate:forward",
 ]);
 
 class EventBus {

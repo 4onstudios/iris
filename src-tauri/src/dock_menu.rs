@@ -492,7 +492,7 @@ pub fn handle_opened_url<R: Runtime>(app_handle: &AppHandle<R>, url: &Url) -> Re
 /// Open a workspace in a new window, focus an existing window with the same
 /// workspace, or navigate the main window if it is still at the empty
 /// `/playground` landing page.
-fn open_workspace_window_or_focus<R: Runtime>(
+pub(crate) fn open_workspace_window_or_focus<R: Runtime>(
     app_handle: &AppHandle<R>,
     workspace_path: &str,
 ) -> Result<(), String> {

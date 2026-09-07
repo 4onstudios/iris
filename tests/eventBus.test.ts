@@ -11,6 +11,19 @@ describe("EventBus command delivery", () => {
     expect(listener).not.toHaveBeenCalled();
   });
 
+  it.each(["ui:search:open", "ui:navigate:back", "ui:navigate:forward"])(
+    "does not replay native command %s",
+    (event) => {
+      const bus = new EventBus();
+      const listener = jest.fn();
+
+      bus.emit(event);
+      bus.subscribe(event, listener);
+
+      expect(listener).not.toHaveBeenCalled();
+    },
+  );
+
   it("continues buffering state events for late subscribers", () => {
     const bus = new EventBus();
     const listener = jest.fn();
