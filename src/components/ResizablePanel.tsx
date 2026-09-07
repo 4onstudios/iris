@@ -1,6 +1,12 @@
 import React, { useState, useRef, useEffect } from "react";
 import "../styles/ResizablePanel.css";
 
+/**
+ * Broadcast when any panel begins a drag, so every mounted panel commits its
+ * rendered (possibly flex-shrunk) width to state first. See `handleMouseDown`.
+ */
+const PANEL_RECONCILE_EVENT = "iris-panel-reconcile-widths";
+
 type ResizablePanelProps = {
   children: React.ReactNode;
   minWidth?: number;
@@ -80,6 +86,33 @@ const ResizablePanel = ({
       localStorage.setItem(`panel-width-${storageKey}`, width.toString());
     }
   }, [width, storageKey]);
+
+  /*
+   * Adopt the rendered width when any panel starts a drag. A flex-shrunk panel
+   * renders narrower than its requested width; committing the rendered value
+   * (which also persists it) keeps state and screen in agreement so the drag
+   * about to start tracks the pointer.
+   */
+  useEffect(() => {
+    const handleReconcile = () => {
+      // A collapsed panel is driven by forceWidth, not state; leave it alone
+      // so it can still restore its pre-collapse width on expand.
+      if (forceWidthRef.current !== null) return;
+
+      const rendered = panelRef.current?.getBoundingClientRect().width;
+      if (rendered === undefined) return;
+
+      const roundedWidth = Math.round(rendered);
+      setWidth((current) =>
+        roundedWidth > 0 && roundedWidth !== current ? roundedWidth : current,
+      );
+    };
+
+    window.addEventListener(PANEL_RECONCILE_EVENT, handleReconcile);
+    return () => {
+      window.removeEventListener(PANEL_RECONCILE_EVENT, handleReconcile);
+    };
+  }, []);
 
   useEffect(() => {
     const handleMouseMove = (e: { clientX: number; }) => {
@@ -170,9 +203,26 @@ const ResizablePanel = ({
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
+    /*
+     * Reconcile every panel's stored width with what it actually renders
+     * before the drag starts.
+     *
+     * Panels may be flex-shrunk when their combined requested widths exceed
+     * the row (see `.main-content > .resizable-panel` in App.css), so
+     * `actualWidth` can be wider than the box on screen. Dragging from that
+     * stale value would move the handle away from the pointer: this panel
+     * would jump to its requested width and flexbox would redistribute the
+     * remaining overflow across its siblings. Snapping all panels to their
+     * rendered widths first removes the overflow, so the rendered width is
+     * the drag's source of truth and stays under the pointer.
+     */
+    window.dispatchEvent(new Event(PANEL_RECONCILE_EVENT));
+
     if (side === "between") {
       betweenStartXRef.current = e.clientX;
-      betweenStartWidthRef.current = actualWidth;
+      const rendered = panelRef.current?.getBoundingClientRect().width;
+      betweenStartWidthRef.current =
+        rendered !== undefined ? Math.round(rendered) : actualWidth;
     }
     setIsDragging(true);
   };

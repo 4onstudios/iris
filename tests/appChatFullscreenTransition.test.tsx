@@ -281,7 +281,13 @@ jest.mock("../src/components/ObservabilityDashboard", () => ({
 
 jest.mock("../src/components/TerminalPanel", () => ({
   __esModule: true,
-  default: () => null,
+  // Expose the toggle so a test can open the terminal and exercise its
+  // resize handle; the real panel is driven by chrome that is mocked out.
+  default: (props: Record<string, any>) =>
+    mockReact.createElement("button", {
+      className: "terminal-toggle",
+      onClick: props.onToggle,
+    }),
 }));
 
 jest.mock("../src/components/Settings", () => ({
@@ -469,5 +475,84 @@ describe("App chat fullscreen transition", () => {
     // The stub increments on every mount, so this proves ChatBot was never
     // unmounted and remounted during the transition.
     expect(mockChatBotMountCount).toBe(1);
+  });
+
+  it("seeds a terminal resize from the rendered height, not the requested one", async () => {
+    await renderApp();
+
+    await act(async () => {
+      (
+        container.querySelector(".terminal-toggle") as HTMLButtonElement
+      ).click();
+    });
+
+    const terminal = container.querySelector(
+      ".terminal-container",
+    ) as HTMLElement;
+    const handle = terminal.querySelector(
+      ".terminal-resize-handle",
+    ) as HTMLElement;
+    expect(handle).toBeTruthy();
+
+    // The requested height is 250px, but the compact layout caps the terminal
+    // at a percentage of the column, so it actually renders much shorter.
+    // jsdom performs no layout, so stand in for that cap directly.
+    const RENDERED_HEIGHT = 120;
+    jest
+      .spyOn(terminal, "getBoundingClientRect")
+      .mockReturnValue({ height: RENDERED_HEIGHT } as DOMRect);
+
+    await act(async () => {
+      handle.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, clientY: 500 }),
+      );
+    });
+
+    // Drag up by 40px: from the rendered height that means 160px. Seeding from
+    // the stale 250px request would instead produce 290px, and the user would
+    // see the terminal jump larger when they asked for a small change.
+    await act(async () => {
+      document.dispatchEvent(
+        new MouseEvent("mousemove", { bubbles: true, clientY: 460 }),
+      );
+    });
+
+    expect(terminal.style.height).toBe(`${RENDERED_HEIGHT + 40}px`);
+
+    await act(async () => {
+      document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    });
+  });
+
+  it("commits the rendered terminal height even without pointer movement", async () => {
+    await renderApp();
+
+    await act(async () => {
+      (
+        container.querySelector(".terminal-toggle") as HTMLButtonElement
+      ).click();
+    });
+
+    const terminal = container.querySelector(
+      ".terminal-container",
+    ) as HTMLElement;
+    const handle = terminal.querySelector(
+      ".terminal-resize-handle",
+    ) as HTMLElement;
+
+    jest
+      .spyOn(terminal, "getBoundingClientRect")
+      .mockReturnValue({ height: 120 } as DOMRect);
+
+    await act(async () => {
+      handle.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, clientY: 500 }),
+      );
+      document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    });
+
+    // Grabbing the handle reconciles state with what is on screen, so the
+    // capped height is what gets persisted instead of the ignored request.
+    expect(terminal.style.height).toBe("120px");
   });
 });

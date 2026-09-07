@@ -6307,7 +6307,23 @@ const App = (props: any) => {
                     onMouseDown={(e) => {
                       e.preventDefault();
                       const startY = e.clientY;
-                      const startHeight = terminalHeight;
+                      /*
+                       * Seed from the *rendered* height, not `terminalHeight`.
+                       * The compact layout caps the terminal at a percentage of
+                       * the column (App.css), so a restored 600px terminal can
+                       * render at ~45% of a short column. Starting from the
+                       * stale 600 would require dragging further than the
+                       * window allows before the computed height dropped back
+                       * under the cap, making resize appear dead.
+                       */
+                      const container = e.currentTarget
+                        .parentElement as HTMLElement | null;
+                      const startHeight = container
+                        ? Math.round(container.getBoundingClientRect().height)
+                        : terminalHeight;
+                      // Commit it too, so the capped height is what gets
+                      // persisted rather than the request it never honoured.
+                      setTerminalHeight(startHeight);
 
                       const handleMouseMove = (e: MouseEvent) => {
                         const deltaY = startY - e.clientY;
