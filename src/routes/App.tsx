@@ -549,6 +549,7 @@ const App = (props: any) => {
   const [isSidebarVisible, setIsSidebarVisible] = useState(true);
   const [isSidebarPanelExpanded, setIsSidebarPanelExpanded] = useState(true);
   const [isChatBotVisible, setIsChatBotVisible] = useState(true);
+  const [isChatFullscreen, setIsChatFullscreen] = useState(false);
   const [currentFile, setCurrentFile] = useState<any>(null);
   // Cursor info is stored in a ref, NOT state, to avoid re-rendering the
   // entire app (including ChatBot) on every cursor movement in the editor.
@@ -624,7 +625,13 @@ const App = (props: any) => {
 
   // Stable callbacks for ChatBot — inline arrows would create a new reference
   // on every App render and defeat ChatBot's React.memo.
-  const handleHideChatBot = useCallback(() => setIsChatBotVisible(false), []);
+  const handleHideChatBot = useCallback(() => {
+    setIsChatBotVisible(false);
+    setIsChatFullscreen(false);
+  }, []);
+  const handleToggleChatFullscreen = useCallback(() => {
+    setIsChatFullscreen((prev) => !prev);
+  }, []);
   const handleOpenTerminalFromChat = useCallback(() => {
     setIsTerminalOpen(true);
   }, []);
@@ -1242,6 +1249,9 @@ const App = (props: any) => {
         (nextDirectoryHandle !== null && hasDirectoryHandleIdentityChanged);
       if (isNewWorkspaceContext) {
         setIsChatBotVisible(!summary.isDefinitelyEmpty);
+        if (summary.isDefinitelyEmpty) {
+          setIsChatFullscreen(false);
+        }
       }
     };
 
@@ -5374,7 +5384,12 @@ const App = (props: any) => {
       },
       toggleTerminal: () => setIsTerminalOpen((prev) => !prev),
       toggleSidebar: () => setIsSidebarVisible((prev) => !prev),
-      toggleChatBot: () => setIsChatBotVisible((prev) => !prev),
+      toggleChatBot: () =>
+        setIsChatBotVisible((prev) => {
+          const next = !prev;
+          if (!next) setIsChatFullscreen(false);
+          return next;
+        }),
       focusQuickOpen: () => eventBus.emit(Events.FOCUS_FILE_QUICK_OPEN),
       toggleSettings: () => setIsSettingsOpen((prev) => !prev),
       closeSettings: () => setIsSettingsOpen(false),
@@ -5769,7 +5784,13 @@ const App = (props: any) => {
             isPanelVisible={isTerminalOpen}
             isSecondarySidebarVisible={isChatBotVisible}
             layoutArrangement={layoutArrangement}
-            onToggleChatBot={() => setIsChatBotVisible((prev) => !prev)}
+            onToggleChatBot={() =>
+              setIsChatBotVisible((prev) => {
+                const next = !prev;
+                if (!next) setIsChatFullscreen(false);
+                return next;
+              })
+            }
             onToggleSidebar={() => setIsSidebarVisible((prev) => !prev)}
             onToggleTerminal={() => setIsTerminalOpen((prev) => !prev)}
             onToggleSettings={() => setIsSettingsOpen((prev) => !prev)}
@@ -5783,13 +5804,27 @@ const App = (props: any) => {
                 isTerminalOpen ? "with-terminal" : ""
               }`}
             >
+              {/*
+                * Kept mounted while chat is fullscreen (only hidden) so the
+                * Sidebar subtree below survives the toggle. Unmounting it would
+                * also destroy the portal target the sidebar resolves once on
+                * mount, stranding the activity bar on restore.
+                */}
               {isSidebarVisible && (
                 <div
                   id="sidebar-activity-bar-host"
                   className="sidebar-activity-bar-host"
+                  style={{ display: isChatFullscreen ? "none" : undefined }}
                 />
               )}
 
+              {/*
+                * Single stable Sidebar mount — same rationale as the ChatBot
+                * panel below. Sidebar keeps transient state locally (typed
+                * commit message, source filter, selected path, active tab), so
+                * unmounting it on fullscreen would silently discard a user's
+                * in-progress work. Hide the panel's presentation instead.
+                */}
               {isSidebarVisible && (
                 <ResizablePanel
                   defaultWidth={300}
@@ -5805,7 +5840,9 @@ const App = (props: any) => {
                   storageKey="sidebar"
                   forceWidth={isSidebarPanelExpanded ? null : 0}
                   snapThreshold={120}
+                  hideResizeHandle={isChatFullscreen}
                   style={{
+                    display: isChatFullscreen ? "none" : undefined,
                     order:
                       layoutArrangement === "assistant-editor-sidebar"
                         ? 2
@@ -5830,8 +5867,9 @@ const App = (props: any) => {
               )}
 
               <div
-                className="editor-column"
+                className={`editor-column${isTerminalOpen ? " has-terminal" : ""}`}
                 style={{
+                  display: isChatFullscreen ? "none" : undefined,
                   order:
                     layoutArrangement === "editor-sidebar-assistant"
                       ? 0
@@ -6269,7 +6307,23 @@ const App = (props: any) => {
                     onMouseDown={(e) => {
                       e.preventDefault();
                       const startY = e.clientY;
-                      const startHeight = terminalHeight;
+                      /*
+                       * Seed from the *rendered* height, not `terminalHeight`.
+                       * The compact layout caps the terminal at a percentage of
+                       * the column (App.css), so a restored 600px terminal can
+                       * render at ~45% of a short column. Starting from the
+                       * stale 600 would require dragging further than the
+                       * window allows before the computed height dropped back
+                       * under the cap, making resize appear dead.
+                       */
+                      const container = e.currentTarget
+                        .parentElement as HTMLElement | null;
+                      const startHeight = container
+                        ? Math.round(container.getBoundingClientRect().height)
+                        : terminalHeight;
+                      // Commit it too, so the capped height is what gets
+                      // persisted rather than the request it never honoured.
+                      setTerminalHeight(startHeight);
 
                       const handleMouseMove = (e: MouseEvent) => {
                         const deltaY = startY - e.clientY;
@@ -6301,7 +6355,9 @@ const App = (props: any) => {
                 </div>
               </div>{/* end editor-column */}
 
-              {/* Conditionally render ChatBot */}
+              {/* Single stable ChatBot mount — only the wrapper's presentation
+                  (fullscreen vs resizable) changes so ChatBot's local state
+                  (draft, messages, in-flight generation) survives toggling. */}
               {isChatBotVisible && (
                 <ResizablePanel
                   defaultWidth={400}
@@ -6315,19 +6371,27 @@ const App = (props: any) => {
                         : "right"
                   }
                   storageKey="chatbot"
-                  style={{
-                    order:
-                      layoutArrangement === "assistant-editor-sidebar"
-                        ? 0
-                        : layoutArrangement === "sidebar-assistant-editor"
-                          ? 1
-                          : 2,
-                  }}
+                  hideResizeHandle={isChatFullscreen}
+                  className={isChatFullscreen ? "chatbot-fullscreen-panel" : undefined}
+                  style={
+                    isChatFullscreen
+                      ? { flex: "1 1 auto", width: "100%", minWidth: 0, order: 0 }
+                      : {
+                          order:
+                            layoutArrangement === "assistant-editor-sidebar"
+                              ? 0
+                              : layoutArrangement === "sidebar-assistant-editor"
+                                ? 1
+                                : 2,
+                        }
+                  }
                 >
                   <ChatBot
                     isExpanded={isChatBotVisible}
+                    isFullscreen={isChatFullscreen}
                     pendingDiffChanges={pendingDiffChanges}
                     onHide={handleHideChatBot}
+                    onToggleFullscreen={handleToggleChatFullscreen}
                     terminalRef={terminalRef}
                     onOpenTerminal={handleOpenTerminalFromChat}
                   />

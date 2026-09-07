@@ -1,6 +1,12 @@
 import React, { useState, useRef, useEffect } from "react";
 import "../styles/ResizablePanel.css";
 
+/**
+ * Broadcast when any panel begins a drag, so every mounted panel commits its
+ * rendered (possibly flex-shrunk) width to state first. See `handleMouseDown`.
+ */
+const PANEL_RECONCILE_EVENT = "iris-panel-reconcile-widths";
+
 type ResizablePanelProps = {
   children: React.ReactNode;
   minWidth?: number;
@@ -13,6 +19,8 @@ type ResizablePanelProps = {
   onSnap?: (() => void) | null;
   onExpand?: (() => void) | null;
   style?: React.CSSProperties;
+  className?: string;
+  hideResizeHandle?: boolean;
 };
 
 const ResizablePanel = ({
@@ -27,6 +35,8 @@ const ResizablePanel = ({
   onSnap = null,
   onExpand = null,
   style = {},
+  className = "",
+  hideResizeHandle = false,
 }: ResizablePanelProps) => {
   // Load saved width from localStorage if storageKey is provided
   const getSavedWidth = () => {
@@ -52,8 +62,8 @@ const ResizablePanel = ({
   const onSnapRef = useRef(onSnap);
   const snapThresholdRef = useRef(snapThreshold);
   const defaultWidthRef = useRef(defaultWidth);
-  const betweenStartXRef = useRef(0);
-  const betweenStartWidthRef = useRef(0);
+  const dragStartXRef = useRef(0);
+  const dragStartWidthRef = useRef(0);
   useEffect(() => {
     forceWidthRef.current = forceWidth;
   }, [forceWidth]);
@@ -77,23 +87,53 @@ const ResizablePanel = ({
     }
   }, [width, storageKey]);
 
+  /*
+   * Adopt the rendered width when any panel starts a drag. A flex-shrunk panel
+   * renders narrower than its requested width; committing the rendered value
+   * (which also persists it) keeps state and screen in agreement so the drag
+   * about to start tracks the pointer.
+   */
+  useEffect(() => {
+    const handleReconcile = () => {
+      // A collapsed panel is driven by forceWidth, not state; leave it alone
+      // so it can still restore its pre-collapse width on expand.
+      if (forceWidthRef.current !== null) return;
+
+      const rendered = panelRef.current?.getBoundingClientRect().width;
+      if (rendered === undefined) return;
+
+      const roundedWidth = Math.round(rendered);
+      setWidth((current) =>
+        roundedWidth > 0 && roundedWidth !== current ? roundedWidth : current,
+      );
+    };
+
+    window.addEventListener(PANEL_RECONCILE_EVENT, handleReconcile);
+    return () => {
+      window.removeEventListener(PANEL_RECONCILE_EVENT, handleReconcile);
+    };
+  }, []);
+
   useEffect(() => {
     const handleMouseMove = (e: { clientX: number; }) => {
       if (!isDragging) return;
 
-      const container = panelRef.current?.parentElement;
-      if (!container) return;
-
-      const containerRect = container.getBoundingClientRect();
-      let newWidth;
-
-      if (side === "left") {
-        newWidth = e.clientX - containerRect.left;
-      } else if (side === "right") {
-        newWidth = containerRect.right - e.clientX;
-      } else {
-        newWidth = betweenStartWidthRef.current + (e.clientX - betweenStartXRef.current);
-      }
+      /*
+       * Always resize by the pointer *delta* from the drag start, never from
+       * an absolute position within the container.
+       *
+       * `clientX - containerRect.left` only equals the width when the panel
+       * starts flush against the container's left edge. In App's layouts a
+       * `side="left"` sidebar is preceded by the 48px activity-bar host, so
+       * that formula overstates the width by 48px and the panel jumps on the
+       * first move even if the pointer has not travelled. Seeding from the
+       * rendered width and applying the delta (inverted when the handle is on
+       * the left of the panel) keeps the edge under the pointer for every
+       * side.
+       */
+      const deltaX = e.clientX - dragStartXRef.current;
+      let newWidth =
+        dragStartWidthRef.current + (side === "right" ? -deltaX : deltaX);
 
       // If currently forced to collapsed width and user drags outward, expand
       const currentForceWidth = forceWidthRef.current;
@@ -166,10 +206,25 @@ const ResizablePanel = ({
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
-    if (side === "between") {
-      betweenStartXRef.current = e.clientX;
-      betweenStartWidthRef.current = actualWidth;
-    }
+    /*
+     * Reconcile every panel's stored width with what it actually renders
+     * before the drag starts.
+     *
+     * Panels may be flex-shrunk when their combined requested widths exceed
+     * the row (see `.main-content > .resizable-panel` in App.css), so
+     * `actualWidth` can be wider than the box on screen. Dragging from that
+     * stale value would move the handle away from the pointer: this panel
+     * would jump to its requested width and flexbox would redistribute the
+     * remaining overflow across its siblings. Snapping all panels to their
+     * rendered widths first removes the overflow, so the rendered width is
+     * the drag's source of truth and stays under the pointer.
+     */
+    window.dispatchEvent(new Event(PANEL_RECONCILE_EVENT));
+
+    dragStartXRef.current = e.clientX;
+    const rendered = panelRef.current?.getBoundingClientRect().width;
+    dragStartWidthRef.current =
+      rendered !== undefined ? Math.round(rendered) : actualWidth;
     setIsDragging(true);
   };
 
@@ -182,23 +237,39 @@ const ResizablePanel = ({
   };
 
   const isCollapsed = forceWidth !== null;
+  const isFullyCollapsed = actualWidth === 0;
   const displaySide = side === "between" ? "left" : side;
 
   return (
     <div
       ref={panelRef}
-      className={`resizable-panel ${displaySide}`}
-      style={{ width: `${actualWidth}px`, ...style }}
+      className={`resizable-panel ${displaySide}${
+        isFullyCollapsed ? " collapsed" : ""
+      }${className ? ` ${className}` : ""}`}
+      style={{
+        width: `${actualWidth}px`,
+        /*
+         * The panel may shrink when the restored widths of all panels exceed
+         * the window (see `.main-content > .resizable-panel` in App.css). Flex
+         * items default to `min-width: auto`, which would block that shrinking,
+         * so publish the configured minimum as the floor. A collapsed panel
+         * (forced to 0) must be free to reach 0.
+         */
+        minWidth: isFullyCollapsed ? 0 : Math.min(minWidth, actualWidth),
+        ...style,
+      }}
     >
       <div className="panel-content">{children}</div>
-      <div
-        className={`resize-handle ${displaySide}${isCollapsed ? " collapsed" : ""}`}
-        onMouseDown={handleMouseDown}
-        onClick={handleHandleClick}
-        style={{ cursor: "col-resize" }}
-      >
-        <div className="resize-handle-bar" />
-      </div>
+      {!hideResizeHandle && (
+        <div
+          className={`resize-handle ${displaySide}${isCollapsed ? " collapsed" : ""}`}
+          onMouseDown={handleMouseDown}
+          onClick={handleHandleClick}
+          style={{ cursor: "col-resize" }}
+        >
+          <div className="resize-handle-bar" />
+        </div>
+      )}
     </div>
   );
 };

@@ -63,7 +63,7 @@
         "center": true,
         "width": 1400,
         "height": 900,
-        "minWidth": 1024,
+        "minWidth": 600,
         "minHeight": 680,
         "dragDropEnabled": false,
         "url": "/playground",

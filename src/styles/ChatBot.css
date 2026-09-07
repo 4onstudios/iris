@@ -659,7 +659,8 @@
 .chatbot-delete-session-button,
 .clear-all-button,
 .clear-chat-button,
-.chatbot-hide-button {
+.chatbot-hide-button,
+.chatbot-fullscreen-button {
     width: 28px;
     height: 28px;
     padding: 0;
@@ -681,6 +682,7 @@
 .clear-all-button svg,
 .clear-chat-button svg,
 .chatbot-hide-button svg,
+.chatbot-fullscreen-button svg,
 .chatbot-session-picker-icon {
     width: 14px;
     height: 14px;
@@ -744,6 +746,7 @@
 .clear-all-button:active,
 .clear-chat-button:active,
 .chatbot-hide-button:active,
+.chatbot-fullscreen-button:active,
 .chatbot-session-picker:active {
     transform: translateY(1px);
     box-shadow: none;
@@ -762,7 +765,8 @@
 .chatbot-delete-session-button:hover svg,
 .clear-chat-button:hover svg,
 .clear-all-button:hover svg,
-.chatbot-hide-button:hover svg {
+.chatbot-hide-button:hover svg,
+.chatbot-fullscreen-button:hover svg {
     opacity: 1;
 }
 
@@ -780,7 +784,8 @@
 .chatbot-open-session-button:focus-visible,
 .chatbot-delete-session-button:focus-visible,
 .chatbot-session-picker-select:focus-visible,
-.chatbot-hide-button:focus-visible {
+.chatbot-hide-button:focus-visible,
+.chatbot-fullscreen-button:focus-visible {
     outline: var(--chat-divider-width) solid var(--chat-divider-focus);
     outline-offset: 1px;
 }
@@ -801,7 +806,8 @@
     border-color: color-mix(in srgb, var(--color-danger, #e5484d) 48%, var(--color-border) 52%);
 }
 
-.chatbot-hide-button:hover {
+.chatbot-hide-button:hover,
+.chatbot-fullscreen-button:hover {
     background: color-mix(in srgb, var(--color-bg-secondary) 88%, var(--color-overlay-subtle) 12%);
     color: var(--color-text-primary);
     border-color: var(--color-border);
@@ -820,6 +826,7 @@
 .clear-all-button:disabled,
 .clear-chat-button:disabled,
 .chatbot-hide-button:disabled,
+.chatbot-fullscreen-button:disabled,
 .chatbot-session-picker-select:disabled {
     transform: none;
     box-shadow: none;

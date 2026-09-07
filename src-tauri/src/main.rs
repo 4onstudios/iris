@@ -21,6 +21,7 @@ mod dock_menu;
 mod git;
 mod search;
 mod terminal;
+mod window_size;
 
 use dock_menu::{
     apply_initial_workspace_to_main_window, handle_opened_url, initial_workspace_from_cli,
@@ -163,9 +164,9 @@ fn open_workspace_window(app: tauri::AppHandle, workspace_path: String) -> Resul
 
     let mut builder = WebviewWindowBuilder::new(&app, label, WebviewUrl::App(window_url.into()))
         .title(&workspace_window_title(trimmed_path))
-        .center()
-        .inner_size(1400.0, 900.0)
-        .min_inner_size(1024.0, 680.0)
+        .center();
+    builder = window_size::apply(builder);
+    builder = builder
         .focused(true)
         .visible(true)
         .resizable(true)

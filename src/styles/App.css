@@ -46,6 +46,32 @@
   flex: 1;
 }
 
+/*
+ * Above the compact breakpoint the panels sit side by side at their own
+ * (possibly restored) widths. A saved sidebar of 600px plus a saved chat of
+ * 800px plus the 48px activity bar needs 1448px, which is more than a 1400px
+ * window has, so the editor would be squeezed to zero and its content clipped.
+ *
+ * Give the editor column a hard floor equal to the editor's own minimum width
+ * and let the panels shrink instead: flexbox then shrinks the two panels
+ * proportionally by exactly the overflow amount, so restored widths are
+ * clamped to whatever space is left over rather than starving the editor.
+ */
+.main-content > .editor-column {
+  min-width: 300px;
+}
+
+.main-content > .resizable-panel {
+  flex-shrink: 1;
+}
+
+.chatbot-fullscreen-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+}
+
 .sidebar-activity-bar-host {
   width: 48px;
   min-width: 48px;
@@ -515,7 +541,7 @@ body.resizing * {
 }
 
 /* Better mobile responsiveness */
-@media (max-width: 700px) {
+@media (max-width: 1048px) {
   .chatbot-toggle-btn {
     bottom: 10px;
     right: 10px;
@@ -524,22 +550,9 @@ body.resizing * {
     font-size: var(--app-ui-medium-font-size);
   }
 
-  .app .body {
-    flex-direction: column;
-    width: 100%;
-  }
-
-  .main-content {
-    flex-direction: column;
-  }
-
   .terminal-container {
     max-height: 300px;
-    /* Smaller on mobile */
-  }
-
-  .editor-container {
-    min-width: 100%;
+    /* Smaller on small desktop windows */
   }
 
   /* Touch-friendly resize handle */
@@ -551,10 +564,105 @@ body.resizing * {
     top: 7px;
     height: 1px;
   }
+
+  /*
+   * Compact stacked layout.
+   *
+   * Below this width even the *default* panel widths (sidebar 300px, chat
+   * 400px) plus the 48px activity bar leave the editor below its 300px
+   * minimum, so side-by-side stops being viable and we stack instead.
+   *
+   * Wider windows can still be over-subscribed by *restored* widths (sidebar
+   * up to 600px, chat up to 800px). That case is not handled by this
+   * breakpoint — see the `.main-content > .editor-column` min-width and the
+   * panel `flex-shrink` rules above, which clamp restored widths against the
+   * space the editor requires.
+   *
+   * This breakpoint must stay in sync with the one in ResizablePanel.css.
+   */
+  .app .body {
+    flex-direction: column;
+    width: 100%;
+  }
+
+  .main-content {
+    flex-direction: column;
+  }
+
+  /* The activity bar becomes a horizontal strip above the stacked panels. */
+  .sidebar-activity-bar-host {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    flex: 0 0 auto;
+    border-right: none;
+    border-bottom: 1px solid var(--color-border);
+    overflow-x: auto;
+  }
+
+  .sidebar-activity-bar-host .sidebar-icons {
+    flex-direction: row;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    flex: 1 1 auto;
+    border-right: none;
+  }
+
+  /*
+   * Share the remaining height between the stacked panels instead of letting
+   * each one claim 100%. The editor gets double weight since it is the
+   * primary work surface.
+   */
+  .main-content > .resizable-panel {
+    height: auto;
+    min-height: 0;
+    flex: 1 1 0;
+  }
+
+  /*
+   * A collapsed panel is width-forced to 0, but the stacked layout forces
+   * panels to full width, so zero out its height instead. This lives here
+   * (not only in ResizablePanel.css) because the rule above has equal
+   * specificity and App.css is loaded last.
+   */
+  .main-content > .resizable-panel.collapsed {
+    height: 0;
+    min-height: 0;
+    flex: 0 0 0;
+    overflow: hidden;
+  }
+
+  .main-content > .editor-column {
+    min-height: 0;
+    flex: 2 1 0;
+  }
+
+  /*
+   * Reserve room for the editor itself. The editor column also holds the
+   * terminal, whose inline height (250px by default, and up to 600px when
+   * restored from saved window state) would otherwise consume the whole
+   * column and leave the editor at a few pixels. Let the terminal shrink and
+   * cap it relative to the column so the editor always keeps usable height.
+   */
+  .main-content > .editor-column.has-terminal {
+    min-height: 240px;
+  }
+
+  .editor-container {
+    min-width: 100%;
+    min-height: 140px;
+  }
+
+  .main-content > .editor-column .terminal-container {
+    flex-shrink: 1;
+    min-height: 80px;
+    max-height: 45%;
+  }
 }
 
 /* Tablet breakpoint */
-@media (min-width: 701px) and (max-width: 1024px) {
+@media (min-width: 1049px) and (max-width: 1400px) {
   .terminal-container {
     max-height: 400px;
   }
