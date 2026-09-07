@@ -541,6 +541,16 @@ export const registerWindowWorkspace = (workspacePath: string): void => {
   registry[normalizedPath] = windowId;
   saveWindowRegistry(registry);
 
+  void tauriImport("@tauri-apps/api/tauri")
+    .then(({ invoke }) =>
+      invoke("register_workspace_window_for_current_webview", {
+        workspacePath: normalizedPath,
+      }),
+    )
+    .catch((error) => {
+      console.warn("Unable to register workspace window with desktop host:", error);
+    });
+
   console.log(`📌 Window ${windowId} registered for workspace: ${normalizedPath}`);
 };
 
@@ -552,6 +562,12 @@ export const unregisterWindowWorkspace = (workspacePath?: string): void => {
   if (!isTauri()) {
     return;
   }
+
+  void tauriImport("@tauri-apps/api/tauri")
+    .then(({ invoke }) => invoke("unregister_workspace_window_for_current_webview"))
+    .catch((error) => {
+      console.warn("Unable to unregister workspace window from desktop host:", error);
+    });
 
   const pathToUnregister = workspacePath || getDesktopWorkspacePath();
   if (!pathToUnregister) {

@@ -29,7 +29,8 @@ mod window_size;
 
 use dock_menu::{
     apply_initial_workspace_to_main_window, handle_opened_url, initial_workspace_from_cli,
-    note_recent_workspace, start_dock_menu_handler,
+    note_recent_workspace, register_workspace_window, start_dock_menu_handler,
+    unregister_workspace_window,
 };
 use terminal::TerminalManager;
 
@@ -181,6 +182,25 @@ fn update_recent_workspace_menu(
         })
         .collect::<Vec<_>>();
     menu::update_recent_workspaces(&app, items).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn register_workspace_window_for_current_webview(
+    window: tauri::WebviewWindow,
+    workspace_path: String,
+) -> Result<(), String> {
+    let workspace_path = workspace_path.trim();
+    if workspace_path.is_empty() {
+        return Err("Workspace path is required".to_string());
+    }
+
+    register_workspace_window(window.label(), workspace_path);
+    Ok(())
+}
+
+#[tauri::command]
+fn unregister_workspace_window_for_current_webview(window: tauri::WebviewWindow) {
+    unregister_workspace_window(window.label());
 }
 
 pub(crate) fn create_empty_workspace_window(
@@ -642,6 +662,8 @@ fn main() {
             open_workspace_window,
             open_empty_workspace_window,
             update_recent_workspace_menu,
+            register_workspace_window_for_current_webview,
+            unregister_workspace_window_for_current_webview,
             open_workspace_in_new_instance,
             note_recent_workspace,
             search::search_files,
