@@ -6,6 +6,15 @@
 // eslint-disable-next-line no-unused-vars
 type EventListener = (data?: unknown) => void;
 
+const ONE_SHOT_EVENTS = new Set([
+  "ui:workspace:open_path",
+  "ui:workspace:open_dialog",
+  "ui:workspace:new_file",
+  "ui:workspace:new_folder",
+  "ui:workspace:refresh",
+  "ui:workspace:close",
+]);
+
 class EventBus {
   listeners: Map<string, Set<EventListener>>;
   buffer: Map<string, unknown>;
@@ -32,8 +41,9 @@ class EventBus {
 
     this.listeners.get(event)!.add(listener);
 
-    // Deliver buffered event if exists
-    if (this.buffer.has(event)) {
+    // Workspace commands target the current UI state and must not be replayed
+    // after the owning component remounts.
+    if (!ONE_SHOT_EVENTS.has(event) && this.buffer.has(event)) {
       try {
         listener(this.buffer.get(event));
       } catch (error) {
@@ -65,6 +75,9 @@ class EventBus {
     const listeners = this.listeners.get(event);
 
     if (!listeners || listeners.size === 0) {
+      if (ONE_SHOT_EVENTS.has(event)) {
+        return;
+      }
       // Buffer event for late subscribers
       this.buffer.set(event, data);
       return;
