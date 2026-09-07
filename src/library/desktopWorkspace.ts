@@ -3,7 +3,9 @@ import { tauriImport } from "./tauriImport";
 
 const DESKTOP_WORKSPACE_STORAGE_KEY = "tauriDirectoryPath";
 const DESKTOP_WORKSPACE_QUERY_KEY = "workspacePath";
+const EMPTY_WORKSPACE_QUERY_KEY = "emptyWorkspace";
 const DESKTOP_FRESH_WORKSPACE_KEY = "irisDesktopFreshWorkspace";
+const EMPTY_WORKSPACE_LAUNCH_KEY = "irisEmptyWorkspaceLaunch";
 const WINDOW_ID_STORAGE_KEY = "irisWindowId";
 
 const canUseSessionStorage = () =>
@@ -47,12 +49,22 @@ export const primeDesktopWorkspaceFromLaunch = () => {
   }
 
   const params = new URLSearchParams(window.location.search);
+  if (params.get(EMPTY_WORKSPACE_QUERY_KEY) === "true") {
+    if (canUseSessionStorage()) {
+      window.sessionStorage.setItem(EMPTY_WORKSPACE_LAUNCH_KEY, "true");
+      window.sessionStorage.setItem(DESKTOP_FRESH_WORKSPACE_KEY, "true");
+    }
+    params.delete(EMPTY_WORKSPACE_QUERY_KEY);
+  }
+
   const workspacePath = params.get(DESKTOP_WORKSPACE_QUERY_KEY);
-  if (!workspacePath) {
+  if (!workspacePath && params.toString() === new URLSearchParams(window.location.search).toString()) {
     return;
   }
 
-  setDesktopWorkspacePath(workspacePath);
+  if (workspacePath) {
+    setDesktopWorkspacePath(workspacePath);
+  }
 
   if (canUseSessionStorage()) {
     window.sessionStorage.setItem(DESKTOP_FRESH_WORKSPACE_KEY, "true");
@@ -76,6 +88,20 @@ export const consumeFreshDesktopWorkspaceLaunch = (): boolean => {
   }
 
   return isFreshLaunch;
+};
+
+export const consumeEmptyWorkspaceLaunch = (): boolean => {
+  if (!canUseSessionStorage()) {
+    return false;
+  }
+
+  const isEmptyLaunch =
+    window.sessionStorage.getItem(EMPTY_WORKSPACE_LAUNCH_KEY) === "true";
+  if (isEmptyLaunch) {
+    window.sessionStorage.removeItem(EMPTY_WORKSPACE_LAUNCH_KEY);
+  }
+
+  return isEmptyLaunch;
 };
 
 /**
@@ -118,6 +144,25 @@ export const openDesktopWorkspaceWindow = async (
     return false;
   } catch (error) {
     console.warn("Rust window open command failed:", error);
+    return false;
+  }
+};
+
+export const openEmptyDesktopWorkspaceWindow = async (): Promise<boolean> => {
+  if (!isTauri()) {
+    return false;
+  }
+
+  try {
+    const { invoke } = await tauriImport("@tauri-apps/api/tauri");
+    const typedInvoke = invoke as (
+      command: string,
+      args?: unknown,
+    ) => Promise<boolean>;
+
+    return await typedInvoke("open_empty_workspace_window");
+  } catch (error) {
+    console.warn("Rust empty workspace window command failed:", error);
     return false;
   }
 };

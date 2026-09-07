@@ -10,7 +10,6 @@ use std::process::Child;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{
-    menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder},
     path::BaseDirectory,
     Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuilder,
 };
@@ -23,6 +22,7 @@ use tauri::TitleBarStyle;
 
 mod dock_menu;
 mod git;
+mod menu;
 mod search;
 mod terminal;
 mod window_size;
@@ -149,7 +149,26 @@ fn open_workspace_window(app: tauri::AppHandle, workspace_path: String) -> Resul
         "[workspace-launch] open_workspace_window path={} ",
         trimmed_path
     );
+    create_workspace_window(&app, Some(trimmed_path))
+}
 
+#[tauri::command]
+fn open_empty_workspace_window(app: tauri::AppHandle) -> Result<bool, String> {
+    println!("[workspace-launch] open_empty_workspace_window");
+    create_workspace_window(&app, None)
+}
+
+pub(crate) fn create_empty_workspace_window(
+    app: &tauri::AppHandle,
+) -> Result<bool, String> {
+    println!("[workspace-launch] create_empty_workspace_window");
+    create_workspace_window(app, None)
+}
+
+fn create_workspace_window(
+    app: &tauri::AppHandle,
+    workspace_path: Option<&str>,
+) -> Result<bool, String> {
     let label = format!(
         "workspace-{}-{}",
         std::time::SystemTime::now()
@@ -159,15 +178,24 @@ fn open_workspace_window(app: tauri::AppHandle, workspace_path: String) -> Resul
         &Uuid::new_v4().to_string()[..8]
     );
 
-    let encoded_path = encode_query_component(trimmed_path);
-    let window_url = format!("/playground?workspacePath={}", encoded_path);
+    let window_url = workspace_path
+        .map(|path| {
+            format!(
+                "/playground?workspacePath={}",
+                encode_query_component(path)
+            )
+        })
+        .unwrap_or_else(|| "/playground?emptyWorkspace=true".to_string());
+    let title = workspace_path
+        .map(workspace_window_title)
+        .unwrap_or_else(|| "AIRIS".to_string());
     println!(
         "[workspace-launch] creating webview label={} url={}",
         label, window_url
     );
 
-    let mut builder = WebviewWindowBuilder::new(&app, label, WebviewUrl::App(window_url.into()))
-        .title(&workspace_window_title(trimmed_path))
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(window_url.into()))
+        .title(&title)
         .center();
     builder = window_size::apply(builder);
     builder = builder
@@ -448,96 +476,9 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_cli::init())
         .manage(Arc::new(TerminalManager::new()))
-        .on_menu_event(|app, event| {
-            let event_name = match event.id().0.as_str() {
-                "open-folder" => Some("airis-menu-open-folder"),
-                "new-file" => Some("airis-menu-new-file"),
-                "new-folder" => Some("airis-menu-new-folder"),
-                "open-recent" => Some("airis-menu-open-recent"),
-                "close-workspace" => Some("airis-menu-close-workspace"),
-                "new-window" => Some("airis-menu-new-window"),
-                "refresh-workspace" => Some("airis-menu-refresh-workspace"),
-                "search" => Some("airis-menu-search"),
-                "navigate-back" => Some("airis-menu-navigate-back"),
-                "navigate-forward" => Some("airis-menu-navigate-forward"),
-                "documentation" => Some("airis-menu-documentation"),
-                "report-issue" => Some("airis-menu-report-issue"),
-                _ => None,
-            };
-
-            if let Some(event_name) = event_name {
-                if let Err(error) = app.emit(event_name, ()) {
-                    eprintln!("[menu] Failed to emit {}: {}", event_name, error);
-                }
-            }
-        })
+        .on_menu_event(menu::handle_menu_event)
         .setup(move |app| {
-            let about = SubmenuBuilder::new(app, "AIRIS")
-                .item(&PredefinedMenuItem::about(app, Some("About AIRIS"), None)?)
-                .separator()
-                .item(&PredefinedMenuItem::quit(app, Some("Quit AIRIS"))?)
-                .build()?;
-            let file = SubmenuBuilder::new(app, "File")
-                .item(&MenuItemBuilder::with_id("new-file", "New File").build(app)?)
-                .item(&MenuItemBuilder::with_id("new-folder", "New Folder").build(app)?)
-                .separator()
-                .item(&MenuItemBuilder::with_id("open-folder", "Open Folder…")
-                    .accelerator("CmdOrCtrl+O")
-                    .build(app)?)
-                .item(&MenuItemBuilder::with_id("new-window", "Open Folder in New Window…")
-                    .accelerator("CmdOrCtrl+Shift+O")
-                    .build(app)?)
-                .separator()
-                .item(&SubmenuBuilder::with_id(app, "open-recent", "Open Recent")
-                    .item(&MenuItemBuilder::with_id("open-recent", "No Recent Workspaces").build(app)?)
-                    .build()?)
-                .separator()
-                .item(&MenuItemBuilder::with_id("close-workspace", "Close Workspace")
-                    .accelerator("CmdOrCtrl+W")
-                    .build(app)?)
-                .separator()
-                .item(&MenuItemBuilder::with_id("refresh-workspace", "Refresh Workspace")
-                    .accelerator("CmdOrCtrl+R")
-                    .build(app)?)
-                .build()?;
-            let edit = SubmenuBuilder::new(app, "Edit")
-                .item(&PredefinedMenuItem::undo(app, None)?)
-                .item(&PredefinedMenuItem::redo(app, None)?)
-                .separator()
-                .item(&PredefinedMenuItem::cut(app, None)?)
-                .item(&PredefinedMenuItem::copy(app, None)?)
-                .item(&PredefinedMenuItem::paste(app, None)?)
-                .item(&PredefinedMenuItem::select_all(app, None)?)
-                .build()?;
-            let view = SubmenuBuilder::new(app, "View")
-                .item(&MenuItemBuilder::with_id("search", "Search")
-                    .accelerator("CmdOrCtrl+Shift+F")
-                    .build(app)?)
-                .item(&MenuItemBuilder::with_id("navigate-back", "Back")
-                    .accelerator("Alt+Left")
-                    .build(app)?)
-                .item(&MenuItemBuilder::with_id("navigate-forward", "Forward")
-                    .accelerator("Alt+Right")
-                    .build(app)?)
-                .separator()
-                .item(&PredefinedMenuItem::fullscreen(app, None)?)
-                .build()?;
-            let window = SubmenuBuilder::new(app, "Window")
-                .item(&PredefinedMenuItem::minimize(app, None)?)
-                .item(&PredefinedMenuItem::maximize(app, None)?)
-                .item(&PredefinedMenuItem::close_window(app, None)?)
-                .separator()
-                .item(&PredefinedMenuItem::bring_all_to_front(app, None)?)
-                .build()?;
-            let help = SubmenuBuilder::new(app, "Help")
-                .item(&MenuItemBuilder::with_id("documentation", "AIRIS Documentation")
-                    .build(app)?)
-                .item(&MenuItemBuilder::with_id("report-issue", "Report an Issue")
-                    .build(app)?)
-                .build()?;
-            let menu = MenuBuilder::new(app)
-                .items(&[&about, &file, &edit, &view, &window, &help])
-                .build()?;
+            let menu = menu::build_app_menu(&app.handle())?;
 
             app.set_menu(menu)?;
 
@@ -674,6 +615,7 @@ fn main() {
             get_desktop_token,
             get_agent_port,
             open_workspace_window,
+            open_empty_workspace_window,
             open_workspace_in_new_instance,
             note_recent_workspace,
             search::search_files,

@@ -33,7 +33,9 @@ import {
 } from "../../library/fileOpenErrors";
 import {
   clearDesktopWorkspacePath,
+  consumeEmptyWorkspaceLaunch,
   getDesktopWorkspacePath,
+  openEmptyDesktopWorkspaceWindow,
   openDesktopWorkspaceInNewInstance,
   openDesktopWorkspaceWindow,
   setDesktopWorkspacePath,
@@ -424,6 +426,11 @@ const Explorer = () => {
   useEffect(() => {
     const loadPreviousFolder = async () => {
       if (isTauriApp) {
+        if (consumeEmptyWorkspaceLaunch()) {
+          clearDesktopWorkspacePath();
+          return;
+        }
+
         const savedPath = getDesktopWorkspacePath();
         console.log("Tauri saved path:", savedPath);
 
@@ -1694,7 +1701,7 @@ const Explorer = () => {
   };
 
   const openExternalUrl = async (url: string) => {
-    const shell = await tauriImport("@tauri-apps/plugin-shell");
+    const shell = await tauriImport("@tauri-apps/api/shell");
     const open = (shell as { open?: (target: string) => Promise<void> }).open;
     if (typeof open !== "function") {
       throw new Error("The desktop shell plugin is unavailable.");
@@ -2102,41 +2109,47 @@ const Explorer = () => {
       return;
     }
 
+    const registerMenuListener = (eventName: string, handler: () => void) =>
+      listen(eventName, handler).catch((error) => {
+        console.warn(`Failed to register ${eventName} menu listener:`, error);
+        return () => undefined;
+      });
+
     const menuListeners = [
-      listen("airis-menu-open-folder", () => {
+      registerMenuListener("airis-menu-open-folder", () => {
         eventBus.emit(Events.OPEN_WORKSPACE_DIALOG);
       }),
-      listen("airis-menu-new-file", () => {
+      registerMenuListener("airis-menu-new-file", () => {
         eventBus.emit(Events.NEW_FILE);
       }),
-      listen("airis-menu-new-folder", () => {
+      registerMenuListener("airis-menu-new-folder", () => {
         eventBus.emit(Events.NEW_FOLDER);
       }),
-      listen("airis-menu-open-recent", () => {
+      registerMenuListener("airis-menu-open-recent", () => {
         eventBus.emit(Events.OPEN_WORKSPACE_DIALOG);
       }),
-      listen("airis-menu-close-workspace", () => {
+      registerMenuListener("airis-menu-close-workspace", () => {
         eventBus.emit(Events.CLOSE_WORKSPACE);
       }),
-      listen("airis-menu-new-window", () => {
-        void openFolderInNewWindow();
+      registerMenuListener("airis-menu-new-window", () => {
+        void openEmptyDesktopWorkspaceWindow();
       }),
-      listen("airis-menu-refresh-workspace", () => {
+      registerMenuListener("airis-menu-refresh-workspace", () => {
         void refreshFileStructure();
       }),
-      listen("airis-menu-search", () => {
+      registerMenuListener("airis-menu-search", () => {
         eventBus.emit(Events.OPEN_SEARCH_PANEL);
       }),
-      listen("airis-menu-navigate-back", () => {
+      registerMenuListener("airis-menu-navigate-back", () => {
         eventBus.emit(Events.NAVIGATE_BACK);
       }),
-      listen("airis-menu-navigate-forward", () => {
+      registerMenuListener("airis-menu-navigate-forward", () => {
         eventBus.emit(Events.NAVIGATE_FORWARD);
       }),
-      listen("airis-menu-documentation", () => {
+      registerMenuListener("airis-menu-documentation", () => {
         void openExternalUrl("https://iris.4onstudio.com/docs");
       }),
-      listen("airis-menu-report-issue", () => {
+      registerMenuListener("airis-menu-report-issue", () => {
         void openExternalUrl("https://github.com/4onstudios/iris/issues");
       }),
     ];
@@ -2146,7 +2159,7 @@ const Explorer = () => {
         cleanups.forEach((cleanup) => cleanup());
       });
     };
-  }, [isTauriApp, openFolderInNewWindow, refreshFileStructure]);
+  }, [isTauriApp, refreshFileStructure]);
 
   const loadFolderChildren = useCallback(async (folderPath: string): Promise<ExplorerNode[]> => {
     if (isTauriApp) {

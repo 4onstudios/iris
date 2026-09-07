@@ -12,6 +12,11 @@ const mockEventBusSubscribe = jest.fn((..._args: unknown[]) => jest.fn());
 const mockIsTauri = jest.fn(() => false);
 const mockDialogOpen = jest.fn();
 const mockOpenDesktopWorkspaceWindow = jest.fn();
+const mockOpenEmptyDesktopWorkspaceWindow = jest.fn();
+const mockConsumeEmptyWorkspaceLaunch = jest.fn(() => false);
+const mockTauriListen = jest.fn((_eventName: unknown, _handler: unknown) =>
+  Promise.resolve(jest.fn()),
+);
 const mockGetDesktopWorkspacePath = jest.fn(() => null as string | null);
 const mockTauriReadDir = jest.fn();
 const mockTauriReadFile = jest.fn();
@@ -57,11 +62,18 @@ jest.mock("../src/library/tauri", () => ({
 }));
 
 jest.mock("../src/library/desktopWorkspace", () => ({
+  consumeEmptyWorkspaceLaunch: () => mockConsumeEmptyWorkspaceLaunch(),
   getDesktopWorkspacePath: () => mockGetDesktopWorkspacePath(),
   setDesktopWorkspacePath: jest.fn(),
   clearDesktopWorkspacePath: jest.fn(),
   openDesktopWorkspaceWindow: (workspacePath: string) =>
     mockOpenDesktopWorkspaceWindow(workspacePath),
+  openEmptyDesktopWorkspaceWindow: () => mockOpenEmptyDesktopWorkspaceWindow(),
+}));
+
+jest.mock("@tauri-apps/api/event", () => ({
+  listen: (eventName: unknown, handler: unknown) =>
+    mockTauriListen(eventName, handler),
 }));
 
 jest.mock("../src/library/iconSizes", () => ({
@@ -164,6 +176,11 @@ describe("FileExplorer refresh bootstrap", () => {
     mockIsTauri.mockReturnValue(false);
     mockDialogOpen.mockReset();
     mockOpenDesktopWorkspaceWindow.mockReset();
+    mockOpenEmptyDesktopWorkspaceWindow.mockReset();
+    mockConsumeEmptyWorkspaceLaunch.mockReset();
+    mockConsumeEmptyWorkspaceLaunch.mockReturnValue(false);
+    mockTauriListen.mockReset();
+    mockTauriListen.mockImplementation(() => Promise.resolve(jest.fn()));
     mockGetDesktopWorkspacePath.mockReset();
     mockGetDesktopWorkspacePath.mockReturnValue(null);
     mockTauriReadDir.mockReset();
@@ -272,6 +289,77 @@ describe("FileExplorer refresh bootstrap", () => {
     expect(persistedHandle.queryPermission).toHaveBeenCalledWith({ mode: "readwrite" });
     expect(mockUpdateWorkspace).toHaveBeenCalledWith("/workspace/project", "project");
     expect(container.textContent).toContain("hello.ts");
+  });
+
+  it("registers and cleans up native menu listeners in Tauri mode", async () => {
+    mockIsTauri.mockReturnValue(true);
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(
+          FileContext.Provider,
+          {
+            value: {
+              openFile: jest.fn(),
+              closeAllTabs: jest.fn(),
+            },
+          },
+          React.createElement(FileExplorer),
+        ),
+        container,
+      );
+    });
+    await flushPromises();
+
+    expect(mockTauriListen).toHaveBeenCalledWith(
+      "airis-menu-open-folder",
+      expect.any(Function),
+    );
+    expect(mockTauriListen).toHaveBeenCalledWith(
+      "airis-menu-new-window",
+      expect.any(Function),
+    );
+
+    const cleanup = await mockTauriListen.mock.results[0].value;
+    expect(cleanup).not.toHaveBeenCalled();
+
+    act(() => {
+      ReactDOM.unmountComponentAtNode(container);
+    });
+    await flushPromises();
+
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it("cleans up registered listeners when another registration fails", async () => {
+    mockIsTauri.mockReturnValue(true);
+    mockTauriListen
+      .mockImplementationOnce(() => Promise.reject(new Error("registration failed")));
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(
+          FileContext.Provider,
+          {
+            value: {
+              openFile: jest.fn(),
+              closeAllTabs: jest.fn(),
+            },
+          },
+          React.createElement(FileExplorer),
+        ),
+        container,
+      );
+    });
+    await flushPromises();
+
+    const successfulCleanup = await mockTauriListen.mock.results[1].value;
+    act(() => {
+      ReactDOM.unmountComponentAtNode(container);
+    });
+    await flushPromises();
+
+    expect(successfulCleanup).toHaveBeenCalledTimes(1);
   });
 
   it("loads folder in current window when no workspace is open", async () => {
