@@ -34,6 +34,7 @@ export const setDesktopWorkspacePath = (workspacePath: string) => {
 
   if (canUseSessionStorage()) {
     window.sessionStorage.setItem(DESKTOP_WORKSPACE_STORAGE_KEY, workspacePath);
+    window.sessionStorage.removeItem(EMPTY_WORKSPACE_LAUNCH_KEY);
   }
 };
 
@@ -103,6 +104,10 @@ export const consumeEmptyWorkspaceLaunch = (): boolean => {
 
   return isEmptyLaunch;
 };
+
+export const hasEmptyWorkspaceLaunch = (): boolean =>
+  canUseSessionStorage() &&
+  window.sessionStorage.getItem(EMPTY_WORKSPACE_LAUNCH_KEY) === "true";
 
 /**
  * Open a workspace in a desktop window.
@@ -425,6 +430,13 @@ const resolveWorkspaceFromLaunchCandidate = async (
 
 export const primeDesktopWorkspaceFromOsLaunch = async (): Promise<void> => {
   if (!isTauri() || typeof window === "undefined") {
+    return;
+  }
+
+  // An explicitly empty window must not inherit the process launch arguments.
+  // Check before importing the async CLI module so the marker wins races with
+  // OS/CLI workspace priming.
+  if (hasEmptyWorkspaceLaunch()) {
     return;
   }
 

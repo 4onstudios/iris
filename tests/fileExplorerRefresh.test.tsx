@@ -14,6 +14,7 @@ const mockDialogOpen = jest.fn();
 const mockOpenDesktopWorkspaceWindow = jest.fn();
 const mockOpenEmptyDesktopWorkspaceWindow = jest.fn();
 const mockConsumeEmptyWorkspaceLaunch = jest.fn(() => false);
+const mockHasEmptyWorkspaceLaunch = jest.fn(() => false);
 const mockTauriListen = jest.fn((_eventName: unknown, _handler: unknown) =>
   Promise.resolve(jest.fn()),
 );
@@ -63,6 +64,7 @@ jest.mock("../src/library/tauri", () => ({
 
 jest.mock("../src/library/desktopWorkspace", () => ({
   consumeEmptyWorkspaceLaunch: () => mockConsumeEmptyWorkspaceLaunch(),
+  hasEmptyWorkspaceLaunch: () => mockHasEmptyWorkspaceLaunch(),
   getDesktopWorkspacePath: () => mockGetDesktopWorkspacePath(),
   setDesktopWorkspacePath: jest.fn(),
   clearDesktopWorkspacePath: jest.fn(),
@@ -113,6 +115,7 @@ jest.mock("../src/library/eventBus", () => ({
   Events: {
     FILE_SELECT: "FILE_SELECT",
     OPEN_FILE_BY_PATH: "OPEN_FILE_BY_PATH",
+    REFRESH_WORKSPACE: "REFRESH_WORKSPACE",
   },
 }));
 
@@ -152,6 +155,7 @@ jest.mock("../src/components/fileExplorer/ExplorerTree", () => {
 });
 
 import FileExplorer from "../src/components/fileExplorer/Explorer";
+import NativeMenuEventBridge from "../src/components/NativeMenuEventBridge";
 const { FileContext } = require("../src/routes/App") as {
   FileContext: React.Context<any>;
 };
@@ -178,6 +182,7 @@ describe("FileExplorer refresh bootstrap", () => {
     mockOpenDesktopWorkspaceWindow.mockReset();
     mockOpenEmptyDesktopWorkspaceWindow.mockReset();
     mockConsumeEmptyWorkspaceLaunch.mockReset();
+    mockHasEmptyWorkspaceLaunch.mockReset();
     mockConsumeEmptyWorkspaceLaunch.mockReturnValue(false);
     mockTauriListen.mockReset();
     mockTauriListen.mockImplementation(() => Promise.resolve(jest.fn()));
@@ -291,21 +296,12 @@ describe("FileExplorer refresh bootstrap", () => {
     expect(container.textContent).toContain("hello.ts");
   });
 
-  it("registers and cleans up native menu listeners in Tauri mode", async () => {
+  it("registers and cleans up native menu listeners while Explorer is unmounted", async () => {
     mockIsTauri.mockReturnValue(true);
 
     await act(async () => {
       ReactDOM.render(
-        React.createElement(
-          FileContext.Provider,
-          {
-            value: {
-              openFile: jest.fn(),
-              closeAllTabs: jest.fn(),
-            },
-          },
-          React.createElement(FileExplorer),
-        ),
+        React.createElement(NativeMenuEventBridge),
         container,
       );
     });
@@ -315,11 +311,6 @@ describe("FileExplorer refresh bootstrap", () => {
       "airis-menu-open-folder",
       expect.any(Function),
     );
-    expect(mockTauriListen).toHaveBeenCalledWith(
-      "airis-menu-new-window",
-      expect.any(Function),
-    );
-
     const cleanup = await mockTauriListen.mock.results[0].value;
     expect(cleanup).not.toHaveBeenCalled();
 
@@ -338,16 +329,7 @@ describe("FileExplorer refresh bootstrap", () => {
 
     await act(async () => {
       ReactDOM.render(
-        React.createElement(
-          FileContext.Provider,
-          {
-            value: {
-              openFile: jest.fn(),
-              closeAllTabs: jest.fn(),
-            },
-          },
-          React.createElement(FileExplorer),
-        ),
+        React.createElement(NativeMenuEventBridge),
         container,
       );
     });

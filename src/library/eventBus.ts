@@ -173,6 +173,7 @@ export const Events = {
   OPEN_WORKSPACE_DIALOG: "ui:workspace:open_dialog",
   NEW_FILE: "ui:workspace:new_file",
   NEW_FOLDER: "ui:workspace:new_folder",
+  REFRESH_WORKSPACE: "ui:workspace:refresh",
   CLOSE_WORKSPACE: "ui:workspace:close",
   FOCUS_FILE_QUICK_OPEN: "ui:file:quick_open_focus",
   NAVIGATE_BACK: "ui:navigate:back",
