@@ -171,6 +171,8 @@ export const Events = {
   OPEN_DIFF_TAB: "ui:diff:open",
   OPEN_WORKSPACE_PATH: "ui:workspace:open_path",
   OPEN_WORKSPACE_DIALOG: "ui:workspace:open_dialog",
+  NEW_FILE: "ui:workspace:new_file",
+  NEW_FOLDER: "ui:workspace:new_folder",
   CLOSE_WORKSPACE: "ui:workspace:close",
   FOCUS_FILE_QUICK_OPEN: "ui:file:quick_open_focus",
   NAVIGATE_BACK: "ui:navigate:back",

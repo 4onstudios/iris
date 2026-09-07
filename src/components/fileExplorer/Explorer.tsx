@@ -7,6 +7,7 @@ import React, {
   useCallback,
   useMemo,
 } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { FileContext } from "../../routes/App";
 import { useWorkspace } from "../../contexts/WorkspaceContext";
 import "../../styles/FileExplorer.css";
@@ -1692,6 +1693,15 @@ const Explorer = () => {
     alert("Could not open the workspace in a new window.");
   };
 
+  const openExternalUrl = async (url: string) => {
+    const shell = await tauriImport("@tauri-apps/plugin-shell");
+    const open = (shell as { open?: (target: string) => Promise<void> }).open;
+    if (typeof open !== "function") {
+      throw new Error("The desktop shell plugin is unavailable.");
+    }
+    await open(url);
+  };
+
   const loadFolderFromHandle = async (dirHandle: FileSystemDirectoryHandle) => {
     let fileCount = 0;
     let folderCount = 0;
@@ -2086,6 +2096,57 @@ const Explorer = () => {
       await loadFolderFromHandle(directoryHandle);
     }
   }, [directoryHandle, directoryPath, isTauriApp]);
+
+  useEffect(() => {
+    if (!isTauriApp) {
+      return;
+    }
+
+    const menuListeners = [
+      listen("airis-menu-open-folder", () => {
+        eventBus.emit(Events.OPEN_WORKSPACE_DIALOG);
+      }),
+      listen("airis-menu-new-file", () => {
+        eventBus.emit(Events.NEW_FILE);
+      }),
+      listen("airis-menu-new-folder", () => {
+        eventBus.emit(Events.NEW_FOLDER);
+      }),
+      listen("airis-menu-open-recent", () => {
+        eventBus.emit(Events.OPEN_WORKSPACE_DIALOG);
+      }),
+      listen("airis-menu-close-workspace", () => {
+        eventBus.emit(Events.CLOSE_WORKSPACE);
+      }),
+      listen("airis-menu-new-window", () => {
+        void openFolderInNewWindow();
+      }),
+      listen("airis-menu-refresh-workspace", () => {
+        void refreshFileStructure();
+      }),
+      listen("airis-menu-search", () => {
+        eventBus.emit(Events.OPEN_SEARCH_PANEL);
+      }),
+      listen("airis-menu-navigate-back", () => {
+        eventBus.emit(Events.NAVIGATE_BACK);
+      }),
+      listen("airis-menu-navigate-forward", () => {
+        eventBus.emit(Events.NAVIGATE_FORWARD);
+      }),
+      listen("airis-menu-documentation", () => {
+        void openExternalUrl("https://iris.4onstudio.com/docs");
+      }),
+      listen("airis-menu-report-issue", () => {
+        void openExternalUrl("https://github.com/4onstudios/iris/issues");
+      }),
+    ];
+
+    return () => {
+      void Promise.all(menuListeners).then((cleanups) => {
+        cleanups.forEach((cleanup) => cleanup());
+      });
+    };
+  }, [isTauriApp, openFolderInNewWindow, refreshFileStructure]);
 
   const loadFolderChildren = useCallback(async (folderPath: string): Promise<ExplorerNode[]> => {
     if (isTauriApp) {
@@ -2564,6 +2625,24 @@ const Explorer = () => {
 
   const rootWorkspacePath =
     directoryPath || getDesktopWorkspacePath() || fileStructure?.path || null;
+
+  useEffect(() => {
+    const unsubscribeNewFile = eventBus.subscribe(Events.NEW_FILE, () => {
+      if (rootWorkspacePath) {
+        handleCreateNewFile(rootWorkspacePath);
+      }
+    });
+    const unsubscribeNewFolder = eventBus.subscribe(Events.NEW_FOLDER, () => {
+      if (rootWorkspacePath) {
+        handleCreateNewFolder(rootWorkspacePath);
+      }
+    });
+
+    return () => {
+      unsubscribeNewFile();
+      unsubscribeNewFolder();
+    };
+  }, [rootWorkspacePath]);
 
   return (
     <div className="file-explorer">

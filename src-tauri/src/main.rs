@@ -9,8 +9,12 @@ use std::path::PathBuf;
 use std::process::Child;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{path::BaseDirectory, Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_shell::process::{CommandEvent, CommandChild};
+use tauri::{
+    menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder},
+    path::BaseDirectory,
+    Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuilder,
+};
+use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 use uuid::Uuid;
 
@@ -259,7 +263,9 @@ fn sidecar_log_path<R: Runtime>(app_handle: &tauri::AppHandle<R>) -> PathBuf {
 fn write_sidecar_log(log: &Mutex<File>, prefix: &str, line: &[u8]) {
     let text = String::from_utf8_lossy(line);
     let now = std::time::SystemTime::now();
-    let since_epoch = now.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let since_epoch = now
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
     let secs = since_epoch.as_secs();
     let millis = since_epoch.subsec_millis();
     if let Ok(mut file) = log.lock() {
@@ -403,7 +409,9 @@ impl ServerChild for BundledServerChild {
 
     fn kill_and_wait(&mut self) -> std::io::Result<()> {
         if let Some(child) = self.0.take() {
-            child.kill().map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            child
+                .kill()
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
         }
         Ok(())
     }
@@ -440,7 +448,99 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_cli::init())
         .manage(Arc::new(TerminalManager::new()))
+        .on_menu_event(|app, event| {
+            let event_name = match event.id().0.as_str() {
+                "open-folder" => Some("airis-menu-open-folder"),
+                "new-file" => Some("airis-menu-new-file"),
+                "new-folder" => Some("airis-menu-new-folder"),
+                "open-recent" => Some("airis-menu-open-recent"),
+                "close-workspace" => Some("airis-menu-close-workspace"),
+                "new-window" => Some("airis-menu-new-window"),
+                "refresh-workspace" => Some("airis-menu-refresh-workspace"),
+                "search" => Some("airis-menu-search"),
+                "navigate-back" => Some("airis-menu-navigate-back"),
+                "navigate-forward" => Some("airis-menu-navigate-forward"),
+                "documentation" => Some("airis-menu-documentation"),
+                "report-issue" => Some("airis-menu-report-issue"),
+                _ => None,
+            };
+
+            if let Some(event_name) = event_name {
+                if let Err(error) = app.emit(event_name, ()) {
+                    eprintln!("[menu] Failed to emit {}: {}", event_name, error);
+                }
+            }
+        })
         .setup(move |app| {
+            let about = SubmenuBuilder::new(app, "AIRIS")
+                .item(&PredefinedMenuItem::about(app, Some("About AIRIS"), None)?)
+                .separator()
+                .item(&PredefinedMenuItem::quit(app, Some("Quit AIRIS"))?)
+                .build()?;
+            let file = SubmenuBuilder::new(app, "File")
+                .item(&MenuItemBuilder::with_id("new-file", "New File").build(app)?)
+                .item(&MenuItemBuilder::with_id("new-folder", "New Folder").build(app)?)
+                .separator()
+                .item(&MenuItemBuilder::with_id("open-folder", "Open Folder…")
+                    .accelerator("CmdOrCtrl+O")
+                    .build(app)?)
+                .item(&MenuItemBuilder::with_id("new-window", "Open Folder in New Window…")
+                    .accelerator("CmdOrCtrl+Shift+O")
+                    .build(app)?)
+                .separator()
+                .item(&SubmenuBuilder::with_id(app, "open-recent", "Open Recent")
+                    .item(&MenuItemBuilder::with_id("open-recent", "No Recent Workspaces").build(app)?)
+                    .build()?)
+                .separator()
+                .item(&MenuItemBuilder::with_id("close-workspace", "Close Workspace")
+                    .accelerator("CmdOrCtrl+W")
+                    .build(app)?)
+                .separator()
+                .item(&MenuItemBuilder::with_id("refresh-workspace", "Refresh Workspace")
+                    .accelerator("CmdOrCtrl+R")
+                    .build(app)?)
+                .build()?;
+            let edit = SubmenuBuilder::new(app, "Edit")
+                .item(&PredefinedMenuItem::undo(app, None)?)
+                .item(&PredefinedMenuItem::redo(app, None)?)
+                .separator()
+                .item(&PredefinedMenuItem::cut(app, None)?)
+                .item(&PredefinedMenuItem::copy(app, None)?)
+                .item(&PredefinedMenuItem::paste(app, None)?)
+                .item(&PredefinedMenuItem::select_all(app, None)?)
+                .build()?;
+            let view = SubmenuBuilder::new(app, "View")
+                .item(&MenuItemBuilder::with_id("search", "Search")
+                    .accelerator("CmdOrCtrl+Shift+F")
+                    .build(app)?)
+                .item(&MenuItemBuilder::with_id("navigate-back", "Back")
+                    .accelerator("Alt+Left")
+                    .build(app)?)
+                .item(&MenuItemBuilder::with_id("navigate-forward", "Forward")
+                    .accelerator("Alt+Right")
+                    .build(app)?)
+                .separator()
+                .item(&PredefinedMenuItem::fullscreen(app, None)?)
+                .build()?;
+            let window = SubmenuBuilder::new(app, "Window")
+                .item(&PredefinedMenuItem::minimize(app, None)?)
+                .item(&PredefinedMenuItem::maximize(app, None)?)
+                .item(&PredefinedMenuItem::close_window(app, None)?)
+                .separator()
+                .item(&PredefinedMenuItem::bring_all_to_front(app, None)?)
+                .build()?;
+            let help = SubmenuBuilder::new(app, "Help")
+                .item(&MenuItemBuilder::with_id("documentation", "AIRIS Documentation")
+                    .build(app)?)
+                .item(&MenuItemBuilder::with_id("report-issue", "Report an Issue")
+                    .build(app)?)
+                .build()?;
+            let menu = MenuBuilder::new(app)
+                .items(&[&about, &file, &edit, &view, &window, &help])
+                .build()?;
+
+            app.set_menu(menu)?;
+
             // Generate a per-launch secret and register it in Tauri managed state
             // before launching the backend. The webview retrieves it via IPC.
             let token = Uuid::new_v4().to_string();
