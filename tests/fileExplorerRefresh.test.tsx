@@ -354,7 +354,6 @@ describe("FileExplorer refresh bootstrap", () => {
       ["airis-menu-open-folder", "OPEN_WORKSPACE_DIALOG"],
       ["airis-menu-new-file", "NEW_FILE"],
       ["airis-menu-new-folder", "NEW_FOLDER"],
-      ["airis-menu-open-recent", "OPEN_WORKSPACE_DIALOG"],
       ["airis-menu-close-workspace", "CLOSE_WORKSPACE"],
       ["airis-menu-refresh-workspace", "REFRESH_WORKSPACE"],
       ["airis-menu-search", "OPEN_SEARCH_PANEL"],

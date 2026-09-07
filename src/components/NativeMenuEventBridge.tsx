@@ -10,7 +10,6 @@ const menuEvents: Array<[string, string]> = [
   ["airis-menu-open-folder", Events.OPEN_WORKSPACE_DIALOG],
   ["airis-menu-new-file", Events.NEW_FILE],
   ["airis-menu-new-folder", Events.NEW_FOLDER],
-  ["airis-menu-open-recent", Events.OPEN_WORKSPACE_DIALOG],
   ["airis-menu-close-workspace", Events.CLOSE_WORKSPACE],
   ["airis-menu-refresh-workspace", Events.REFRESH_WORKSPACE],
   ["airis-menu-search", Events.OPEN_SEARCH_PANEL],
