@@ -9,13 +9,21 @@ import { act } from "react-dom/test-utils";
 const mockLoadDirectoryHandle = jest.fn();
 const mockUpdateWorkspace = jest.fn();
 const mockEventBusSubscribe = jest.fn((..._args: unknown[]) => jest.fn());
+const mockEventBusEmit = jest.fn();
 const mockIsTauri = jest.fn(() => false);
 const mockDialogOpen = jest.fn();
 const mockOpenDesktopWorkspaceWindow = jest.fn();
+const mockOpenEmptyDesktopWorkspaceWindow = jest.fn();
+const mockConsumeEmptyWorkspaceLaunch = jest.fn(() => false);
+const mockHasEmptyWorkspaceLaunch = jest.fn(() => false);
+const mockTauriListen = jest.fn((_eventName: unknown, _handler: unknown) =>
+  Promise.resolve(jest.fn()),
+);
 const mockGetDesktopWorkspacePath = jest.fn(() => null as string | null);
 const mockTauriReadDir = jest.fn();
 const mockTauriReadFile = jest.fn();
 const mockTauriImport = jest.fn();
+const mockGetRecentWorkspaces = jest.fn(async () => []);
 const mockInvoke = jest.fn();
 const mockExplorerTreeRender = jest.fn();
 
@@ -57,11 +65,19 @@ jest.mock("../src/library/tauri", () => ({
 }));
 
 jest.mock("../src/library/desktopWorkspace", () => ({
+  consumeEmptyWorkspaceLaunch: () => mockConsumeEmptyWorkspaceLaunch(),
+  hasEmptyWorkspaceLaunch: () => mockHasEmptyWorkspaceLaunch(),
   getDesktopWorkspacePath: () => mockGetDesktopWorkspacePath(),
   setDesktopWorkspacePath: jest.fn(),
   clearDesktopWorkspacePath: jest.fn(),
   openDesktopWorkspaceWindow: (workspacePath: string) =>
     mockOpenDesktopWorkspaceWindow(workspacePath),
+  openEmptyDesktopWorkspaceWindow: () => mockOpenEmptyDesktopWorkspaceWindow(),
+}));
+
+jest.mock("@tauri-apps/api/event", () => ({
+  listen: (eventName: unknown, handler: unknown) =>
+    mockTauriListen(eventName, handler),
 }));
 
 jest.mock("../src/library/iconSizes", () => ({
@@ -92,15 +108,27 @@ jest.mock("../src/library/tauriImport", () => ({
   tauriImport: (...args: unknown[]) => mockTauriImport(...args),
 }));
 
+jest.mock("../src/library/workspaceRecents", () => ({
+  getRecentWorkspaces: () => mockGetRecentWorkspaces(),
+}));
+
 jest.mock("../src/library/eventBus", () => ({
   eventBus: {
     subscribe: (eventName: unknown, handler: unknown) =>
       mockEventBusSubscribe(eventName, handler),
-    emit: jest.fn(),
+    emit: (...args: unknown[]) => mockEventBusEmit(...args),
   },
   Events: {
     FILE_SELECT: "FILE_SELECT",
     OPEN_FILE_BY_PATH: "OPEN_FILE_BY_PATH",
+    OPEN_WORKSPACE_DIALOG: "OPEN_WORKSPACE_DIALOG",
+    NEW_FILE: "NEW_FILE",
+    NEW_FOLDER: "NEW_FOLDER",
+    CLOSE_WORKSPACE: "CLOSE_WORKSPACE",
+    REFRESH_WORKSPACE: "REFRESH_WORKSPACE",
+    OPEN_SEARCH_PANEL: "OPEN_SEARCH_PANEL",
+    NAVIGATE_BACK: "NAVIGATE_BACK",
+    NAVIGATE_FORWARD: "NAVIGATE_FORWARD",
   },
 }));
 
@@ -140,6 +168,7 @@ jest.mock("../src/components/fileExplorer/ExplorerTree", () => {
 });
 
 import FileExplorer from "../src/components/fileExplorer/Explorer";
+import NativeMenuEventBridge from "../src/components/NativeMenuEventBridge";
 const { FileContext } = require("../src/routes/App") as {
   FileContext: React.Context<any>;
 };
@@ -164,6 +193,19 @@ describe("FileExplorer refresh bootstrap", () => {
     mockIsTauri.mockReturnValue(false);
     mockDialogOpen.mockReset();
     mockOpenDesktopWorkspaceWindow.mockReset();
+    mockOpenEmptyDesktopWorkspaceWindow.mockReset();
+    mockConsumeEmptyWorkspaceLaunch.mockReset();
+    mockHasEmptyWorkspaceLaunch.mockReset();
+    mockEventBusEmit.mockReset();
+    mockGetRecentWorkspaces.mockReset();
+    mockGetRecentWorkspaces.mockResolvedValue([]);
+    mockTauriImport.mockReset();
+    mockTauriImport.mockResolvedValue({
+      invoke: mockInvoke,
+    });
+    mockConsumeEmptyWorkspaceLaunch.mockReturnValue(false);
+    mockTauriListen.mockReset();
+    mockTauriListen.mockImplementation(() => Promise.resolve(jest.fn()));
     mockGetDesktopWorkspacePath.mockReset();
     mockGetDesktopWorkspacePath.mockReturnValue(null);
     mockTauriReadDir.mockReset();
@@ -272,6 +314,84 @@ describe("FileExplorer refresh bootstrap", () => {
     expect(persistedHandle.queryPermission).toHaveBeenCalledWith({ mode: "readwrite" });
     expect(mockUpdateWorkspace).toHaveBeenCalledWith("/workspace/project", "project");
     expect(container.textContent).toContain("hello.ts");
+  });
+
+  it("registers and cleans up native menu listeners while Explorer is unmounted", async () => {
+    mockIsTauri.mockReturnValue(true);
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(NativeMenuEventBridge),
+        container,
+      );
+    });
+    await flushPromises();
+
+    expect(mockTauriListen).toHaveBeenCalledWith(
+      "airis-menu-open-folder",
+      expect.any(Function),
+    );
+    const cleanup = await mockTauriListen.mock.results[0].value;
+    expect(cleanup).not.toHaveBeenCalled();
+
+    act(() => {
+      ReactDOM.unmountComponentAtNode(container);
+    });
+    await flushPromises();
+
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it("dispatches every native menu command to its mapped app event", async () => {
+    mockIsTauri.mockReturnValue(true);
+
+    await act(async () => {
+      ReactDOM.render(React.createElement(NativeMenuEventBridge), container);
+    });
+    await flushPromises();
+
+    const expectedMappings = [
+      ["airis-menu-open-folder", "OPEN_WORKSPACE_DIALOG"],
+      ["airis-menu-new-file", "NEW_FILE"],
+      ["airis-menu-new-folder", "NEW_FOLDER"],
+      ["airis-menu-close-workspace", "CLOSE_WORKSPACE"],
+      ["airis-menu-refresh-workspace", "REFRESH_WORKSPACE"],
+      ["airis-menu-search", "OPEN_SEARCH_PANEL"],
+      ["airis-menu-navigate-back", "NAVIGATE_BACK"],
+      ["airis-menu-navigate-forward", "NAVIGATE_FORWARD"],
+    ] as const;
+
+    for (const [eventName, appEvent] of expectedMappings) {
+      const registration = mockTauriListen.mock.calls.find(
+        ([registeredEvent]) => registeredEvent === eventName,
+      );
+      expect(registration).toBeDefined();
+      const handler = registration?.[1] as () => void;
+      handler();
+      expect(mockEventBusEmit).toHaveBeenLastCalledWith(appEvent);
+    }
+  });
+
+  it("cleans up registered listeners when another registration fails", async () => {
+    mockIsTauri.mockReturnValue(true);
+    mockTauriListen
+      .mockImplementationOnce(() => Promise.reject(new Error("registration failed")));
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(NativeMenuEventBridge),
+        container,
+      );
+    });
+    await flushPromises();
+
+    const successfulCleanup = await mockTauriListen.mock.results[1].value;
+    act(() => {
+      ReactDOM.unmountComponentAtNode(container);
+    });
+    await flushPromises();
+
+    expect(successfulCleanup).toHaveBeenCalledTimes(1);
   });
 
   it("loads folder in current window when no workspace is open", async () => {

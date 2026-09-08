@@ -3,7 +3,9 @@ import { tauriImport } from "./tauriImport";
 
 const DESKTOP_WORKSPACE_STORAGE_KEY = "tauriDirectoryPath";
 const DESKTOP_WORKSPACE_QUERY_KEY = "workspacePath";
+const EMPTY_WORKSPACE_QUERY_KEY = "emptyWorkspace";
 const DESKTOP_FRESH_WORKSPACE_KEY = "irisDesktopFreshWorkspace";
+const EMPTY_WORKSPACE_LAUNCH_KEY = "irisEmptyWorkspaceLaunch";
 const WINDOW_ID_STORAGE_KEY = "irisWindowId";
 
 const canUseSessionStorage = () =>
@@ -32,6 +34,7 @@ export const setDesktopWorkspacePath = (workspacePath: string) => {
 
   if (canUseSessionStorage()) {
     window.sessionStorage.setItem(DESKTOP_WORKSPACE_STORAGE_KEY, workspacePath);
+    window.sessionStorage.removeItem(EMPTY_WORKSPACE_LAUNCH_KEY);
   }
 };
 
@@ -47,12 +50,22 @@ export const primeDesktopWorkspaceFromLaunch = () => {
   }
 
   const params = new URLSearchParams(window.location.search);
+  if (params.get(EMPTY_WORKSPACE_QUERY_KEY) === "true") {
+    if (canUseSessionStorage()) {
+      window.sessionStorage.setItem(EMPTY_WORKSPACE_LAUNCH_KEY, "true");
+      window.sessionStorage.setItem(DESKTOP_FRESH_WORKSPACE_KEY, "true");
+    }
+    params.delete(EMPTY_WORKSPACE_QUERY_KEY);
+  }
+
   const workspacePath = params.get(DESKTOP_WORKSPACE_QUERY_KEY);
-  if (!workspacePath) {
+  if (!workspacePath && params.toString() === new URLSearchParams(window.location.search).toString()) {
     return;
   }
 
-  setDesktopWorkspacePath(workspacePath);
+  if (workspacePath) {
+    setDesktopWorkspacePath(workspacePath);
+  }
 
   if (canUseSessionStorage()) {
     window.sessionStorage.setItem(DESKTOP_FRESH_WORKSPACE_KEY, "true");
@@ -77,6 +90,24 @@ export const consumeFreshDesktopWorkspaceLaunch = (): boolean => {
 
   return isFreshLaunch;
 };
+
+export const consumeEmptyWorkspaceLaunch = (): boolean => {
+  if (!canUseSessionStorage()) {
+    return false;
+  }
+
+  const isEmptyLaunch =
+    window.sessionStorage.getItem(EMPTY_WORKSPACE_LAUNCH_KEY) === "true";
+  if (isEmptyLaunch) {
+    window.sessionStorage.removeItem(EMPTY_WORKSPACE_LAUNCH_KEY);
+  }
+
+  return isEmptyLaunch;
+};
+
+export const hasEmptyWorkspaceLaunch = (): boolean =>
+  canUseSessionStorage() &&
+  window.sessionStorage.getItem(EMPTY_WORKSPACE_LAUNCH_KEY) === "true";
 
 /**
  * Open a workspace in a desktop window.
@@ -118,6 +149,25 @@ export const openDesktopWorkspaceWindow = async (
     return false;
   } catch (error) {
     console.warn("Rust window open command failed:", error);
+    return false;
+  }
+};
+
+export const openEmptyDesktopWorkspaceWindow = async (): Promise<boolean> => {
+  if (!isTauri()) {
+    return false;
+  }
+
+  try {
+    const { invoke } = await tauriImport("@tauri-apps/api/tauri");
+    const typedInvoke = invoke as (
+      command: string,
+      args?: unknown,
+    ) => Promise<boolean>;
+
+    return await typedInvoke("open_empty_workspace_window");
+  } catch (error) {
+    console.warn("Rust empty workspace window command failed:", error);
     return false;
   }
 };
@@ -383,6 +433,13 @@ export const primeDesktopWorkspaceFromOsLaunch = async (): Promise<void> => {
     return;
   }
 
+  // An explicitly empty window must not inherit the process launch arguments.
+  // Check before importing the async CLI module so the marker wins races with
+  // OS/CLI workspace priming.
+  if (hasEmptyWorkspaceLaunch()) {
+    return;
+  }
+
   try {
     const cliModule = await tauriImport("@tauri-apps/plugin-cli").catch(() => null);
 
@@ -484,6 +541,16 @@ export const registerWindowWorkspace = (workspacePath: string): void => {
   registry[normalizedPath] = windowId;
   saveWindowRegistry(registry);
 
+  void tauriImport("@tauri-apps/api/tauri")
+    .then(({ invoke }) =>
+      invoke("register_workspace_window_for_current_webview", {
+        workspacePath: normalizedPath,
+      }),
+    )
+    .catch((error) => {
+      console.warn("Unable to register workspace window with desktop host:", error);
+    });
+
   console.log(`📌 Window ${windowId} registered for workspace: ${normalizedPath}`);
 };
 
@@ -495,6 +562,12 @@ export const unregisterWindowWorkspace = (workspacePath?: string): void => {
   if (!isTauri()) {
     return;
   }
+
+  void tauriImport("@tauri-apps/api/tauri")
+    .then(({ invoke }) => invoke("unregister_workspace_window_for_current_webview"))
+    .catch((error) => {
+      console.warn("Unable to unregister workspace window from desktop host:", error);
+    });
 
   const pathToUnregister = workspacePath || getDesktopWorkspacePath();
   if (!pathToUnregister) {

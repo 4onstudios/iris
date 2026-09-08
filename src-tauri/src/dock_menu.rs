@@ -1,9 +1,27 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{mpsc::Sender, Mutex, OnceLock};
 use tauri::{AppHandle, Manager, Runtime};
 use url::Url;
 
 static DOCK_MENU_CLICK_TX: OnceLock<Mutex<Sender<String>>> = OnceLock::new();
+static WORKSPACE_WINDOWS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+
+fn workspace_windows() -> &'static Mutex<HashMap<String, String>> {
+    WORKSPACE_WINDOWS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn register_workspace_window(window_label: &str, workspace_path: &str) {
+    if let Ok(mut windows) = workspace_windows().lock() {
+        windows.insert(window_label.to_string(), workspace_path.to_string());
+    }
+}
+
+pub fn unregister_workspace_window(window_label: &str) {
+    if let Ok(mut windows) = workspace_windows().lock() {
+        windows.remove(window_label);
+    }
+}
 
 #[cfg(target_os = "macos")]
 mod macos {
@@ -492,7 +510,7 @@ pub fn handle_opened_url<R: Runtime>(app_handle: &AppHandle<R>, url: &Url) -> Re
 /// Open a workspace in a new window, focus an existing window with the same
 /// workspace, or navigate the main window if it is still at the empty
 /// `/playground` landing page.
-fn open_workspace_window_or_focus<R: Runtime>(
+pub(crate) fn open_workspace_window_or_focus<R: Runtime>(
     app_handle: &AppHandle<R>,
     workspace_path: &str,
 ) -> Result<(), String> {
@@ -500,21 +518,31 @@ fn open_workspace_window_or_focus<R: Runtime>(
         .canonicalize()
         .unwrap_or_else(|_| PathBuf::from(workspace_path));
 
-    // Try to find an existing window already showing this workspace.
+    // Try to find an existing window already showing this workspace. The URL
+    // query is removed during startup, so prefer the Rust-side association
+    // maintained by the frontend and keep the URL as a launch-time fallback.
     for window in app_handle.webview_windows().values() {
-        if let Ok(current_url) = window.url() {
-            if let Some(current_path) = extract_workspace_path_from_url(&current_url) {
-                let normalized_current = std::path::Path::new(&current_path)
-                    .canonicalize()
-                    .unwrap_or_else(|_| PathBuf::from(&current_path));
-                if normalized_current == normalized_target {
-                    println!(
-                        "[dock-menu] Focusing existing window for workspace: {}",
-                        workspace_path
-                    );
-                    let _ = window.set_focus();
-                    return Ok(());
-                }
+        let registered_path = workspace_windows()
+            .lock()
+            .ok()
+            .and_then(|windows| windows.get(window.label()).cloned());
+        let current_path = registered_path.or_else(|| {
+            window
+                .url()
+                .ok()
+                .and_then(|url| extract_workspace_path_from_url(&url))
+        });
+        if let Some(current_path) = current_path {
+            let normalized_current = std::path::Path::new(&current_path)
+                .canonicalize()
+                .unwrap_or_else(|_| PathBuf::from(&current_path));
+            if normalized_current == normalized_target {
+                println!(
+                    "[dock-menu] Focusing existing window for workspace: {}",
+                    workspace_path
+                );
+                let _ = window.set_focus();
+                return Ok(());
             }
         }
     }

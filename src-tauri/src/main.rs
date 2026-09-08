@@ -9,8 +9,11 @@ use std::path::PathBuf;
 use std::process::Child;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{path::BaseDirectory, Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_shell::process::{CommandEvent, CommandChild};
+use tauri::{
+    path::BaseDirectory,
+    Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuilder,
+};
+use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 use uuid::Uuid;
 
@@ -19,13 +22,15 @@ use tauri::TitleBarStyle;
 
 mod dock_menu;
 mod git;
+mod menu;
 mod search;
 mod terminal;
 mod window_size;
 
 use dock_menu::{
     apply_initial_workspace_to_main_window, handle_opened_url, initial_workspace_from_cli,
-    note_recent_workspace, start_dock_menu_handler,
+    note_recent_workspace, register_workspace_window, start_dock_menu_handler,
+    unregister_workspace_window,
 };
 use terminal::TerminalManager;
 
@@ -145,7 +150,70 @@ fn open_workspace_window(app: tauri::AppHandle, workspace_path: String) -> Resul
         "[workspace-launch] open_workspace_window path={} ",
         trimmed_path
     );
+    create_workspace_window(&app, Some(trimmed_path))
+}
 
+#[tauri::command]
+fn open_empty_workspace_window(app: tauri::AppHandle) -> Result<bool, String> {
+    println!("[workspace-launch] open_empty_workspace_window");
+    create_workspace_window(&app, None)
+}
+
+#[derive(serde::Deserialize)]
+struct RecentWorkspaceMenuItem {
+    name: String,
+    path: String,
+}
+
+#[tauri::command]
+fn update_recent_workspace_menu(
+    app: tauri::AppHandle,
+    workspaces: Vec<RecentWorkspaceMenuItem>,
+) -> Result<(), String> {
+    let items = workspaces
+        .into_iter()
+        .enumerate()
+        .map(|(index, workspace)| {
+            (
+                format!("recent-workspace-{}", index),
+                workspace.name,
+                workspace.path,
+            )
+        })
+        .collect::<Vec<_>>();
+    menu::update_recent_workspaces(&app, items).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn register_workspace_window_for_current_webview(
+    window: tauri::WebviewWindow,
+    workspace_path: String,
+) -> Result<(), String> {
+    let workspace_path = workspace_path.trim();
+    if workspace_path.is_empty() {
+        return Err("Workspace path is required".to_string());
+    }
+
+    register_workspace_window(window.label(), workspace_path);
+    Ok(())
+}
+
+#[tauri::command]
+fn unregister_workspace_window_for_current_webview(window: tauri::WebviewWindow) {
+    unregister_workspace_window(window.label());
+}
+
+pub(crate) fn create_empty_workspace_window(
+    app: &tauri::AppHandle,
+) -> Result<bool, String> {
+    println!("[workspace-launch] create_empty_workspace_window");
+    create_workspace_window(app, None)
+}
+
+fn create_workspace_window(
+    app: &tauri::AppHandle,
+    workspace_path: Option<&str>,
+) -> Result<bool, String> {
     let label = format!(
         "workspace-{}-{}",
         std::time::SystemTime::now()
@@ -155,15 +223,24 @@ fn open_workspace_window(app: tauri::AppHandle, workspace_path: String) -> Resul
         &Uuid::new_v4().to_string()[..8]
     );
 
-    let encoded_path = encode_query_component(trimmed_path);
-    let window_url = format!("/playground?workspacePath={}", encoded_path);
+    let window_url = workspace_path
+        .map(|path| {
+            format!(
+                "/playground?workspacePath={}",
+                encode_query_component(path)
+            )
+        })
+        .unwrap_or_else(|| "/playground?emptyWorkspace=true".to_string());
+    let title = workspace_path
+        .map(workspace_window_title)
+        .unwrap_or_else(|| "AIRIS".to_string());
     println!(
         "[workspace-launch] creating webview label={} url={}",
         label, window_url
     );
 
-    let mut builder = WebviewWindowBuilder::new(&app, label, WebviewUrl::App(window_url.into()))
-        .title(&workspace_window_title(trimmed_path))
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(window_url.into()))
+        .title(&title)
         .center();
     builder = window_size::apply(builder);
     builder = builder
@@ -259,7 +336,9 @@ fn sidecar_log_path<R: Runtime>(app_handle: &tauri::AppHandle<R>) -> PathBuf {
 fn write_sidecar_log(log: &Mutex<File>, prefix: &str, line: &[u8]) {
     let text = String::from_utf8_lossy(line);
     let now = std::time::SystemTime::now();
-    let since_epoch = now.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let since_epoch = now
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
     let secs = since_epoch.as_secs();
     let millis = since_epoch.subsec_millis();
     if let Ok(mut file) = log.lock() {
@@ -403,7 +482,9 @@ impl ServerChild for BundledServerChild {
 
     fn kill_and_wait(&mut self) -> std::io::Result<()> {
         if let Some(child) = self.0.take() {
-            child.kill().map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            child
+                .kill()
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
         }
         Ok(())
     }
@@ -440,7 +521,12 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_cli::init())
         .manage(Arc::new(TerminalManager::new()))
+        .on_menu_event(menu::handle_menu_event)
         .setup(move |app| {
+            let menu = menu::build_app_menu(&app.handle())?;
+
+            app.set_menu(menu)?;
+
             // Generate a per-launch secret and register it in Tauri managed state
             // before launching the backend. The webview retrieves it via IPC.
             let token = Uuid::new_v4().to_string();
@@ -574,6 +660,10 @@ fn main() {
             get_desktop_token,
             get_agent_port,
             open_workspace_window,
+            open_empty_workspace_window,
+            update_recent_workspace_menu,
+            register_workspace_window_for_current_webview,
+            unregister_workspace_window_for_current_webview,
             open_workspace_in_new_instance,
             note_recent_workspace,
             search::search_files,

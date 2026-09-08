@@ -32,6 +32,7 @@ import {
 } from "../../library/fileOpenErrors";
 import {
   clearDesktopWorkspacePath,
+  hasEmptyWorkspaceLaunch,
   getDesktopWorkspacePath,
   openDesktopWorkspaceInNewInstance,
   openDesktopWorkspaceWindow,
@@ -423,6 +424,11 @@ const Explorer = () => {
   useEffect(() => {
     const loadPreviousFolder = async () => {
       if (isTauriApp) {
+        if (hasEmptyWorkspaceLaunch()) {
+          clearDesktopWorkspacePath();
+          return;
+        }
+
         const savedPath = getDesktopWorkspacePath();
         console.log("Tauri saved path:", savedPath);
 
@@ -1692,6 +1698,15 @@ const Explorer = () => {
     alert("Could not open the workspace in a new window.");
   };
 
+  const openExternalUrl = async (url: string) => {
+    const shell = await tauriImport("@tauri-apps/api/shell");
+    const open = (shell as { open?: (target: string) => Promise<void> }).open;
+    if (typeof open !== "function") {
+      throw new Error("The desktop shell plugin is unavailable.");
+    }
+    await open(url);
+  };
+
   const loadFolderFromHandle = async (dirHandle: FileSystemDirectoryHandle) => {
     let fileCount = 0;
     let folderCount = 0;
@@ -2086,6 +2101,14 @@ const Explorer = () => {
       await loadFolderFromHandle(directoryHandle);
     }
   }, [directoryHandle, directoryPath, isTauriApp]);
+
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.REFRESH_WORKSPACE, () => {
+      void refreshFileStructure();
+    });
+
+    return unsubscribe;
+  }, [refreshFileStructure]);
 
   const loadFolderChildren = useCallback(async (folderPath: string): Promise<ExplorerNode[]> => {
     if (isTauriApp) {
@@ -2564,6 +2587,24 @@ const Explorer = () => {
 
   const rootWorkspacePath =
     directoryPath || getDesktopWorkspacePath() || fileStructure?.path || null;
+
+  useEffect(() => {
+    const unsubscribeNewFile = eventBus.subscribe(Events.NEW_FILE, () => {
+      if (rootWorkspacePath) {
+        handleCreateNewFile(rootWorkspacePath);
+      }
+    });
+    const unsubscribeNewFolder = eventBus.subscribe(Events.NEW_FOLDER, () => {
+      if (rootWorkspacePath) {
+        handleCreateNewFolder(rootWorkspacePath);
+      }
+    });
+
+    return () => {
+      unsubscribeNewFile();
+      unsubscribeNewFolder();
+    };
+  }, [rootWorkspacePath]);
 
   return (
     <div className="file-explorer">

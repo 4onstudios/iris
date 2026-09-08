@@ -18,6 +18,7 @@ import CodeEditor, {
 } from "../containers/CodeEditor";
 import ChatBot from "../containers/ChatBot";
 import TabBar from "../components/TabBar";
+import NativeMenuEventBridge from "../components/NativeMenuEventBridge";
 import ResizablePanel from "../components/ResizablePanel";
 import GitDiffEditor from "../components/GitDiffEditor";
 import DiffEditor from "../components/DiffEditor";
@@ -5735,27 +5736,31 @@ const App = (props: any) => {
 
   if (isRestoringFiles && regularTabsCount > 0) {
     return (
-      <div
-        className="app"
-        style={{
-          display: "flex",
-          justifyContent: "center",
-          alignItems: "center",
-          height: "100vh",
-          flexDirection: "column",
-          gap: "10px",
-        }}
-      >
-        <div>Restoring your workspace...</div>
-        <div style={{ fontSize: "12px", opacity: 0.7 }}>
-          Loading {regularTabsCount} file(s)
+      <>
+        <NativeMenuEventBridge />
+        <div
+          className="app"
+          style={{
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "center",
+            height: "100vh",
+            flexDirection: "column",
+            gap: "10px",
+          }}
+        >
+          <div>Restoring your workspace...</div>
+          <div style={{ fontSize: "12px", opacity: 0.7 }}>
+            Loading {regularTabsCount} file(s)
+          </div>
         </div>
-      </div>
+      </>
     );
   }
 
   return (
     <AgentProvider>
+      <NativeMenuEventBridge />
       <FileContext.Provider
         value={{
           openFile,

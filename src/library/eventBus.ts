@@ -6,6 +6,18 @@
 // eslint-disable-next-line no-unused-vars
 type EventListener = (data?: unknown) => void;
 
+const ONE_SHOT_EVENTS = new Set([
+  "ui:workspace:open_path",
+  "ui:workspace:open_dialog",
+  "ui:workspace:new_file",
+  "ui:workspace:new_folder",
+  "ui:workspace:refresh",
+  "ui:workspace:close",
+  "ui:search:open",
+  "ui:navigate:back",
+  "ui:navigate:forward",
+]);
+
 class EventBus {
   listeners: Map<string, Set<EventListener>>;
   buffer: Map<string, unknown>;
@@ -32,8 +44,9 @@ class EventBus {
 
     this.listeners.get(event)!.add(listener);
 
-    // Deliver buffered event if exists
-    if (this.buffer.has(event)) {
+    // Workspace commands target the current UI state and must not be replayed
+    // after the owning component remounts.
+    if (!ONE_SHOT_EVENTS.has(event) && this.buffer.has(event)) {
       try {
         listener(this.buffer.get(event));
       } catch (error) {
@@ -65,6 +78,9 @@ class EventBus {
     const listeners = this.listeners.get(event);
 
     if (!listeners || listeners.size === 0) {
+      if (ONE_SHOT_EVENTS.has(event)) {
+        return;
+      }
       // Buffer event for late subscribers
       this.buffer.set(event, data);
       return;
@@ -171,6 +187,9 @@ export const Events = {
   OPEN_DIFF_TAB: "ui:diff:open",
   OPEN_WORKSPACE_PATH: "ui:workspace:open_path",
   OPEN_WORKSPACE_DIALOG: "ui:workspace:open_dialog",
+  NEW_FILE: "ui:workspace:new_file",
+  NEW_FOLDER: "ui:workspace:new_folder",
+  REFRESH_WORKSPACE: "ui:workspace:refresh",
   CLOSE_WORKSPACE: "ui:workspace:close",
   FOCUS_FILE_QUICK_OPEN: "ui:file:quick_open_focus",
   NAVIGATE_BACK: "ui:navigate:back",
