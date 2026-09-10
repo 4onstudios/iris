@@ -546,8 +546,6 @@ Supported configuration:
 
 - `--model` or `IRIS_ACP_MODEL_ID`
 - `--workspace` or `IRIS_ACP_WORKSPACE`
-- `--name` to override the ACP agent name
-
 Desktop-saved provider keys are hydrated automatically for ACP startup when available, so the standalone ACP adapter can be reused by external ACP clients without routing through the main AIRIS server.
 
 #### Agent Permissions & File Access
