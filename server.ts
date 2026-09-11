@@ -11,6 +11,7 @@ import { structuredPatch } from "diff";
 import git from "isomorphic-git";
 import agentRouter, { requireDesktopAuth } from "@4onstudios/iris-agent/api/agent";
 import { hydrateDesktopApiKeys } from "./src/agent/acpRuntime";
+import acpChatBridgeRouter from "./src/agent/acpBridge/chatBridgeRouter";
 
 // Node explicitly documents that a process must not resume normal operation
 // after 'uncaughtException' or 'unhandledRejection' — by the time either
@@ -835,6 +836,13 @@ app.use(express.json({ limit: REQUEST_BODY_LIMIT }));
 app.use(express.urlencoded({ extended: true, limit: REQUEST_BODY_LIMIT }));
 
 // API routes
+//
+// The chat bridge is mounted at the same base path as `agentRouter` but only
+// registers `POST /chat`, so it takes over that one route (rewiring it onto
+// the ACP `IrisClient` SDK; see src/agent/acpBridge/chatBridgeRouter.ts for
+// the rationale and known limitations) while every other `/api/agent/*`
+// route continues to fall through to `agentRouter` unchanged.
+app.use("/api/agent", acpChatBridgeRouter);
 app.use("/api/agent", agentRouter);
 
 // API routes

@@ -7,7 +7,7 @@
     "node": ">=22.13.0"
   },
   "dependencies": {
-    "@4onstudios/iris-agent": "github:4onstudios/iris-agent#feat/production-ready-acp",
+    "@4onstudios/iris-agent": "github:4onstudios/iris-agent#main",
     "@ai-sdk/anthropic": "^2.0.53",
     "@ai-sdk/google": "^4.0.58",
     "@ai-sdk/openai": "^2.0.72",
