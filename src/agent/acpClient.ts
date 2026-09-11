@@ -43,18 +43,30 @@ type AcpClientSpawnOptions = {
   workspace: string;
   modelId?: string;
   apiKeys?: Record<string, string>;
+  mcpServers?: Array<Record<string, unknown>>;
   onSessionUpdate: (notification: AcpSessionUpdate) => void;
 };
 
 const managedClients = new Map<string, ManagedAcpClient>();
 const sessionUpdateHandlers = new Map<string, (notification: AcpSessionUpdate) => void>();
 
+const getMcpServersFingerprint = (mcpServers?: Array<Record<string, unknown>>): string => {
+  if (!mcpServers || mcpServers.length === 0) {
+    return "no-mcp";
+  }
+  return mcpServers
+    .map((s) => `${s.id || s.name || s.command}:${s.enabled !== false ? "1" : "0"}`)
+    .sort()
+    .join(",");
+};
+
 const makeClientKey = (
   agentId: string,
   workspace: string,
   chatSessionKey: string,
   modelId?: string,
-) => `${agentId}:${workspace}:${chatSessionKey}:${modelId || "default"}`;
+  mcpServers?: Array<Record<string, unknown>>,
+) => `${agentId}:${workspace}:${chatSessionKey}:${modelId || "default"}:${getMcpServersFingerprint(mcpServers)}`;
 
 const getTextFromContent = (content: unknown): string => {
   if (!content || typeof content !== "object") {
@@ -234,6 +246,7 @@ export class AcpClient {
     workspace,
     modelId,
     apiKeys,
+    mcpServers,
     onSessionUpdate,
   }: AcpClientSpawnOptions): Promise<{
     client: IrisClient;
@@ -259,6 +272,12 @@ export class AcpClient {
       mergedEnv.IRIS_ACP_MODEL_ID = modelId.trim();
     }
 
+    if (mcpServers && mcpServers.length > 0) {
+      const mcpJson = JSON.stringify(mcpServers);
+      mergedEnv.AIRIS_MCP_SERVERS = mcpJson;
+      mergedEnv.IRIS_MCP_SERVERS = mcpJson;
+    }
+
     const rawArgs = config.args(workspace, { modelId });
     const { command, args } = resolveAgentSpawnCommand(config.command, rawArgs);
 
@@ -279,10 +298,11 @@ export class AcpClient {
     workspace,
     modelId,
     apiKeys,
+    mcpServers,
     chatSessionKey,
     onSessionUpdate,
   }: AcpClientSpawnOptions & { chatSessionKey: string }): Promise<ManagedAcpClient> {
-    const key = makeClientKey(agentId, workspace, chatSessionKey, modelId);
+    const key = makeClientKey(agentId, workspace, chatSessionKey, modelId, mcpServers);
     sessionUpdateHandlers.set(key, onSessionUpdate);
     const existing = managedClients.get(key);
     if (existing) {
@@ -294,6 +314,7 @@ export class AcpClient {
       workspace,
       modelId,
       apiKeys,
+      mcpServers,
       onSessionUpdate: (notification) => {
         sessionUpdateHandlers.get(key)?.(notification);
       },
@@ -316,6 +337,7 @@ export class AcpClient {
     workspace,
     modelId,
     apiKeys,
+    mcpServers,
     chatSessionKey,
     prompt,
     onEvent,
@@ -324,6 +346,7 @@ export class AcpClient {
     workspace: string;
     modelId?: string;
     apiKeys?: Record<string, string>;
+    mcpServers?: Array<Record<string, unknown>>;
     chatSessionKey: string;
     prompt: string;
     onEvent: (event: AcpTurnEvent) => void;
@@ -337,6 +360,7 @@ export class AcpClient {
       workspace,
       modelId,
       apiKeys,
+      mcpServers,
       chatSessionKey,
       onSessionUpdate: (notification) => {
         const event = toAcpTurnEvent(notification, toolNamesById);

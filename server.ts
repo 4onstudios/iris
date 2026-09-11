@@ -907,12 +907,17 @@ app.post(
         ? (req.body.apiKeys as Record<string, string>)
         : undefined;
 
+    const mcpServers = Array.isArray(req.body?.mcpServers)
+      ? (req.body.mcpServers as Array<Record<string, unknown>>)
+      : undefined;
+
     try {
       const result = await AcpClient.prompt({
         agentId,
         workspace: workspaceRoot,
         modelId,
         apiKeys,
+        mcpServers,
         chatSessionKey,
         prompt: message,
         onEvent: (event) => {
