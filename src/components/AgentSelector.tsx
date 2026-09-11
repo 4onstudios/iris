@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback, useId } from "react";
 import { createPortal } from "react-dom";
 import CheckMark from "./icons/CheckMark";
+import AgentIcon from "./icons/AgentIcon";
 import type { AgentDescriptor } from "../agent/acpAgentConfig";
 import "../styles/AgentSelector.css";
 
@@ -13,47 +14,6 @@ type AgentSelectorProps = {
   compact?: boolean;
   className?: string;
 };
-
-export const AgentGlyph = ({
-  className = "",
-  width = 14,
-  height = 14,
-}: {
-  className?: string;
-  width?: number | string;
-  height?: number | string;
-}) => (
-  <svg
-    className={className}
-    width={width}
-    height={height}
-    viewBox="0 0 16 16"
-    fill="none"
-    xmlns="http://www.w3.org/2000/svg"
-    aria-hidden="true"
-  >
-    <path
-      d="M5.5 3.5L2.2 8L5.5 12.5"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-    <path
-      d="M10.5 3.5L13.8 8L10.5 12.5"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-    <path
-      d="M9.2 3.8L6.8 12.2"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-    />
-  </svg>
-);
 
 const AgentSelector: React.FC<AgentSelectorProps> = ({
   selectedAgentId,
@@ -185,7 +145,7 @@ const AgentSelector: React.FC<AgentSelectorProps> = ({
             isGenerating ? "generating" : ""
           }`.trim()}
         >
-          <AgentGlyph width={13} height={13} />
+          <AgentIcon width={13} height={13} />
         </span>
         <span className="agent-selector-name">{currentAgent.name}</span>
         <svg
@@ -240,7 +200,7 @@ const AgentSelector: React.FC<AgentSelectorProps> = ({
                     >
                       <div className="agent-selector-option-left">
                         <span className="agent-selector-option-icon">
-                          <AgentGlyph width={13} height={13} />
+                          <AgentIcon width={13} height={13} />
                         </span>
                         <span className="agent-selector-option-name">{agent.name}</span>
                       </div>

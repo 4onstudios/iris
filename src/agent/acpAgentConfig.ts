@@ -24,22 +24,6 @@ export const agents: AgentConfig[] = [
       return commandArgs;
     },
   },
-  {
-    id: "other-agent",
-    name: "Other Agent",
-    command: "other-agent",
-    args: (workspace, options) => {
-      const commandArgs = [
-        "--workspace",
-        workspace,
-        "--acp",
-      ];
-      if (options?.modelId && options.modelId.trim()) {
-        commandArgs.push("--modelId", options.modelId.trim());
-      }
-      return commandArgs;
-    },
-  },
 ];
 
 export const DEFAULT_ACP_AGENT_ID = "iris";
