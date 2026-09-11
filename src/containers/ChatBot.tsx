@@ -19,6 +19,7 @@ import ChatMessage, {
 } from "./ChatMessage";
 
 import ModelSelector, { getModelContextWindow } from "../components/ModelSelector";
+import AgentSelector from "../components/AgentSelector";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { ContextStore } from "../agent/utils/contextStore";
 
@@ -31,7 +32,6 @@ import {
   TrashBin,
   Refresh,
   ChevronRight,
-  DiffCollapse,
   Maximize,
   Minimize,
 } from "../components/icons";
@@ -3537,40 +3537,6 @@ const ChatBot = ({
   const slashPrefixMatch = composerValue.match(/^\/([a-zA-Z0-9-]*)$/);
   const slashPrefix = slashPrefixMatch ? slashPrefixMatch[1].toLowerCase() : null;
   const availableSlashCommands = slashCommands || [];
-  const compactSlashCommand = useMemo(
-    () =>
-      availableSlashCommands.find(
-        (command) =>
-          command.executeImmediately === true &&
-          (command.name.toLowerCase() === "compact" ||
-            command.aliases.some((alias) => alias.toLowerCase() === "compact")),
-      ) || null,
-    [availableSlashCommands],
-  );
-  const compactCommandName = compactSlashCommand?.name || null;
-  const canCompactConversation = messages.length > 1 && typeof compactCommandName === "string";
-  const handleCompactConversation = useCallback(() => {
-    if (!canCompactConversation || !compactCommandName) {
-      return;
-    }
-
-    if (userScrollIntentTimeoutRef.current !== null) {
-      window.clearTimeout(userScrollIntentTimeoutRef.current);
-      userScrollIntentTimeoutRef.current = null;
-    }
-
-    userScrollIntentRef.current = "none";
-    pendingTurnStartBottomFollowRef.current = true;
-    setReserveTurnStartSpace(true);
-    requestScrollToLatest({
-      behavior: "smooth",
-      align: "start",
-      lock: false,
-      target: "last-user",
-    });
-
-    void onSendMessage(`/${compactCommandName}`);
-  }, [canCompactConversation, compactCommandName, onSendMessage, requestScrollToLatest]);
   const slashSuggestions =
     slashPrefix === null
       ? []
@@ -3851,12 +3817,6 @@ const ChatBot = ({
           onRegenerateResponse();
           return true;
         }
-
-        if (event.key.toLowerCase() === "k" && canCompactConversation) {
-          event.preventDefault();
-          handleCompactConversation();
-          return true;
-        }
       }
 
       if (!showSlashSuggestions) {
@@ -3897,8 +3857,6 @@ const ChatBot = ({
       handleQueuedPromptSelect,
       canRegenerateLatestResponse,
       onRegenerateResponse,
-      canCompactConversation,
-      handleCompactConversation,
       queuedPrompts,
       showSlashSuggestions,
       slashSuggestions,
@@ -4646,15 +4604,15 @@ const ChatBot = ({
             <div className="chatbot-composer-toolbar">
               <div className="chatbot-composer-toolbar-left">
                 <button
-                  className="chatbot-toolbar-icon-button"
+                  className="chatbot-toolbar-icon-button chatbot-toolbar-add-context-button"
                   onClick={handleQuickAddContext}
                   type="button"
                   title={quickAddContextLabel}
                   aria-label={quickAddContextLabel}
                 >
                   <svg
-                    width="16"
-                    height="16"
+                    width="14"
+                    height="14"
                     viewBox="0 0 16 16"
                     fill="none"
                     xmlns="http://www.w3.org/2000/svg"
@@ -4662,35 +4620,19 @@ const ChatBot = ({
                     <path
                       d="M8 3V13M3 8H13"
                       stroke="currentColor"
-                      strokeWidth="1.5"
+                      strokeWidth="1.6"
                       strokeLinecap="round"
                     />
                   </svg>
                 </button>
-                <div
-                  className={`chatbot-toolbar-agent-icon ${
-                    composerSessionActive ? "generating" : ""
-                  }`.trim()}
-                  title={composerSessionActive ? "Session active…" : `Agent: ${selectedAgent?.name || "Iris"}`}
-                >
-                  <AiAgent width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-                </div>
-                <label className="chatbot-agent-picker" title="Select ACP agent">
-                  <span className="chatbot-agent-picker-label">Agent:</span>
-                  <select
-                    className="chatbot-agent-picker-select"
-                    value={selectedAgentId}
-                    onChange={(event) => handleAgentChange(event.target.value)}
-                    disabled={composerSessionActive}
-                    aria-label="Select ACP agent"
-                  >
-                    {acpAgents.map((agent) => (
-                      <option key={agent.id} value={agent.id}>
-                        {agent.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <AgentSelector
+                  selectedAgentId={selectedAgentId}
+                  onAgentChange={handleAgentChange}
+                  agents={acpAgents}
+                  disabled={composerSessionActive}
+                  isGenerating={composerSessionActive}
+                  compact
+                />
                 <ModelSelector
                   selectedModel={selectedModel}
                   onModelChange={setSelectedModel}
@@ -4734,24 +4676,6 @@ const ChatBot = ({
                     </button>
                   </div>
                 ) : null}
-                <button
-                  className="chatbot-toolbar-icon-button chatbot-toolbar-quick-action-button chatbot-toolbar-compact-button"
-                  onClick={handleCompactConversation}
-                  type="button"
-                  disabled={!canCompactConversation}
-                  title={
-                    !canCompactConversation
-                      ? !compactCommandName
-                        ? "Compact is unavailable because the command capability is not available"
-                        : "Compact is available once the conversation has at least two messages"
-                      : composerSessionActive
-                        ? `Queue /${compactCommandName} to run after the current response (Cmd/Ctrl+Shift+K)`
-                        : `Run /${compactCommandName} to compress conversation history (Cmd/Ctrl+Shift+K)`
-                  }
-                  aria-label="Compact conversation history"
-                >
-                  <DiffCollapse width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-                </button>
                 <button
                   className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${getSendButtonModifier(composerSessionActive, hasValue && !disabled, hasQueuedAction)}`}
                   onClick={sendAction}
