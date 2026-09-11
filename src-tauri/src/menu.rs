@@ -2,7 +2,7 @@ use tauri::{
     menu::{Menu, MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder},
     AppHandle, Emitter, Manager, Runtime,
 };
-use tauri_plugin_shell::ShellExt;
+use tauri_plugin_opener::OpenerExt;
 use std::sync::{Mutex, OnceLock};
 
 static RECENT_WORKSPACES: OnceLock<Mutex<Vec<(String, String, String)>>> = OnceLock::new();
@@ -42,8 +42,8 @@ pub fn handle_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
         }
         "documentation" => {
             if let Err(error) = app
-                .shell()
-                .open("https://iris.4onstudio.com/docs", None)
+                .opener()
+                .open_url("https://iris.4onstudio.com/docs", None::<&str>)
             {
                 eprintln!("[menu] Failed to open documentation: {}", error);
             }
@@ -51,8 +51,8 @@ pub fn handle_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
         }
         "report-issue" => {
             if let Err(error) = app
-                .shell()
-                .open("https://github.com/4onstudios/iris/issues", None)
+                .opener()
+                .open_url("https://github.com/4onstudios/iris/issues", None::<&str>)
             {
                 eprintln!("[menu] Failed to open issue tracker: {}", error);
             }
