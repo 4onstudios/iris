@@ -2203,6 +2203,46 @@
     animation: none;
 }
 
+.chatbot-agent-picker {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    color: var(--color-text-secondary);
+    font-size: var(--app-ui-small-font-size);
+    line-height: 1;
+    flex: 0 1 auto;
+}
+
+.chatbot-agent-picker-label {
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.chatbot-agent-picker-select {
+    max-width: 132px;
+    min-width: 84px;
+    height: 26px;
+    border: 1px solid color-mix(in srgb, var(--color-border) 72%, transparent);
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--color-bg-secondary) 84%, transparent);
+    color: var(--color-text-primary);
+    font-size: var(--app-ui-small-font-size);
+    padding: 0 22px 0 7px;
+    cursor: pointer;
+}
+
+.chatbot-agent-picker-select:hover:not(:disabled),
+.chatbot-agent-picker-select:focus-visible {
+    border-color: color-mix(in srgb, var(--color-accent, #0078d4) 48%, var(--color-border) 52%);
+    outline: none;
+}
+
+.chatbot-agent-picker-select:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
 .chatbot-toolbar-pinned-button {
     flex: 0 0 auto;
 }

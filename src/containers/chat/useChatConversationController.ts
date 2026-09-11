@@ -33,6 +33,7 @@ type UseChatConversationControllerArgs = {
   auth: AnyRecord;
   chatSessionId: string | null;
   selectedModel: string;
+  selectedAgentId: string;
   workspaceRoot: string | null;
   filesInContext: AnyRecord[];
   terminalContextEnabled: boolean;
@@ -518,6 +519,7 @@ export const useChatConversationController = ({
   auth,
   chatSessionId,
   selectedModel,
+  selectedAgentId,
   workspaceRoot,
   filesInContext,
   terminalContextEnabled,
@@ -1017,6 +1019,7 @@ export const useChatConversationController = ({
           initialMessage: normalizedMessage,
           chatSessionId,
           modelId: selectedModel,
+          agentId: selectedAgentId,
           filesInContext: filesWithContent,
           workspaceRoot: workspaceRootPath,
           workspaceStructure: workspaceStructureInfo,
@@ -1259,6 +1262,7 @@ export const useChatConversationController = ({
       onOpenTerminal,
       pendingKeepUndoResumeRef,
       scrollLockRef,
+      selectedAgentId,
       selectedModel,
       setMessages,
       terminalContextEnabled,

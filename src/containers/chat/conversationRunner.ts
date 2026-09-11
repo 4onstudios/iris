@@ -17,6 +17,7 @@ import {
   getStoredTerminalAutoApproveRules,
   saveTerminalAutoApproveRule,
 } from "../../library/terminalAutoApproveSettings";
+import { getStoredApiKeys } from "../../library/localRuntime";
 import { orchestrateAgentSseStream } from "./streamOrchestrator";
 import { accumulateContextFromToolResults } from "./contextAccumulator";
 import {
@@ -383,6 +384,7 @@ type RunConversationLoopParams<T extends AnyRecord> = {
   initialMessage: string;
   chatSessionId: string | null;
   modelId: string;
+  agentId?: string;
   filesInContext: AnyRecord[];
   workspaceRoot: string | null;
   workspaceStructure: AnyRecord | null;
@@ -432,6 +434,7 @@ export async function runConversationLoop<T extends AnyRecord>({
   initialMessage,
   chatSessionId,
   modelId,
+  agentId,
   filesInContext,
   workspaceRoot,
   workspaceStructure,
@@ -698,6 +701,7 @@ export async function runConversationLoop<T extends AnyRecord>({
       const requestPayload = {
         message: conversationMessages[conversationMessages.length - 1].content,
         chatSessionId: chatSessionId || undefined,
+        agentId,
         runId: activeRunId || undefined,
         conversationHistory: compressedConversationHistory,
         modelId,
@@ -727,6 +731,7 @@ export async function runConversationLoop<T extends AnyRecord>({
         enabledSkills: enabledSkillIds,
         mcpServers: getEnabledMcpServersFromStorage(),
         terminalAutoApproveRules: getStoredTerminalAutoApproveRules(),
+        apiKeys: getStoredApiKeys(),
         stream: true,
       };
 

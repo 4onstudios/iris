@@ -60,6 +60,30 @@ const buildProbeUrl = (baseUrl: string): string => {
   return `${normalized}/models`;
 };
 
+export const getStoredApiKeys = (): Record<string, string> => {
+  if (typeof window === "undefined") {
+    return {};
+  }
+
+  try {
+    const raw = localStorage.getItem(API_KEYS_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    if (!parsed || typeof parsed !== "object") {
+      return {};
+    }
+
+    const cleaned: Record<string, string> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === "string" && value.trim()) {
+        cleaned[key] = value.trim();
+      }
+    }
+    return cleaned;
+  } catch {
+    return {};
+  }
+};
+
 export const getLocalRuntimeConfigFromStorage = (): {
   baseUrl: string;
   apiKey: string;

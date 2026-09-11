@@ -11,6 +11,8 @@ import { structuredPatch } from "diff";
 import git from "isomorphic-git";
 import agentRouter, { requireDesktopAuth } from "@4onstudios/iris-agent/api/agent";
 import { hydrateDesktopApiKeys } from "./src/agent/acpRuntime";
+import { AcpClient } from "./src/agent/acpClient";
+import { DEFAULT_ACP_AGENT_ID } from "./src/agent/acpAgentConfig";
 
 // Node explicitly documents that a process must not resume normal operation
 // after 'uncaughtException' or 'unhandledRejection' — by the time either
@@ -220,14 +222,16 @@ const resolveWorkspaceRootForAirisConfig = async (workspaceRoot: string) => {
     return targetPath;
   }
 
-  // In bundled mode, accept any real workspace path as long as it stays
-  // under the configured/derived allowed root.
-  const allowedRoot = await getAllowedGitRoot();
+  // In bundled desktop mode, the sidecar runs from AIRIS' app/resources
+  // directory while the active project can be anywhere the user opened.
+  // The desktop token protects this endpoint, so bind to the real selected
+  // workspace directory instead of incorrectly constraining it to process.cwd().
   const resolvedPath = path.resolve(normalizedInput);
   const realResolvedPath = await fs.realpath(resolvedPath).catch(() => resolvedPath);
+  const stat = await fs.stat(realResolvedPath).catch(() => null);
 
-  if (!isPathInsideOrEqualRoot(allowedRoot, realResolvedPath)) {
-    throw new Error("Path is outside allowed workspace root");
+  if (!stat?.isDirectory()) {
+    throw new Error("Workspace root must be an existing directory");
   }
 
   return realResolvedPath;
@@ -835,6 +839,116 @@ app.use(express.json({ limit: REQUEST_BODY_LIMIT }));
 app.use(express.urlencoded({ extended: true, limit: REQUEST_BODY_LIMIT }));
 
 // API routes
+app.get("/api/agent/acp-agents", requireDesktopAuthIfBundled, (_req: Request, res: Response) => {
+  res.json({ agents: AcpClient.listAgents(), defaultAgentId: DEFAULT_ACP_AGENT_ID });
+});
+
+app.post(
+  "/api/agent/chat",
+  requireDesktopAuthIfBundled,
+  async (req: Request, res: Response, next: NextFunction) => {
+    if (req.body?.useLegacyApi === true) {
+      return next();
+    }
+
+    const agentId =
+      typeof req.body?.agentId === "string" && req.body.agentId.trim()
+        ? req.body.agentId.trim()
+        : DEFAULT_ACP_AGENT_ID;
+
+    const requestedWorkspaceRoot =
+      typeof req.body?.workspaceRoot === "string" && req.body.workspaceRoot.trim()
+        ? req.body.workspaceRoot.trim()
+        : process.cwd();
+    const chatSessionKey =
+      typeof req.body?.chatSessionId === "string" && req.body.chatSessionId.trim()
+        ? req.body.chatSessionId.trim()
+        : `transient-${Date.now()}`;
+    const message =
+      typeof req.body?.message === "string" ? req.body.message : "";
+    const modelId =
+      typeof req.body?.modelId === "string" && req.body.modelId.trim()
+        ? req.body.modelId.trim()
+        : undefined;
+
+    if (!message.trim()) {
+      return res.status(400).json({ success: false, error: "Missing chat message" });
+    }
+
+    let workspaceRoot: string;
+    try {
+      workspaceRoot = await resolveWorkspaceRootForAirisConfig(requestedWorkspaceRoot);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return res.status(400).json({ success: false, error: message || "Invalid workspace root" });
+    }
+
+    res.status(200);
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders?.();
+
+    let closed = false;
+    res.on("close", () => {
+      closed = true;
+    });
+
+    const writeEvent = (event: string, payload: Record<string, unknown>) => {
+      if (closed || res.destroyed) {
+        return;
+      }
+      res.write(`event: ${event}\n`);
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    const apiKeys =
+      req.body?.apiKeys && typeof req.body.apiKeys === "object"
+        ? (req.body.apiKeys as Record<string, string>)
+        : undefined;
+
+    try {
+      const result = await AcpClient.prompt({
+        agentId,
+        workspace: workspaceRoot,
+        modelId,
+        apiKeys,
+        chatSessionKey,
+        prompt: message,
+        onEvent: (event) => {
+          if (event.type === "text_delta" || event.type === "thought_delta") {
+            writeEvent(event.type, { text: event.text });
+            return;
+          }
+          writeEvent(event.type, event.payload);
+        },
+      });
+
+      writeEvent("done", {
+        success: true,
+        response: result.response,
+        toolResults: result.toolResults,
+        executedToolResults: result.toolResults,
+        acp: {
+          agentId,
+          sessionId: result.sessionId,
+          stopReason: result.stopReason,
+        },
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      writeEvent("done", {
+        success: false,
+        error: message || "ACP chat failed",
+      });
+    } finally {
+      if (!res.destroyed) {
+        res.end();
+      }
+    }
+  },
+);
+
 app.use("/api/agent", agentRouter);
 
 // API routes

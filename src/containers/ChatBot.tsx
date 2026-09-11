@@ -123,6 +123,10 @@ import { useApprovalModeMenu } from "./chat/useApprovalModeMenu";
 import { usePendingConfirmationRegistry } from "./chat/usePendingConfirmationRegistry";
 import { useChatConversationController } from "./chat/useChatConversationController";
 import {
+  DEFAULT_ACP_AGENT_ID,
+  agents as acpAgents,
+} from "../agent/acpAgentConfig";
+import {
   groupSessionsByRecency,
   type GroupedSessionSummary,
 } from "./chat/sessionRecency";
@@ -135,6 +139,8 @@ const getSessionContextFilesStorageKey = (sessionId: string) =>
 
 const getSessionContextStoreStorageKey = (sessionId: string) =>
   `iris_chat_session_context_store_v1:${sessionId}`;
+
+const SELECTED_ACP_AGENT_STORAGE_KEY = "iris_chat_selected_acp_agent_v1";
 
 const inferImageMimeTypeFromFileName = (name?: string): string | null => {
   if (typeof name !== "string" || name.trim().length === 0) {
@@ -1154,9 +1160,32 @@ const ChatBot = ({
   }, []);
 
   const [selectedModel, setSelectedModel] = useState("openrouter/openai/gpt-5.3-codex");
+  const [selectedAgentId, setSelectedAgentId] = useState(() => {
+    if (typeof window === "undefined") {
+      return DEFAULT_ACP_AGENT_ID;
+    }
+
+    const stored = window.localStorage.getItem(SELECTED_ACP_AGENT_STORAGE_KEY);
+    return acpAgents.some((agent) => agent.id === stored)
+      ? stored || DEFAULT_ACP_AGENT_ID
+      : DEFAULT_ACP_AGENT_ID;
+  });
   const [filesInContext, setFilesInContext] = useState<AnyRecord[]>([]);
   const [terminalContextEnabled, setTerminalContextEnabled] = useState(true);
   const selectedModelContextWindow = getModelContextWindow(selectedModel);
+  const selectedAgent = useMemo(
+    () => acpAgents.find((agent) => agent.id === selectedAgentId) || acpAgents[0],
+    [selectedAgentId],
+  );
+  const handleAgentChange = useCallback((agentId: string) => {
+    const nextAgentId = acpAgents.some((agent) => agent.id === agentId)
+      ? agentId
+      : DEFAULT_ACP_AGENT_ID;
+    setSelectedAgentId(nextAgentId);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(SELECTED_ACP_AGENT_STORAGE_KEY, nextAgentId);
+    }
+  }, []);
   const contextUsageRatio = useMemo(() => {
     const totalTokens = parseContextWindowTokens(selectedModelContextWindow);
     if (!totalTokens) {
@@ -1355,6 +1384,7 @@ const ChatBot = ({
     auth,
     chatSessionId: activeChatSessionId,
     selectedModel,
+    selectedAgentId,
     workspaceRoot,
     filesInContext,
     terminalContextEnabled,
@@ -4641,10 +4671,26 @@ const ChatBot = ({
                   className={`chatbot-toolbar-agent-icon ${
                     composerSessionActive ? "generating" : ""
                   }`.trim()}
-                  title={composerSessionActive ? "Session active…" : "Agent mode"}
+                  title={composerSessionActive ? "Session active…" : `Agent: ${selectedAgent?.name || "Iris"}`}
                 >
                   <AiAgent width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
                 </div>
+                <label className="chatbot-agent-picker" title="Select ACP agent">
+                  <span className="chatbot-agent-picker-label">Agent:</span>
+                  <select
+                    className="chatbot-agent-picker-select"
+                    value={selectedAgentId}
+                    onChange={(event) => handleAgentChange(event.target.value)}
+                    disabled={composerSessionActive}
+                    aria-label="Select ACP agent"
+                  >
+                    {acpAgents.map((agent) => (
+                      <option key={agent.id} value={agent.id}>
+                        {agent.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <ModelSelector
                   selectedModel={selectedModel}
                   onModelChange={setSelectedModel}
