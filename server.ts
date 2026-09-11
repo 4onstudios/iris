@@ -10,8 +10,8 @@ import { promisify } from "util";
 import { structuredPatch } from "diff";
 import git from "isomorphic-git";
 import agentRouter, { requireDesktopAuth } from "@4onstudios/iris-agent/api/agent";
-import { hydrateDesktopApiKeys } from "./src/agent/acpRuntime";
-import { AcpClient } from "./src/agent/acpClient";
+import { hydrateDesktopApiKeys, sanitizeApiKeys } from "./src/agent/acpRuntime";
+import { AcpClient, buildEnrichedPrompt } from "./src/agent/acpClient";
 import { DEFAULT_ACP_AGENT_ID } from "./src/agent/acpAgentConfig";
 
 // Node explicitly documents that a process must not resume normal operation
@@ -889,9 +889,15 @@ app.post(
     res.setHeader("Connection", "keep-alive");
     res.flushHeaders?.();
 
+    const abortController = new AbortController();
     let closed = false;
+    let turnFinished = false;
+
     res.on("close", () => {
       closed = true;
+      if (!turnFinished) {
+        abortController.abort();
+      }
     });
 
     const writeEvent = (event: string, payload: Record<string, unknown>) => {
@@ -902,14 +908,42 @@ app.post(
       res.write(`data: ${JSON.stringify(payload)}\n\n`);
     };
 
-    const apiKeys =
+    const apiKeys = sanitizeApiKeys(
       req.body?.apiKeys && typeof req.body.apiKeys === "object"
-        ? (req.body.apiKeys as Record<string, string>)
-        : undefined;
+        ? (req.body.apiKeys as Record<string, unknown>)
+        : undefined,
+    );
 
     const mcpServers = Array.isArray(req.body?.mcpServers)
       ? (req.body.mcpServers as Array<Record<string, unknown>>)
       : undefined;
+
+    const approvalMode =
+      typeof req.body?.approvalMode === "string" && req.body.approvalMode.trim()
+        ? req.body.approvalMode.trim()
+        : undefined;
+
+    const terminalAutoApproveRules = Array.isArray(req.body?.terminalAutoApproveRules)
+      ? (req.body.terminalAutoApproveRules as Array<Record<string, unknown>>)
+      : undefined;
+
+    const enrichedPrompt = buildEnrichedPrompt({
+      message,
+      conversationHistory: Array.isArray(req.body?.conversationHistory)
+        ? req.body.conversationHistory
+        : undefined,
+      filesInContext: Array.isArray(req.body?.filesInContext)
+        ? req.body.filesInContext
+        : undefined,
+      contextSummary: Array.isArray(req.body?.contextSummary)
+        ? req.body.contextSummary
+        : undefined,
+      terminalContext: req.body?.terminalContext,
+      workspaceStructure:
+        typeof req.body?.workspaceStructure === "string"
+          ? req.body.workspaceStructure
+          : undefined,
+    });
 
     try {
       const result = await AcpClient.prompt({
@@ -918,8 +952,11 @@ app.post(
         modelId,
         apiKeys,
         mcpServers,
+        approvalMode,
+        terminalAutoApproveRules,
         chatSessionKey,
-        prompt: message,
+        prompt: enrichedPrompt,
+        abortSignal: abortController.signal,
         onEvent: (event) => {
           if (event.type === "text_delta" || event.type === "thought_delta") {
             writeEvent(event.type, { text: event.text });
@@ -929,6 +966,7 @@ app.post(
         },
       });
 
+      turnFinished = true;
       writeEvent("done", {
         success: true,
         response: result.response,
@@ -941,12 +979,14 @@ app.post(
         },
       });
     } catch (error) {
+      turnFinished = true;
       const message = error instanceof Error ? error.message : String(error);
       writeEvent("done", {
         success: false,
         error: message || "ACP chat failed",
       });
     } finally {
+      turnFinished = true;
       if (!res.destroyed) {
         res.end();
       }

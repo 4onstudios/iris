@@ -150,6 +150,7 @@ jest.mock("../src/library/localRuntime", () => ({
   __esModule: true,
   checkLocalRuntimeConnectionCached: jest.fn(async () => ({ ok: true })),
   getLocalRuntimeConfigFromStorage: () => ({ baseUrl: "", apiKey: "" }),
+  getStoredApiKeys: () => ({}),
   isLocalModelId: () => false,
 }));
 

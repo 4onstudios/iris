@@ -32,6 +32,7 @@ import {
   TrashBin,
   Refresh,
   ChevronRight,
+  DiffCollapse,
   Maximize,
   Minimize,
 } from "../components/icons";
@@ -3537,6 +3538,40 @@ const ChatBot = ({
   const slashPrefixMatch = composerValue.match(/^\/([a-zA-Z0-9-]*)$/);
   const slashPrefix = slashPrefixMatch ? slashPrefixMatch[1].toLowerCase() : null;
   const availableSlashCommands = slashCommands || [];
+  const compactSlashCommand = useMemo(
+    () =>
+      availableSlashCommands.find(
+        (command) =>
+          command.executeImmediately === true &&
+          (command.name.toLowerCase() === "compact" ||
+            command.aliases.some((alias) => alias.toLowerCase() === "compact")),
+      ) || null,
+    [availableSlashCommands],
+  );
+  const compactCommandName = compactSlashCommand?.name || null;
+  const canCompactConversation = messages.length > 1 && typeof compactCommandName === "string";
+  const handleCompactConversation = useCallback(() => {
+    if (!canCompactConversation || !compactCommandName) {
+      return;
+    }
+
+    if (userScrollIntentTimeoutRef.current !== null) {
+      window.clearTimeout(userScrollIntentTimeoutRef.current);
+      userScrollIntentTimeoutRef.current = null;
+    }
+
+    userScrollIntentRef.current = "none";
+    pendingTurnStartBottomFollowRef.current = true;
+    setReserveTurnStartSpace(true);
+    requestScrollToLatest({
+      behavior: "smooth",
+      align: "start",
+      lock: false,
+      target: "last-user",
+    });
+
+    void onSendMessage(`/${compactCommandName}`);
+  }, [canCompactConversation, compactCommandName, onSendMessage, requestScrollToLatest]);
   const slashSuggestions =
     slashPrefix === null
       ? []
@@ -3817,6 +3852,12 @@ const ChatBot = ({
           onRegenerateResponse();
           return true;
         }
+
+        if (event.key.toLowerCase() === "k" && canCompactConversation) {
+          event.preventDefault();
+          handleCompactConversation();
+          return true;
+        }
       }
 
       if (!showSlashSuggestions) {
@@ -3857,6 +3898,8 @@ const ChatBot = ({
       handleQueuedPromptSelect,
       canRegenerateLatestResponse,
       onRegenerateResponse,
+      canCompactConversation,
+      handleCompactConversation,
       queuedPrompts,
       showSlashSuggestions,
       slashSuggestions,
@@ -4675,6 +4718,22 @@ const ChatBot = ({
                       <Close width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
                     </button>
                   </div>
+                ) : null}
+                {canCompactConversation ? (
+                  <button
+                    className="chatbot-toolbar-icon-button chatbot-toolbar-quick-action-button chatbot-toolbar-compact-button"
+                    onClick={handleCompactConversation}
+                    type="button"
+                    disabled={!canCompactConversation}
+                    title={
+                      composerSessionActive
+                        ? `Queue /${compactCommandName} to run after the current response (Cmd/Ctrl+Shift+K)`
+                        : `Run /${compactCommandName} to compress conversation history (Cmd/Ctrl+Shift+K)`
+                    }
+                    aria-label="Compact conversation history"
+                  >
+                    <DiffCollapse width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                  </button>
                 ) : null}
                 <button
                   className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${getSendButtonModifier(composerSessionActive, hasValue && !disabled, hasQueuedAction)}`}

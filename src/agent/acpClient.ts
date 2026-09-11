@@ -2,6 +2,7 @@ import type { ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { IrisClient } from "@4onstudios/iris-agent";
 import {
   DEFAULT_ACP_AGENT_ID,
@@ -9,7 +10,9 @@ import {
   listAcpAgentDescriptors,
   type AgentDescriptor,
 } from "./acpAgentConfig";
-import { loadDesktopStoredApiKeys } from "./acpRuntime";
+import { loadDesktopStoredApiKeys, sanitizeApiKeys } from "./acpRuntime";
+
+const currentDir = path.dirname(fileURLToPath(import.meta.url));
 
 type AcpSessionUpdate = {
   sessionId?: string;
@@ -44,7 +47,77 @@ type AcpClientSpawnOptions = {
   modelId?: string;
   apiKeys?: Record<string, string>;
   mcpServers?: Array<Record<string, unknown>>;
+  approvalMode?: string;
+  terminalAutoApproveRules?: Array<Record<string, unknown>>;
   onSessionUpdate: (notification: AcpSessionUpdate) => void;
+};
+
+export const buildEnrichedPrompt = (params: {
+  message: string;
+  conversationHistory?: Array<{ role?: string; content?: string }>;
+  filesInContext?: Array<{ path?: string; name?: string; content?: string }>;
+  contextSummary?: Array<{ id?: string; preview?: string; content?: string }>;
+  terminalContext?: string | Record<string, unknown> | null;
+  workspaceStructure?: string | null;
+}): string => {
+  const sections: string[] = [];
+
+  if (Array.isArray(params.filesInContext) && params.filesInContext.length > 0) {
+    const validFiles = params.filesInContext.filter(
+      (f) => f && (f.path || f.name) && typeof f.content === "string" && f.content.length > 0,
+    );
+    if (validFiles.length > 0) {
+      const formattedFiles = validFiles
+        .map((f) => `### File: ${f.path || f.name}\n\`\`\`\n${f.content}\n\`\`\``)
+        .join("\n\n");
+      sections.push(`## Attached Files in Context\n${formattedFiles}`);
+    }
+  }
+
+  if (params.terminalContext) {
+    const termText =
+      typeof params.terminalContext === "string"
+        ? params.terminalContext
+        : JSON.stringify(params.terminalContext, null, 2);
+    if (termText.trim()) {
+      sections.push(`## Terminal Context\n\`\`\`\n${termText.trim()}\n\`\`\``);
+    }
+  }
+
+  if (Array.isArray(params.contextSummary) && params.contextSummary.length > 0) {
+    const summaryTexts = params.contextSummary
+      .map((item) => (item.content || item.preview || "").trim())
+      .filter(Boolean);
+    if (summaryTexts.length > 0) {
+      sections.push(`## Workspace Context & Summary\n${summaryTexts.join("\n\n")}`);
+    }
+  }
+
+  if (
+    typeof params.workspaceStructure === "string" &&
+    params.workspaceStructure.trim()
+  ) {
+    sections.push(`## Workspace Structure\n\`\`\`\n${params.workspaceStructure.trim()}\n\`\`\``);
+  }
+
+  if (Array.isArray(params.conversationHistory) && params.conversationHistory.length > 1) {
+    const priorTurns = params.conversationHistory.slice(0, -1);
+    if (priorTurns.length > 0) {
+      const historyFormatted = priorTurns
+        .filter((turn) => turn && typeof turn.content === "string" && turn.content.trim())
+        .map((turn) => `**${turn.role === "assistant" ? "Assistant" : "User"}**: ${turn.content}`)
+        .join("\n\n");
+      if (historyFormatted.trim()) {
+        sections.push(`## Prior Conversation History\n${historyFormatted}`);
+      }
+    }
+  }
+
+  if (sections.length === 0) {
+    return params.message;
+  }
+
+  return `${sections.join("\n\n")}\n\n---\n\n## Current User Request\n${params.message}`;
 };
 
 const managedClients = new Map<string, ManagedAcpClient>();
@@ -202,8 +275,8 @@ const resolveAgentSpawnCommand = (
   if (rawCommand === "iris-agent") {
     const candidates = [
       path.resolve(process.cwd(), "node_modules/@4onstudios/iris-agent/dist/cli.js"),
-      path.resolve(__dirname, "../../node_modules/@4onstudios/iris-agent/dist/cli.js"),
-      path.resolve(__dirname, "../../../node_modules/@4onstudios/iris-agent/dist/cli.js"),
+      path.resolve(currentDir, "../../node_modules/@4onstudios/iris-agent/dist/cli.js"),
+      path.resolve(currentDir, "../../../node_modules/@4onstudios/iris-agent/dist/cli.js"),
     ];
 
     for (const candidate of candidates) {
@@ -217,7 +290,7 @@ const resolveAgentSpawnCommand = (
 
     const binCandidates = [
       path.resolve(process.cwd(), "node_modules/.bin/iris-agent"),
-      path.resolve(__dirname, "../../node_modules/.bin/iris-agent"),
+      path.resolve(currentDir, "../../node_modules/.bin/iris-agent"),
     ];
 
     for (const candidate of binCandidates) {
@@ -247,6 +320,8 @@ export class AcpClient {
     modelId,
     apiKeys,
     mcpServers,
+    approvalMode,
+    terminalAutoApproveRules,
     onSessionUpdate,
   }: AcpClientSpawnOptions): Promise<{
     client: IrisClient;
@@ -257,14 +332,15 @@ export class AcpClient {
       throw new Error(`Unknown ACP agent '${agentId}'`);
     }
 
-    const desktopKeys = (await loadDesktopStoredApiKeys()) || {};
+    const desktopKeys = sanitizeApiKeys(await loadDesktopStoredApiKeys());
+    const validApiKeys = sanitizeApiKeys(apiKeys);
     const localBinPath = path.resolve(process.cwd(), "node_modules/.bin");
     const existingPath = process.env.PATH || "";
     const mergedEnv: Record<string, string> = {
       ...(process.env as Record<string, string>),
       PATH: existingPath ? `${localBinPath}:${existingPath}` : localBinPath,
       ...desktopKeys,
-      ...(apiKeys || {}),
+      ...validApiKeys,
     };
 
     if (modelId && modelId.trim()) {
@@ -276,6 +352,17 @@ export class AcpClient {
       const mcpJson = JSON.stringify(mcpServers);
       mergedEnv.AIRIS_MCP_SERVERS = mcpJson;
       mergedEnv.IRIS_MCP_SERVERS = mcpJson;
+    }
+
+    if (approvalMode && approvalMode.trim()) {
+      mergedEnv.AIRIS_APPROVAL_MODE = approvalMode.trim();
+      mergedEnv.IRIS_APPROVAL_MODE = approvalMode.trim();
+    }
+
+    if (terminalAutoApproveRules && Array.isArray(terminalAutoApproveRules) && terminalAutoApproveRules.length > 0) {
+      const rulesJson = JSON.stringify(terminalAutoApproveRules);
+      mergedEnv.AIRIS_TERMINAL_AUTO_APPROVE_RULES = rulesJson;
+      mergedEnv.IRIS_TERMINAL_AUTO_APPROVE_RULES = rulesJson;
     }
 
     const rawArgs = config.args(workspace, { modelId });
@@ -299,6 +386,8 @@ export class AcpClient {
     modelId,
     apiKeys,
     mcpServers,
+    approvalMode,
+    terminalAutoApproveRules,
     chatSessionKey,
     onSessionUpdate,
   }: AcpClientSpawnOptions & { chatSessionKey: string }): Promise<ManagedAcpClient> {
@@ -315,6 +404,8 @@ export class AcpClient {
       modelId,
       apiKeys,
       mcpServers,
+      approvalMode,
+      terminalAutoApproveRules,
       onSessionUpdate: (notification) => {
         sessionUpdateHandlers.get(key)?.(notification);
       },
@@ -338,8 +429,11 @@ export class AcpClient {
     modelId,
     apiKeys,
     mcpServers,
+    approvalMode,
+    terminalAutoApproveRules,
     chatSessionKey,
     prompt,
+    abortSignal,
     onEvent,
   }: {
     agentId: string;
@@ -347,8 +441,11 @@ export class AcpClient {
     modelId?: string;
     apiKeys?: Record<string, string>;
     mcpServers?: Array<Record<string, unknown>>;
+    approvalMode?: string;
+    terminalAutoApproveRules?: Array<Record<string, unknown>>;
     chatSessionKey: string;
     prompt: string;
+    abortSignal?: AbortSignal;
     onEvent: (event: AcpTurnEvent) => void;
   }): Promise<AcpTurnResult> {
     let response = "";
@@ -361,6 +458,8 @@ export class AcpClient {
       modelId,
       apiKeys,
       mcpServers,
+      approvalMode,
+      terminalAutoApproveRules,
       chatSessionKey,
       onSessionUpdate: (notification) => {
         const event = toAcpTurnEvent(notification, toolNamesById);
@@ -377,19 +476,36 @@ export class AcpClient {
       },
     });
 
-    const promptResponse = await managed.client.prompt(prompt);
-    const stopReason =
-      promptResponse && typeof promptResponse === "object" &&
-      typeof (promptResponse as Record<string, unknown>).stopReason === "string"
-        ? String((promptResponse as Record<string, unknown>).stopReason)
-        : undefined;
+    if (abortSignal?.aborted) {
+      await managed.client.cancel().catch(() => {});
+      throw new Error("Turn cancelled");
+    }
 
-    return {
-      response,
-      toolResults,
-      sessionId: managed.acpSessionId,
-      stopReason,
+    const handleAbort = () => {
+      managed.client.cancel().catch((err) => {
+        console.warn("Failed to cancel ACP prompt on abort:", err);
+      });
     };
+
+    abortSignal?.addEventListener("abort", handleAbort, { once: true });
+
+    try {
+      const promptResponse = await managed.client.prompt(prompt);
+      const stopReason =
+        promptResponse && typeof promptResponse === "object" &&
+        typeof (promptResponse as Record<string, unknown>).stopReason === "string"
+          ? String((promptResponse as Record<string, unknown>).stopReason)
+          : undefined;
+
+      return {
+        response,
+        toolResults,
+        sessionId: managed.acpSessionId,
+        stopReason,
+      };
+    } finally {
+      abortSignal?.removeEventListener("abort", handleAbort);
+    }
   }
 
   static async closeAll(): Promise<void> {
