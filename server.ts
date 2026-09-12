@@ -10,7 +10,10 @@ import { promisify } from "util";
 import { structuredPatch } from "diff";
 import git from "isomorphic-git";
 import agentRouter, { requireDesktopAuth } from "@4onstudios/iris-agent/api/agent";
-import { hydrateDesktopApiKeys } from "./src/agent/acpRuntime";
+import { hydrateDesktopApiKeys, sanitizeApiKeys } from "./src/agent/acpRuntime";
+import { AcpClient, buildEnrichedPrompt, isBypassApprovalMode } from "./src/agent/acpClient";
+import { DEFAULT_ACP_AGENT_ID } from "./src/agent/acpAgentConfig";
+import { sanitizeMcpServers } from "./src/library/mcpSettings";
 
 // Node explicitly documents that a process must not resume normal operation
 // after 'uncaughtException' or 'unhandledRejection' — by the time either
@@ -209,25 +212,52 @@ const resolveWebGitRepoRoot = async (targetPath: string) => {
   };
 };
 
+const resolveVirtualWorkspacePath = async (allowedRoot: string, virtualInput: string): Promise<string> => {
+  const relativeSegment = virtualInput
+    .replace(/^(\/workspace|virtual:\/\/)/, "")
+    .replace(/^[/\\]+/, "")
+    .trim();
+  const safeSegment = relativeSegment ? path.normalize(relativeSegment).replace(/^(\.\.([/\\]|$))+/, "") : "default";
+  const virtualRoot = path.join(allowedRoot, ".airis", "virtual-workspaces", safeSegment || "default");
+  await fs.mkdir(virtualRoot, { recursive: true });
+  return virtualRoot;
+};
+
 const resolveWorkspaceRootForAirisConfig = async (workspaceRoot: string) => {
   const normalizedInput = workspaceRoot.trim();
   if (!normalizedInput) {
     throw new Error("Invalid workspace root");
   }
 
-  if (!process.env.TAURI_BUNDLED) {
-    const { targetPath } = await resolveWebGitRepoRoot(normalizedInput);
-    return targetPath;
+  if (normalizedInput.startsWith("/workspace") || normalizedInput.startsWith("virtual://")) {
+    const allowedRoot = await getAllowedGitRoot();
+    return await resolveVirtualWorkspacePath(allowedRoot, normalizedInput);
   }
 
-  // In bundled mode, accept any real workspace path as long as it stays
-  // under the configured/derived allowed root.
-  const allowedRoot = await getAllowedGitRoot();
+  if (!process.env.TAURI_BUNDLED) {
+    try {
+      const { targetPath } = await resolveWebGitRepoRoot(normalizedInput);
+      return targetPath;
+    } catch {
+      const allowedRoot = await getAllowedGitRoot();
+      return await resolveVirtualWorkspacePath(allowedRoot, normalizedInput);
+    }
+  }
+
+  // In bundled desktop mode, the sidecar runs from AIRIS' app/resources
+  // directory while the active project can be anywhere the user opened.
+  // The desktop token protects this endpoint, so bind to the real selected
+  // workspace directory instead of incorrectly constraining it to process.cwd().
   const resolvedPath = path.resolve(normalizedInput);
   const realResolvedPath = await fs.realpath(resolvedPath).catch(() => resolvedPath);
+  const stat = await fs.stat(realResolvedPath).catch(() => null);
 
-  if (!isPathInsideOrEqualRoot(allowedRoot, realResolvedPath)) {
-    throw new Error("Path is outside allowed workspace root");
+  if (!stat?.isDirectory()) {
+    if (normalizedInput.startsWith("/workspace") || normalizedInput.startsWith("virtual://")) {
+      const baseDir = process.cwd();
+      return await resolveVirtualWorkspacePath(baseDir, normalizedInput);
+    }
+    throw new Error("Workspace root must be an existing directory");
   }
 
   return realResolvedPath;
@@ -835,6 +865,190 @@ app.use(express.json({ limit: REQUEST_BODY_LIMIT }));
 app.use(express.urlencoded({ extended: true, limit: REQUEST_BODY_LIMIT }));
 
 // API routes
+app.get("/api/agent/acp-agents", requireDesktopAuthIfBundled, (_req: Request, res: Response) => {
+  res.json({ agents: AcpClient.listAgents(), defaultAgentId: DEFAULT_ACP_AGENT_ID });
+});
+
+app.post(
+  "/api/agent/chat",
+  requireDesktopAuthIfBundled,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const isLegacyRequested =
+      req.body?.useLegacyApi === true ||
+      req.body?.useAcp === false;
+
+    if (isLegacyRequested) {
+      return next();
+    }
+
+    const agentId =
+      typeof req.body?.agentId === "string" && req.body.agentId.trim()
+        ? req.body.agentId.trim()
+        : DEFAULT_ACP_AGENT_ID;
+
+    const requestedWorkspaceRoot =
+      typeof req.body?.workspaceRoot === "string" && req.body.workspaceRoot.trim()
+        ? req.body.workspaceRoot.trim()
+        : process.cwd();
+    const chatSessionKey =
+      typeof req.body?.chatSessionId === "string" && req.body.chatSessionId.trim()
+        ? req.body.chatSessionId.trim()
+        : `transient-${Date.now()}`;
+    const message =
+      typeof req.body?.message === "string" ? req.body.message : "";
+    const modelId =
+      typeof req.body?.modelId === "string" && req.body.modelId.trim()
+        ? req.body.modelId.trim()
+        : undefined;
+    const maxSteps =
+      typeof req.body?.maxSteps === "number" && Number.isFinite(req.body.maxSteps)
+        ? Math.max(1, Math.floor(req.body.maxSteps))
+        : undefined;
+
+    if (!message.trim()) {
+      return res.status(400).json({ success: false, error: "Missing chat message" });
+    }
+
+    let workspaceRoot: string;
+    try {
+      workspaceRoot = await resolveWorkspaceRootForAirisConfig(requestedWorkspaceRoot);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return res.status(400).json({ success: false, error: message || "Invalid workspace root" });
+    }
+
+    res.status(200);
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders?.();
+
+    const abortController = new AbortController();
+    let closed = false;
+    let turnFinished = false;
+
+    res.on("close", () => {
+      closed = true;
+      if (!turnFinished) {
+        abortController.abort();
+      }
+    });
+
+    const writeEvent = (event: string, payload: Record<string, unknown>) => {
+      if (closed || res.destroyed) {
+        return;
+      }
+      res.write(`event: ${event}\n`);
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    const apiKeys = sanitizeApiKeys(
+      req.body?.apiKeys && typeof req.body.apiKeys === "object"
+        ? (req.body.apiKeys as Record<string, unknown>)
+        : undefined,
+    );
+
+    const mcpServers = Array.isArray(req.body?.mcpServers)
+      ? sanitizeMcpServers(req.body.mcpServers)
+      : undefined;
+
+    const approvalMode = (() => {
+      const requested =
+        typeof req.body?.approvalMode === "string" && req.body.approvalMode.trim()
+          ? req.body.approvalMode.trim()
+          : undefined;
+
+      // Approval-bypass modes let the agent auto-execute terminal commands and
+      // MCP tool calls without an interactive confirmation. Only trust that
+      // request from callers that passed desktop authentication; in
+      // non-bundled/shared-server mode (where this route is reachable
+      // cross-origin without auth) always fall back to the safe default so an
+      // unauthenticated caller can't force command execution.
+      if (isBypassApprovalMode(requested) && !process.env.TAURI_BUNDLED) {
+        return undefined;
+      }
+      return requested;
+    })();
+
+    const terminalAutoApproveRules = Array.isArray(req.body?.terminalAutoApproveRules)
+      ? (req.body.terminalAutoApproveRules as Array<Record<string, unknown>>)
+      : undefined;
+
+    const enabledSkills = Array.isArray(req.body?.enabledSkills)
+      ? req.body.enabledSkills
+      : undefined;
+
+    const enrichedPrompt = buildEnrichedPrompt({
+      message,
+      conversationHistory: Array.isArray(req.body?.conversationHistory)
+        ? req.body.conversationHistory
+        : undefined,
+      filesInContext: Array.isArray(req.body?.filesInContext)
+        ? req.body.filesInContext
+        : undefined,
+      contextSummary: Array.isArray(req.body?.contextSummary)
+        ? req.body.contextSummary
+        : undefined,
+      terminalContext: req.body?.terminalContext,
+      workspaceStructure:
+        typeof req.body?.workspaceStructure === "string"
+          ? req.body.workspaceStructure
+          : undefined,
+      enabledSkills,
+    });
+
+    try {
+      const result = await AcpClient.prompt({
+        agentId,
+        workspace: workspaceRoot,
+        modelId,
+        apiKeys,
+        mcpServers,
+        approvalMode,
+        terminalAutoApproveRules,
+        chatSessionKey,
+        prompt: enrichedPrompt,
+        maxSteps,
+        abortSignal: abortController.signal,
+        onEvent: (event) => {
+          if (event.type === "text_delta" || event.type === "thought_delta") {
+            writeEvent(event.type, { text: event.text });
+            return;
+          }
+          writeEvent(event.type, event.payload);
+        },
+      });
+
+      turnFinished = true;
+      writeEvent("done", {
+        success: true,
+        response: result.response,
+        thoughtSteps: result.thoughtSteps,
+        toolCalls: result.toolCalls,
+        toolResults: result.toolResults,
+        executedToolResults: result.toolResults,
+        acp: {
+          agentId,
+          sessionId: result.sessionId,
+          stopReason: result.stopReason,
+        },
+      });
+    } catch (error) {
+      turnFinished = true;
+      const message = error instanceof Error ? error.message : String(error);
+      writeEvent("done", {
+        success: false,
+        error: message || "ACP chat failed",
+      });
+    } finally {
+      turnFinished = true;
+      if (!res.destroyed) {
+        res.end();
+      }
+    }
+  },
+);
+
 app.use("/api/agent", agentRouter);
 
 // API routes

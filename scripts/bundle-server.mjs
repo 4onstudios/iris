@@ -14,6 +14,8 @@ const TAURI_NODE_MODULES_DIR = "src-tauri/resources/node_modules";
 const LIBSQL_SCOPE_SOURCE = "node_modules/@libsql";
 const LIBSQL_SCOPE_DEST = `${TAURI_NODE_MODULES_DIR}/@libsql`;
 const RUNTIME_MODULES = ["sqlite3", "bindings", "file-uri-to-path"];
+const IRIS_AGENT_SOURCE = "node_modules/@4onstudios/iris-agent";
+const IRIS_AGENT_DEST = `${TAURI_NODE_MODULES_DIR}/@4onstudios/iris-agent`;
 const SKILLS_SOURCE = "node_modules/@4onstudios/iris-agent/dist/api/core/skills";
 const SKILLS_DEST = "src-tauri/resources/skills";
 
@@ -128,6 +130,40 @@ try {
   // sqlite3 resolves through bindings -> file-uri-to-path at runtime.
   for (const moduleName of RUNTIME_MODULES) {
     copyRuntimeModule(moduleName);
+  }
+
+  // Ship @4onstudios/iris-agent into resources so the ACP runner can resolve
+  // node_modules/@4onstudios/iris-agent/dist/cli.js in packaged desktop builds.
+  // Bundle the CLI so all runtime dependencies (yargs, Mastra, ACP SDK, etc.)
+  // are inlined and do not fail with MODULE_NOT_FOUND in a clean desktop app.
+  rmSync(IRIS_AGENT_DEST, { recursive: true, force: true });
+  if (existsSync(IRIS_AGENT_SOURCE)) {
+    mkdirSync(`${TAURI_NODE_MODULES_DIR}/@4onstudios`, { recursive: true });
+    cpSync(IRIS_AGENT_SOURCE, IRIS_AGENT_DEST, { recursive: true });
+
+    const cliSource = `${IRIS_AGENT_SOURCE}/dist/cli.js`;
+    const cliDest = `${IRIS_AGENT_DEST}/dist/cli.js`;
+    if (existsSync(cliSource)) {
+      await build({
+        entryPoints: [cliSource],
+        bundle: true,
+        platform: "node",
+        target: "node18",
+        outfile: cliDest,
+        format: "esm",
+        allowOverwrite: true,
+        external: [
+          "sqlite3",
+          "better-sqlite3",
+          "puppeteer",
+          "pyright",
+          "typescript-language-server",
+        ],
+        banner: {
+          js: 'import * as __nodeModule from "node:module"; const require = __nodeModule.createRequire(import.meta.url);',
+        },
+      });
+    }
   }
 
   // Ship bundled skill definitions so desktop sidecar can populate

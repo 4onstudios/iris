@@ -9,6 +9,7 @@ export { default as Edit } from "./Edit";
 export { default as Minimize } from "./Minimize";
 export { default as Maximize } from "./Maximize";
 export { default as PullRequest } from "./PullRequest";
+export { default as AgentIcon } from "./AgentIcon";
 export { default as AiAgent } from "./AiAgent";
 export { default as AIAssistant } from "./AIAssistant";
 export { default as Menu } from "./Menu";

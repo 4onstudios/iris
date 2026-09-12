@@ -17,6 +17,7 @@ import {
   getStoredTerminalAutoApproveRules,
   saveTerminalAutoApproveRule,
 } from "../../library/terminalAutoApproveSettings";
+import { getStoredApiKeys } from "../../library/localRuntime";
 import { orchestrateAgentSseStream } from "./streamOrchestrator";
 import { accumulateContextFromToolResults } from "./contextAccumulator";
 import {
@@ -383,6 +384,7 @@ type RunConversationLoopParams<T extends AnyRecord> = {
   initialMessage: string;
   chatSessionId: string | null;
   modelId: string;
+  agentId?: string;
   filesInContext: AnyRecord[];
   workspaceRoot: string | null;
   workspaceStructure: AnyRecord | null;
@@ -432,6 +434,7 @@ export async function runConversationLoop<T extends AnyRecord>({
   initialMessage,
   chatSessionId,
   modelId,
+  agentId,
   filesInContext,
   workspaceRoot,
   workspaceStructure,
@@ -695,16 +698,19 @@ export async function runConversationLoop<T extends AnyRecord>({
       const maxToolCalls = Math.max(1, Math.min(100, Math.floor(maxSteps)));
       maxSteps = maxToolCalls;
 
+      const isDesktop = isTauri();
       const requestPayload = {
         message: conversationMessages[conversationMessages.length - 1].content,
         chatSessionId: chatSessionId || undefined,
+        agentId: agentId || "iris",
+        useAcp: true,
         runId: activeRunId || undefined,
         conversationHistory: compressedConversationHistory,
         modelId,
         filesInContext: compactedContext.filesInContext,
         workspaceRoot,
         workspaceStructure,
-        isTauri: isTauri(),
+        isTauri: isDesktop,
         contextSummary,
         terminalContext: terminalContext
           ? buildTerminalContextAttachment(terminalContext)
@@ -725,8 +731,10 @@ export async function runConversationLoop<T extends AnyRecord>({
           activateOnProviderChange: observationalActivateOnProviderChange,
         },
         enabledSkills: enabledSkillIds,
+        approvalMode,
         mcpServers: getEnabledMcpServersFromStorage(),
         terminalAutoApproveRules: getStoredTerminalAutoApproveRules(),
+        apiKeys: getStoredApiKeys(),
         stream: true,
       };
 
@@ -1050,10 +1058,16 @@ export async function runConversationLoop<T extends AnyRecord>({
             return prev;
           }
 
+          const existingThoughtSteps = updated[assistantIndex].thoughtSteps || [];
+          const finalThoughtSteps =
+            normalizedThoughtSteps.length > 0
+              ? normalizedThoughtSteps
+              : existingThoughtSteps;
+
           updated[assistantIndex] = {
             ...updated[assistantIndex],
-            message: displayResponse,
-            thoughtSteps: normalizedThoughtSteps,
+            message: displayResponse || updated[assistantIndex].message,
+            thoughtSteps: finalThoughtSteps,
             usage: latestUsage,
             autoFixAttempted,
             autoFixFailureCount,

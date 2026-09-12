@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-const ALLOWED_KEY_NAMES = new Set([
+export const ALLOWED_KEY_NAMES = new Set([
   "OPENAI_API_KEY",
   "ANTHROPIC_API_KEY",
   "GOOGLE_GENERATIVE_AI_API_KEY",
@@ -14,6 +14,34 @@ const ALLOWED_KEY_NAMES = new Set([
   "OLLAMA_API_KEY",
   "HF_TOKEN",
 ]);
+
+export const sanitizeApiKeys = (
+  rawKeys?: Record<string, unknown> | null,
+): Record<string, string> => {
+  if (!rawKeys || typeof rawKeys !== "object") {
+    return {};
+  }
+
+  const sanitized: Record<string, string> = {};
+  for (const [key, val] of Object.entries(rawKeys)) {
+    if (!ALLOWED_KEY_NAMES.has(key)) {
+      continue;
+    }
+    if (!/^[A-Z0-9_]+$/.test(key)) {
+      continue;
+    }
+    if (typeof val !== "string") {
+      continue;
+    }
+    const trimmed = val.trim();
+    // Prevent newlines or null control characters in environment variables
+    if (trimmed && !/[\r\n\0]/.test(trimmed)) {
+      sanitized[key] = trimmed;
+    }
+  }
+
+  return sanitized;
+};
 
 const ensureDesktopKeysTable = async (
   db: Awaited<ReturnType<typeof open>>,

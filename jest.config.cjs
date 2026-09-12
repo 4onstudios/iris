@@ -15,5 +15,6 @@ module.exports = {
     "^remark-breaks$": "<rootDir>/tests/mocks/remark-plugin.ts",
     "^remark-gfm$": "<rootDir>/tests/mocks/remark-plugin.ts",
     "^shiki$": "<rootDir>/tests/mocks/shiki.ts",
+    "^@4onstudios/iris-agent$": "<rootDir>/tests/mocks/irisAgentMock.ts",
   },
 };

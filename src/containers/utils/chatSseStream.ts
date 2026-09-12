@@ -344,6 +344,22 @@ export const consumeAgentChatSse = async (
     if (event === "done") {
       finalPayload = {
         ...payload,
+        thoughtSteps:
+          Array.isArray(payload?.thoughtSteps) && payload.thoughtSteps.length > 0
+            ? payload.thoughtSteps
+            : streamedThought.trim().length > 0
+              ? [streamedThought]
+              : payload?.thoughtSteps || [],
+        toolCalls:
+          Array.isArray(payload?.toolCalls) && payload.toolCalls.length > 0
+            ? payload.toolCalls
+            : streamedToolCalls,
+        executedToolResults:
+          Array.isArray(payload?.executedToolResults) && payload.executedToolResults.length > 0
+            ? payload.executedToolResults
+            : streamedExecutedToolResults.length > 0
+              ? streamedExecutedToolResults
+              : payload?.toolResults || [],
         runId:
           typeof payload?.runId === "string" && payload.runId.trim().length > 0
             ? payload.runId
