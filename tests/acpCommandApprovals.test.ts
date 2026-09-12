@@ -264,4 +264,57 @@ describe("AcpClient command approval permissions", () => {
 
     expect(spawnCount).toBe(3);
   });
+
+  it("spawns a new client when MCP args split differently but join to the same string", async () => {
+    let spawnCount = 0;
+    (IrisClient.spawn as jest.Mock).mockImplementation(async () => {
+      spawnCount++;
+      return {
+        client: {
+          openSession: jest.fn(async () => `session-${spawnCount}`),
+          prompt: jest.fn(async () => ({ stopReason: "end_turn" })),
+          close: jest.fn(async () => undefined),
+        },
+        process: { pid: 9999 + spawnCount },
+      };
+    });
+
+    // Spawn 1: single combined arg
+    await AcpClient.prompt({
+      agentId: "iris",
+      workspace: process.cwd(),
+      chatSessionKey: "mcp-args-ambiguity-session",
+      prompt: "first turn",
+      mcpServers: [
+        {
+          id: "server-args",
+          name: "My Server",
+          command: "node",
+          args: ["my server.js"],
+        },
+      ],
+      onEvent: () => {},
+    });
+
+    expect(spawnCount).toBe(1);
+
+    // Spawn 2: same joined string but split into two distinct args - must NOT reuse client
+    await AcpClient.prompt({
+      agentId: "iris",
+      workspace: process.cwd(),
+      chatSessionKey: "mcp-args-ambiguity-session",
+      prompt: "second turn with restructured args",
+      mcpServers: [
+        {
+          id: "server-args",
+          name: "My Server",
+          command: "node",
+          args: ["my", "server.js"],
+        },
+      ],
+      onEvent: () => {},
+    });
+
+    expect(spawnCount).toBe(2);
+  });
 });

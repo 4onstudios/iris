@@ -164,7 +164,7 @@ const getMcpServersFingerprint = (mcpServers?: Array<Record<string, unknown>>): 
   }
   return sanitized
     .map((s) => {
-      const argsFp = Array.isArray(s.args) ? s.args.join(" ") : "";
+      const argsFp = Array.isArray(s.args) ? JSON.stringify(s.args) : "";
       const envFp =
         s.env && typeof s.env === "object"
           ? Object.keys(s.env)
