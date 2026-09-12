@@ -16,8 +16,24 @@ jest.mock(
   { virtual: true },
 );
 
-import { AcpClient } from "../src/agent/acpClient";
+import { AcpClient, isBypassApprovalMode } from "../src/agent/acpClient";
 import { IrisClient } from "@4onstudios/iris-agent";
+
+describe("isBypassApprovalMode", () => {
+  it("identifies known bypass/auto-approve modes", () => {
+    expect(isBypassApprovalMode("Bypass Approvals")).toBe(true);
+    expect(isBypassApprovalMode("Autopilot (Preview)")).toBe(true);
+    expect(isBypassApprovalMode("always")).toBe(true);
+    expect(isBypassApprovalMode("auto")).toBe(true);
+  });
+
+  it("returns false for safe/unknown modes", () => {
+    expect(isBypassApprovalMode("Default Approvals")).toBe(false);
+    expect(isBypassApprovalMode(undefined)).toBe(false);
+    expect(isBypassApprovalMode("")).toBe(false);
+    expect(isBypassApprovalMode("something-else")).toBe(false);
+  });
+});
 
 describe("AcpClient command approval permissions", () => {
   afterEach(() => {

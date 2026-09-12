@@ -11,7 +11,7 @@ import { structuredPatch } from "diff";
 import git from "isomorphic-git";
 import agentRouter, { requireDesktopAuth } from "@4onstudios/iris-agent/api/agent";
 import { hydrateDesktopApiKeys, sanitizeApiKeys } from "./src/agent/acpRuntime";
-import { AcpClient, buildEnrichedPrompt } from "./src/agent/acpClient";
+import { AcpClient, buildEnrichedPrompt, isBypassApprovalMode } from "./src/agent/acpClient";
 import { DEFAULT_ACP_AGENT_ID } from "./src/agent/acpAgentConfig";
 import { sanitizeMcpServers } from "./src/library/mcpSettings";
 
@@ -952,10 +952,23 @@ app.post(
       ? sanitizeMcpServers(req.body.mcpServers)
       : undefined;
 
-    const approvalMode =
-      typeof req.body?.approvalMode === "string" && req.body.approvalMode.trim()
-        ? req.body.approvalMode.trim()
-        : undefined;
+    const approvalMode = (() => {
+      const requested =
+        typeof req.body?.approvalMode === "string" && req.body.approvalMode.trim()
+          ? req.body.approvalMode.trim()
+          : undefined;
+
+      // Approval-bypass modes let the agent auto-execute terminal commands and
+      // MCP tool calls without an interactive confirmation. Only trust that
+      // request from callers that passed desktop authentication; in
+      // non-bundled/shared-server mode (where this route is reachable
+      // cross-origin without auth) always fall back to the safe default so an
+      // unauthenticated caller can't force command execution.
+      if (isBypassApprovalMode(requested) && !process.env.TAURI_BUNDLED) {
+        return undefined;
+      }
+      return requested;
+    })();
 
     const terminalAutoApproveRules = Array.isArray(req.body?.terminalAutoApproveRules)
       ? (req.body.terminalAutoApproveRules as Array<Record<string, unknown>>)

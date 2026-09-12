@@ -15,6 +15,11 @@ import { sanitizeMcpServers } from "../library/mcpSettings";
 
 const currentDir = typeof __dirname !== "undefined" ? __dirname : process.cwd();
 
+const BYPASS_APPROVAL_MODES = new Set(["Bypass Approvals", "Autopilot (Preview)", "always", "auto"]);
+
+export const isBypassApprovalMode = (approvalMode?: string): boolean =>
+  !!approvalMode && BYPASS_APPROVAL_MODES.has(approvalMode);
+
 type AcpSessionUpdate = {
   sessionId?: string;
   update?: Record<string, unknown>;
@@ -526,11 +531,7 @@ export class AcpClient {
         onSessionUpdate(notification as AcpSessionUpdate);
       },
       onRequestPermission: async (request) => {
-        const isAutoBypass =
-          approvalMode === "Bypass Approvals" ||
-          approvalMode === "Autopilot (Preview)" ||
-          approvalMode === "always" ||
-          approvalMode === "auto";
+        const isAutoBypass = isBypassApprovalMode(approvalMode);
 
         if (isAutoBypass) {
           const allowOption =
