@@ -168,6 +168,9 @@ const AgentSelector: React.FC<AgentSelectorProps> = ({
     }
   };
 
+  const activeOptionId =
+    isOpen && agents[focusedIndex] ? `${selectorId}-option-${agents[focusedIndex].id}` : undefined;
+
   return (
     <div
       ref={containerRef}
@@ -177,12 +180,15 @@ const AgentSelector: React.FC<AgentSelectorProps> = ({
       <button
         ref={buttonRef}
         type="button"
-        className="agent-selector-button"
-        onClick={handleToggle}
-        disabled={disabled}
+        role="combobox"
+        aria-autocomplete="none"
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         aria-controls={isOpen ? dropdownId : undefined}
+        aria-activedescendant={activeOptionId}
+        className="agent-selector-button"
+        onClick={handleToggle}
+        disabled={disabled}
         title={disabled ? (isGenerating ? "Session active…" : "Agent selection disabled") : `Select ACP agent (Current: ${currentAgent.name})`}
         aria-label={`Select ACP agent, currently ${currentAgent.name}`}
       >
@@ -215,9 +221,6 @@ const AgentSelector: React.FC<AgentSelectorProps> = ({
 
       {isOpen && dropdownPosition ? (
         (() => {
-          const activeOptionId =
-            agents[focusedIndex] ? `${selectorId}-option-${agents[focusedIndex].id}` : undefined;
-
           const dropdown = (
             <div
               ref={panelRef}

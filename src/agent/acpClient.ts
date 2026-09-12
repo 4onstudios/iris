@@ -1,5 +1,6 @@
 import type { ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +12,7 @@ import {
   type AgentDescriptor,
 } from "./acpAgentConfig";
 import { loadDesktopStoredApiKeys, sanitizeApiKeys } from "./acpRuntime";
+import { sanitizeMcpServers } from "../library/mcpSettings";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -160,6 +162,11 @@ const getMcpServersFingerprint = (mcpServers?: Array<Record<string, unknown>>): 
     .join(",");
 };
 
+const hashSecret = (val: string): string => {
+  if (!val) return "empty";
+  return crypto.createHash("sha256").update(val).digest("hex").slice(0, 16);
+};
+
 const makeClientKey = ({
   agentId,
   workspace,
@@ -183,7 +190,7 @@ const makeClientKey = ({
   const keysFp = apiKeys
     ? Object.keys(apiKeys)
         .sort()
-        .map((k) => `${k}:${apiKeys[k] ? "1" : "0"}`)
+        .map((k) => `${k}:${hashSecret(apiKeys[k] || "")}`)
         .join(",")
     : "no-keys";
   const rulesFp =
@@ -199,12 +206,16 @@ const toAcpMcpServers = (
   if (!mcpServers || mcpServers.length === 0) {
     return undefined;
   }
+  const sanitized = sanitizeMcpServers(mcpServers);
+  if (!sanitized || sanitized.length === 0) {
+    return undefined;
+  }
   const result: Array<Record<string, unknown>> = [];
-  for (const server of mcpServers) {
+  for (const server of sanitized) {
     if (server.enabled === false) {
       continue;
     }
-    const name = String(server.name || server.id || "mcp-server");
+    const name = server.name || server.id || "mcp-server";
     if (typeof server.command === "string" && server.command.trim()) {
       const args = Array.isArray(server.args) ? server.args.map(String) : [];
       const envArr: Array<{ name: string; value: string }> = [];
@@ -221,31 +232,6 @@ const toAcpMcpServers = (
         args,
         env: envArr,
       });
-    } else if (typeof server.url === "string" && server.url.trim()) {
-      const url = server.url.trim();
-      const headers: Array<{ name: string; value: string }> = [];
-      if (server.headers && typeof server.headers === "object") {
-        for (const [k, v] of Object.entries(server.headers as Record<string, unknown>)) {
-          if (typeof v === "string") {
-            headers.push({ name: k, value: v });
-          }
-        }
-      }
-      if (server.type === "sse" || url.includes("/sse")) {
-        result.push({
-          type: "sse",
-          name,
-          url,
-          headers,
-        });
-      } else {
-        result.push({
-          type: "http",
-          name,
-          url,
-          headers,
-        });
-      }
     }
   }
   return result.length > 0 ? result : undefined;
@@ -465,8 +451,23 @@ export class AcpClient {
     const validApiKeys = sanitizeApiKeys(apiKeys);
     const localBinPath = path.resolve(process.cwd(), "node_modules/.bin");
     const existingPath = process.env.PATH || "";
+
+    // Sanitize base process environment to never leak desktop sidecar auth tokens
+    // or internal Tauri secrets to child agent processes.
+    const safeBaseEnv: Record<string, string> = {};
+    for (const [k, v] of Object.entries(process.env)) {
+      if (
+        typeof v === "string" &&
+        k !== "IRIS_DESKTOP_TOKEN" &&
+        !k.startsWith("TAURI_PRIVATE_")
+      ) {
+        safeBaseEnv[k] = v;
+      }
+    }
+
     const mergedEnv: Record<string, string> = {
-      ...(process.env as Record<string, string>),
+      ...safeBaseEnv,
+      IRIS_DESKTOP_TOKEN: "",
       PATH: existingPath ? `${localBinPath}${path.delimiter}${existingPath}` : localBinPath,
       ...desktopKeys,
       ...validApiKeys,
@@ -507,7 +508,13 @@ export class AcpClient {
         onSessionUpdate(notification as AcpSessionUpdate);
       },
       onRequestPermission: async (request) => {
-        if (approvalMode === "always" || approvalMode === "auto") {
+        const isAutoBypass =
+          approvalMode === "Bypass Approvals" ||
+          approvalMode === "Autopilot (Preview)" ||
+          approvalMode === "always" ||
+          approvalMode === "auto";
+
+        if (isAutoBypass) {
           const allowOption =
             request.options.find(
               (opt) =>
@@ -519,11 +526,17 @@ export class AcpClient {
             return { outcome: "selected", optionId: allowOption.optionId };
           }
         }
-        const defaultAllow = request.options.find(
-          (opt) => opt.kind === "allow_once" || opt.kind === "allow_always",
+
+        // In Default Approvals mode, operations requiring confirmation must NOT
+        // automatically execute. Explicitly reject or cancel so user approval is enforced.
+        const rejectOption = request.options.find(
+          (opt) =>
+            opt.kind === "reject_always" ||
+            opt.kind === "reject_once" ||
+            /reject|deny|cancel|no/i.test(opt.name || opt.optionId),
         );
-        if (defaultAllow) {
-          return { outcome: "selected", optionId: defaultAllow.optionId };
+        if (rejectOption) {
+          return { outcome: "selected", optionId: rejectOption.optionId };
         }
         return { outcome: "cancelled" };
       },

@@ -13,6 +13,7 @@ import agentRouter, { requireDesktopAuth } from "@4onstudios/iris-agent/api/agen
 import { hydrateDesktopApiKeys, sanitizeApiKeys } from "./src/agent/acpRuntime";
 import { AcpClient, buildEnrichedPrompt } from "./src/agent/acpClient";
 import { DEFAULT_ACP_AGENT_ID } from "./src/agent/acpAgentConfig";
+import { sanitizeMcpServers } from "./src/library/mcpSettings";
 
 // Node explicitly documents that a process must not resume normal operation
 // after 'uncaughtException' or 'unhandledRejection' — by the time either
@@ -926,7 +927,7 @@ app.post(
     );
 
     const mcpServers = Array.isArray(req.body?.mcpServers)
-      ? (req.body.mcpServers as Array<Record<string, unknown>>)
+      ? sanitizeMcpServers(req.body.mcpServers)
       : undefined;
 
     const approvalMode =
