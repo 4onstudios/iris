@@ -3,7 +3,6 @@ import type { Readable, Writable } from "node:stream";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { IrisClient } from "@4onstudios/iris-agent";
 import {
   DEFAULT_ACP_AGENT_ID,
@@ -14,7 +13,7 @@ import {
 import { loadDesktopStoredApiKeys, sanitizeApiKeys } from "./acpRuntime";
 import { sanitizeMcpServers } from "../library/mcpSettings";
 
-const currentDir = path.dirname(fileURLToPath(import.meta.url));
+const currentDir = typeof __dirname !== "undefined" ? __dirname : process.cwd();
 
 type AcpSessionUpdate = {
   sessionId?: string;
@@ -530,7 +529,48 @@ export class AcpClient {
         }
 
         // In Default Approvals mode, operations requiring confirmation must NOT
-        // automatically execute. Explicitly reject or cancel so user approval is enforced.
+        // automatically execute. Instead, notify the client about the pending confirmation
+        // so the interactive CommandConfirmation card is shown in the chat UI.
+        const rawInput =
+          request.toolCall?.rawInput && typeof request.toolCall.rawInput === "object"
+            ? (request.toolCall.rawInput as Record<string, unknown>)
+            : {};
+        const command =
+          typeof rawInput.command === "string" && rawInput.command.trim()
+            ? rawInput.command.trim()
+            : typeof rawInput.cmd === "string" && rawInput.cmd.trim()
+              ? rawInput.cmd.trim()
+              : typeof request.toolCall?.title === "string"
+                ? request.toolCall.title
+                : "";
+
+        const toolName =
+          (typeof request.toolCall?.name === "string" && request.toolCall.name.trim()) ||
+          (typeof request.toolCall?.title === "string" && request.toolCall.title.trim()) ||
+          "runTerminalCommand";
+
+        const toolCallId = request.toolCall?.toolCallId || `conf-${Date.now()}`;
+
+        onSessionUpdate({
+          sessionId: request.sessionId,
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId,
+            name: toolName,
+            status: "pending_confirmation",
+            rawInput,
+            rawOutput: {
+              status: "pending_confirmation",
+              command,
+              action: "run",
+              target: "terminal",
+              confirmationId: toolCallId,
+            },
+          },
+        });
+
+        // Cancel/reject this ACP step so the backend turn halts cleanly and waits
+        // for the user's interactive confirmation response.
         const rejectOption = request.options.find(
           (opt) =>
             opt.kind === "reject_always" ||
