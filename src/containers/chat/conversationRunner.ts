@@ -731,6 +731,7 @@ export async function runConversationLoop<T extends AnyRecord>({
           activateOnProviderChange: observationalActivateOnProviderChange,
         },
         enabledSkills: enabledSkillIds,
+        approvalMode,
         mcpServers: getEnabledMcpServersFromStorage(),
         terminalAutoApproveRules: getStoredTerminalAutoApproveRules(),
         apiKeys: getStoredApiKeys(),
