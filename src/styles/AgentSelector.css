@@ -157,7 +157,8 @@
   transition: all 0.15s ease;
 }
 
-.agent-selector-option:hover {
+.agent-selector-option:hover,
+.agent-selector-option.focused {
   background-color: color-mix(in srgb, var(--color-bg-hover) 75%, transparent);
 }
 

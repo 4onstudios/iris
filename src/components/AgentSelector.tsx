@@ -25,6 +25,7 @@ const AgentSelector: React.FC<AgentSelectorProps> = ({
   className = "",
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [focusedIndex, setFocusedIndex] = useState(0);
   const [dropdownPosition, setDropdownPosition] = useState<{
     left: number;
     bottom: number;
@@ -35,6 +36,7 @@ const AgentSelector: React.FC<AgentSelectorProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const selectorId = useId();
   const dropdownId = `${selectorId}-dropdown`;
   const shouldRenderDropdownInPortal = process.env.NODE_ENV !== "test";
@@ -64,6 +66,19 @@ const AgentSelector: React.FC<AgentSelectorProps> = ({
 
     setDropdownPosition({ left, bottom, width, maxHeight });
   }, []);
+
+  useEffect(() => {
+    if (isOpen) {
+      const selectedIdx = agents.findIndex((a) => a.id === selectedAgentId);
+      setFocusedIndex(selectedIdx >= 0 ? selectedIdx : 0);
+    }
+  }, [isOpen, agents, selectedAgentId]);
+
+  useEffect(() => {
+    if (isOpen && optionRefs.current[focusedIndex]) {
+      optionRefs.current[focusedIndex]?.scrollIntoView({ block: "nearest" });
+    }
+  }, [isOpen, focusedIndex]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -108,16 +123,47 @@ const AgentSelector: React.FC<AgentSelectorProps> = ({
   const handleSelect = (agentId: string) => {
     onAgentChange(agentId);
     setIsOpen(false);
+    buttonRef.current?.focus();
   };
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
+    if (disabled) return;
+
+    if (!isOpen) {
+      if (
+        event.key === "ArrowDown" ||
+        event.key === "ArrowUp" ||
+        event.key === "Enter" ||
+        event.key === " "
+      ) {
+        event.preventDefault();
+        setIsOpen(true);
+      }
+      return;
+    }
+
     if (event.key === "Escape") {
       event.preventDefault();
       setIsOpen(false);
-    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      buttonRef.current?.focus();
+    } else if (event.key === "Tab") {
+      setIsOpen(false);
+    } else if (event.key === "ArrowDown") {
       event.preventDefault();
-      if (!isOpen) {
-        setIsOpen(true);
+      setFocusedIndex((prev) => (prev + 1) % Math.max(1, agents.length));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setFocusedIndex((prev) => (prev - 1 + agents.length) % Math.max(1, agents.length));
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setFocusedIndex(0);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      setFocusedIndex(Math.max(0, agents.length - 1));
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      if (agents[focusedIndex]) {
+        handleSelect(agents[focusedIndex].id);
       }
     }
   };
@@ -169,12 +215,17 @@ const AgentSelector: React.FC<AgentSelectorProps> = ({
 
       {isOpen && dropdownPosition ? (
         (() => {
+          const activeOptionId =
+            agents[focusedIndex] ? `${selectorId}-option-${agents[focusedIndex].id}` : undefined;
+
           const dropdown = (
             <div
               ref={panelRef}
               id={dropdownId}
               role="listbox"
+              tabIndex={-1}
               aria-label="Available ACP agents"
+              aria-activedescendant={activeOptionId}
               className={`agent-selector-dropdown ${
                 shouldRenderDropdownInPortal ? "agent-selector-dropdown--portal" : ""
               }`.trim()}
@@ -187,16 +238,27 @@ const AgentSelector: React.FC<AgentSelectorProps> = ({
             >
               <div className="agent-selector-dropdown-header">Agents (ACP)</div>
               <div className="agent-selector-dropdown-list">
-                {agents.map((agent) => {
+                {agents.map((agent, index) => {
                   const isSelected = agent.id === selectedAgentId;
+                  const isFocused = index === focusedIndex;
+                  const optionId = `${selectorId}-option-${agent.id}`;
+
                   return (
                     <button
                       key={agent.id}
+                      ref={(el) => {
+                        optionRefs.current[index] = el;
+                      }}
+                      id={optionId}
                       type="button"
                       role="option"
+                      tabIndex={-1}
                       aria-selected={isSelected}
-                      className={`agent-selector-option ${isSelected ? "selected" : ""}`.trim()}
+                      className={`agent-selector-option ${isSelected ? "selected" : ""} ${
+                        isFocused ? "focused" : ""
+                      }`.trim()}
                       onClick={() => handleSelect(agent.id)}
+                      onMouseEnter={() => setFocusedIndex(index)}
                     >
                       <div className="agent-selector-option-left">
                         <span className="agent-selector-option-icon">

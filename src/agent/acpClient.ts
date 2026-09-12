@@ -59,6 +59,7 @@ export const buildEnrichedPrompt = (params: {
   contextSummary?: Array<{ id?: string; preview?: string; content?: string }>;
   terminalContext?: string | Record<string, unknown> | null;
   workspaceStructure?: string | null;
+  enabledSkills?: Array<string | { id?: string; name?: string; description?: string }>;
 }): string => {
   const sections: string[] = [];
 
@@ -100,6 +101,31 @@ export const buildEnrichedPrompt = (params: {
     sections.push(`## Workspace Structure\n\`\`\`\n${params.workspaceStructure.trim()}\n\`\`\``);
   }
 
+  if (Array.isArray(params.enabledSkills) && params.enabledSkills.length > 0) {
+    const formattedSkills = params.enabledSkills
+      .map((skill) => {
+        if (typeof skill === "string" && skill.trim()) {
+          return `- ${skill.trim()}`;
+        }
+        if (skill && typeof skill === "object") {
+          const name = skill.name || skill.id;
+          const desc = skill.description;
+          if (name && desc) {
+            return `- **${name}**: ${desc}`;
+          }
+          if (name) {
+            return `- **${name}**`;
+          }
+        }
+        return "";
+      })
+      .filter(Boolean);
+
+    if (formattedSkills.length > 0) {
+      sections.push(`## Enabled Skills & Capabilities\n${formattedSkills.join("\n")}`);
+    }
+  }
+
   if (Array.isArray(params.conversationHistory) && params.conversationHistory.length > 1) {
     const priorTurns = params.conversationHistory.slice(0, -1);
     if (priorTurns.length > 0) {
@@ -121,6 +147,7 @@ export const buildEnrichedPrompt = (params: {
 };
 
 const managedClients = new Map<string, ManagedAcpClient>();
+const pendingSpawns = new Map<string, Promise<ManagedAcpClient>>();
 const sessionUpdateHandlers = new Map<string, (notification: AcpSessionUpdate) => void>();
 
 const getMcpServersFingerprint = (mcpServers?: Array<Record<string, unknown>>): string => {
@@ -133,13 +160,96 @@ const getMcpServersFingerprint = (mcpServers?: Array<Record<string, unknown>>): 
     .join(",");
 };
 
-const makeClientKey = (
-  agentId: string,
-  workspace: string,
-  chatSessionKey: string,
-  modelId?: string,
+const makeClientKey = ({
+  agentId,
+  workspace,
+  chatSessionKey,
+  modelId,
+  apiKeys,
+  mcpServers,
+  approvalMode,
+  terminalAutoApproveRules,
+}: {
+  agentId: string;
+  workspace: string;
+  chatSessionKey: string;
+  modelId?: string;
+  apiKeys?: Record<string, string>;
+  mcpServers?: Array<Record<string, unknown>>;
+  approvalMode?: string;
+  terminalAutoApproveRules?: Array<Record<string, unknown>>;
+}): string => {
+  const mcpFp = getMcpServersFingerprint(mcpServers);
+  const keysFp = apiKeys
+    ? Object.keys(apiKeys)
+        .sort()
+        .map((k) => `${k}:${apiKeys[k] ? "1" : "0"}`)
+        .join(",")
+    : "no-keys";
+  const rulesFp =
+    terminalAutoApproveRules && terminalAutoApproveRules.length > 0
+      ? JSON.stringify(terminalAutoApproveRules)
+      : "no-rules";
+  return `${agentId}:${workspace}:${chatSessionKey}:${modelId || "default"}:${approvalMode || "default"}:${keysFp}:${mcpFp}:${rulesFp}`;
+};
+
+const toAcpMcpServers = (
   mcpServers?: Array<Record<string, unknown>>,
-) => `${agentId}:${workspace}:${chatSessionKey}:${modelId || "default"}:${getMcpServersFingerprint(mcpServers)}`;
+): Array<Record<string, unknown>> | undefined => {
+  if (!mcpServers || mcpServers.length === 0) {
+    return undefined;
+  }
+  const result: Array<Record<string, unknown>> = [];
+  for (const server of mcpServers) {
+    if (server.enabled === false) {
+      continue;
+    }
+    const name = String(server.name || server.id || "mcp-server");
+    if (typeof server.command === "string" && server.command.trim()) {
+      const args = Array.isArray(server.args) ? server.args.map(String) : [];
+      const envArr: Array<{ name: string; value: string }> = [];
+      if (server.env && typeof server.env === "object") {
+        for (const [k, v] of Object.entries(server.env as Record<string, unknown>)) {
+          if (typeof v === "string") {
+            envArr.push({ name: k, value: v });
+          }
+        }
+      }
+      result.push({
+        name,
+        command: server.command.trim(),
+        args,
+        env: envArr,
+      });
+    } else if (typeof server.url === "string" && server.url.trim()) {
+      const url = server.url.trim();
+      const headers: Array<{ name: string; value: string }> = [];
+      if (server.headers && typeof server.headers === "object") {
+        for (const [k, v] of Object.entries(server.headers as Record<string, unknown>)) {
+          if (typeof v === "string") {
+            headers.push({ name: k, value: v });
+          }
+        }
+      }
+      if (server.type === "sse" || url.includes("/sse")) {
+        result.push({
+          type: "sse",
+          name,
+          url,
+          headers,
+        });
+      } else {
+        result.push({
+          type: "http",
+          name,
+          url,
+          headers,
+        });
+      }
+    }
+  }
+  return result.length > 0 ? result : undefined;
+};
 
 const getTextFromContent = (content: unknown): string => {
   if (!content || typeof content !== "object") {
@@ -191,12 +301,20 @@ const normalizeToolStatus = (status: unknown): string => {
   if (normalized === "completed" || normalized === "success") {
     return "completed";
   }
+  if (
+    normalized === "pending_confirmation" ||
+    normalized === "waiting_for_confirmation" ||
+    normalized === "requires_action"
+  ) {
+    return "pending_confirmation";
+  }
   return "pending";
 };
 
 const toAcpTurnEvent = (
   notification: AcpSessionUpdate,
   toolNamesById: Map<string, string>,
+  toolArgsById: Map<string, unknown>,
 ): AcpTurnEvent | null => {
   const update = notification.update;
   if (!update || typeof update !== "object") {
@@ -224,9 +342,14 @@ const toAcpTurnEvent = (
         : typeof update.title === "string" && update.title.trim()
           ? update.title.trim()
           : "tool";
+    const args =
+      update.rawInput && typeof update.rawInput === "object"
+        ? update.rawInput
+        : {};
 
     if (toolCallId) {
       toolNamesById.set(toolCallId, name);
+      toolArgsById.set(toolCallId, args);
     }
 
     return {
@@ -234,10 +357,7 @@ const toAcpTurnEvent = (
       payload: {
         name,
         toolCallId: toolCallId || undefined,
-        args:
-          update.rawInput && typeof update.rawInput === "object"
-            ? update.rawInput
-            : {},
+        args,
         status: "pending",
       },
     };
@@ -249,12 +369,17 @@ const toAcpTurnEvent = (
     const name =
       (toolCallId ? toolNamesById.get(toolCallId) : undefined) ||
       (typeof update.name === "string" && update.name.trim() ? update.name.trim() : "tool");
+    const args =
+      (update.rawInput && typeof update.rawInput === "object" ? update.rawInput : undefined) ||
+      (toolCallId ? toolArgsById.get(toolCallId) : undefined) ||
+      {};
 
     return {
       type: "tool_result",
       payload: {
         name,
         toolCallId: toolCallId || undefined,
+        args,
         status: normalizeToolStatus(update.status),
         result: {
           success: normalizeToolStatus(update.status) !== "failed",
@@ -275,6 +400,8 @@ const resolveAgentSpawnCommand = (
   if (rawCommand === "iris-agent") {
     const candidates = [
       path.resolve(process.cwd(), "node_modules/@4onstudios/iris-agent/dist/cli.js"),
+      path.resolve(currentDir, "node_modules/@4onstudios/iris-agent/dist/cli.js"),
+      path.resolve(currentDir, "../node_modules/@4onstudios/iris-agent/dist/cli.js"),
       path.resolve(currentDir, "../../node_modules/@4onstudios/iris-agent/dist/cli.js"),
       path.resolve(currentDir, "../../../node_modules/@4onstudios/iris-agent/dist/cli.js"),
     ];
@@ -290,6 +417,8 @@ const resolveAgentSpawnCommand = (
 
     const binCandidates = [
       path.resolve(process.cwd(), "node_modules/.bin/iris-agent"),
+      path.resolve(currentDir, "node_modules/.bin/iris-agent"),
+      path.resolve(currentDir, "../node_modules/.bin/iris-agent"),
       path.resolve(currentDir, "../../node_modules/.bin/iris-agent"),
     ];
 
@@ -338,7 +467,7 @@ export class AcpClient {
     const existingPath = process.env.PATH || "";
     const mergedEnv: Record<string, string> = {
       ...(process.env as Record<string, string>),
-      PATH: existingPath ? `${localBinPath}:${existingPath}` : localBinPath,
+      PATH: existingPath ? `${localBinPath}${path.delimiter}${existingPath}` : localBinPath,
       ...desktopKeys,
       ...validApiKeys,
     };
@@ -377,50 +506,80 @@ export class AcpClient {
       onSessionUpdate: (notification) => {
         onSessionUpdate(notification as AcpSessionUpdate);
       },
+      onRequestPermission: async (request) => {
+        if (approvalMode === "always" || approvalMode === "auto") {
+          const allowOption =
+            request.options.find(
+              (opt) =>
+                opt.kind === "allow_always" ||
+                opt.kind === "allow_once" ||
+                /allow|approve|yes/i.test(opt.name || opt.optionId),
+            ) || request.options[0];
+          if (allowOption) {
+            return { outcome: "selected", optionId: allowOption.optionId };
+          }
+        }
+        const defaultAllow = request.options.find(
+          (opt) => opt.kind === "allow_once" || opt.kind === "allow_always",
+        );
+        if (defaultAllow) {
+          return { outcome: "selected", optionId: defaultAllow.optionId };
+        }
+        return { outcome: "cancelled" };
+      },
     });
   }
 
-  static async getOrCreateManagedClient({
-    agentId = DEFAULT_ACP_AGENT_ID,
-    workspace,
-    modelId,
-    apiKeys,
-    mcpServers,
-    approvalMode,
-    terminalAutoApproveRules,
-    chatSessionKey,
-    onSessionUpdate,
-  }: AcpClientSpawnOptions & { chatSessionKey: string }): Promise<ManagedAcpClient> {
-    const key = makeClientKey(agentId, workspace, chatSessionKey, modelId, mcpServers);
-    sessionUpdateHandlers.set(key, onSessionUpdate);
+  static async getOrCreateManagedClient(
+    options: AcpClientSpawnOptions & { chatSessionKey: string },
+  ): Promise<ManagedAcpClient> {
+    const key = makeClientKey(options);
+    sessionUpdateHandlers.set(key, options.onSessionUpdate);
     const existing = managedClients.get(key);
     if (existing) {
       return existing;
     }
 
-    const spawned = await AcpClient.spawn({
-      agentId,
-      workspace,
-      modelId,
-      apiKeys,
-      mcpServers,
-      approvalMode,
-      terminalAutoApproveRules,
-      onSessionUpdate: (notification) => {
-        sessionUpdateHandlers.get(key)?.(notification);
-      },
-    });
-    const acpSessionId = await spawned.client.openSession(workspace);
-    const managed: ManagedAcpClient = {
-      agentId,
-      workspace,
-      chatSessionKey,
-      acpSessionId,
-      client: spawned.client,
-      process: spawned.process,
-    };
-    managedClients.set(key, managed);
-    return managed;
+    let inFlight = pendingSpawns.get(key);
+    if (!inFlight) {
+      inFlight = (async () => {
+        try {
+          const spawned = await AcpClient.spawn({
+            agentId: options.agentId,
+            workspace: options.workspace,
+            modelId: options.modelId,
+            apiKeys: options.apiKeys,
+            mcpServers: options.mcpServers,
+            approvalMode: options.approvalMode,
+            terminalAutoApproveRules: options.terminalAutoApproveRules,
+            onSessionUpdate: (notification) => {
+              sessionUpdateHandlers.get(key)?.(notification);
+            },
+          });
+          const acpMcpServers = toAcpMcpServers(options.mcpServers);
+          const acpSessionId = await spawned.client.openSession(options.workspace, {
+            modelId: options.modelId,
+            chatSessionId: options.chatSessionKey,
+            mcpServers: acpMcpServers as any,
+          });
+          const managed: ManagedAcpClient = {
+            agentId: options.agentId,
+            workspace: options.workspace,
+            chatSessionKey: options.chatSessionKey,
+            acpSessionId,
+            client: spawned.client,
+            process: spawned.process,
+          };
+          managedClients.set(key, managed);
+          return managed;
+        } finally {
+          pendingSpawns.delete(key);
+        }
+      })();
+      pendingSpawns.set(key, inFlight);
+    }
+
+    return inFlight;
   }
 
   static async prompt({
@@ -433,6 +592,7 @@ export class AcpClient {
     terminalAutoApproveRules,
     chatSessionKey,
     prompt,
+    maxSteps,
     abortSignal,
     onEvent,
   }: {
@@ -445,12 +605,14 @@ export class AcpClient {
     terminalAutoApproveRules?: Array<Record<string, unknown>>;
     chatSessionKey: string;
     prompt: string;
+    maxSteps?: number;
     abortSignal?: AbortSignal;
     onEvent: (event: AcpTurnEvent) => void;
   }): Promise<AcpTurnResult> {
     let response = "";
     const toolResults: Array<Record<string, unknown>> = [];
     const toolNamesById = new Map<string, string>();
+    const toolArgsById = new Map<string, unknown>();
 
     const managed = await AcpClient.getOrCreateManagedClient({
       agentId,
@@ -462,7 +624,7 @@ export class AcpClient {
       terminalAutoApproveRules,
       chatSessionKey,
       onSessionUpdate: (notification) => {
-        const event = toAcpTurnEvent(notification, toolNamesById);
+        const event = toAcpTurnEvent(notification, toolNamesById, toolArgsById);
         if (!event) {
           return;
         }
@@ -490,7 +652,10 @@ export class AcpClient {
     abortSignal?.addEventListener("abort", handleAbort, { once: true });
 
     try {
-      const promptResponse = await managed.client.prompt(prompt);
+      const promptResponse = await managed.client.prompt(
+        prompt,
+        typeof maxSteps === "number" ? { maxSteps } : undefined,
+      );
       const stopReason =
         promptResponse && typeof promptResponse === "object" &&
         typeof (promptResponse as Record<string, unknown>).stopReason === "string"

@@ -847,7 +847,14 @@ app.post(
   "/api/agent/chat",
   requireDesktopAuthIfBundled,
   async (req: Request, res: Response, next: NextFunction) => {
-    if (req.body?.useLegacyApi === true) {
+    if (
+      req.body?.useLegacyApi === true ||
+      req.body?.useAcp === false ||
+      (!req.body?.useAcp &&
+        !req.body?.agentId &&
+        typeof req.body?.preferredAgentId === "string" &&
+        req.body?.preferredAgentId !== "iris-acp")
+    ) {
       return next();
     }
 
@@ -869,6 +876,10 @@ app.post(
     const modelId =
       typeof req.body?.modelId === "string" && req.body.modelId.trim()
         ? req.body.modelId.trim()
+        : undefined;
+    const maxSteps =
+      typeof req.body?.maxSteps === "number" && Number.isFinite(req.body.maxSteps)
+        ? Math.max(1, Math.floor(req.body.maxSteps))
         : undefined;
 
     if (!message.trim()) {
@@ -927,6 +938,10 @@ app.post(
       ? (req.body.terminalAutoApproveRules as Array<Record<string, unknown>>)
       : undefined;
 
+    const enabledSkills = Array.isArray(req.body?.enabledSkills)
+      ? req.body.enabledSkills
+      : undefined;
+
     const enrichedPrompt = buildEnrichedPrompt({
       message,
       conversationHistory: Array.isArray(req.body?.conversationHistory)
@@ -943,6 +958,7 @@ app.post(
         typeof req.body?.workspaceStructure === "string"
           ? req.body.workspaceStructure
           : undefined,
+      enabledSkills,
     });
 
     try {
@@ -956,6 +972,7 @@ app.post(
         terminalAutoApproveRules,
         chatSessionKey,
         prompt: enrichedPrompt,
+        maxSteps,
         abortSignal: abortController.signal,
         onEvent: (event) => {
           if (event.type === "text_delta" || event.type === "thought_delta") {

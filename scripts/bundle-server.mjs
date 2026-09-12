@@ -14,6 +14,8 @@ const TAURI_NODE_MODULES_DIR = "src-tauri/resources/node_modules";
 const LIBSQL_SCOPE_SOURCE = "node_modules/@libsql";
 const LIBSQL_SCOPE_DEST = `${TAURI_NODE_MODULES_DIR}/@libsql`;
 const RUNTIME_MODULES = ["sqlite3", "bindings", "file-uri-to-path"];
+const IRIS_AGENT_SOURCE = "node_modules/@4onstudios/iris-agent";
+const IRIS_AGENT_DEST = `${TAURI_NODE_MODULES_DIR}/@4onstudios/iris-agent`;
 const SKILLS_SOURCE = "node_modules/@4onstudios/iris-agent/dist/api/core/skills";
 const SKILLS_DEST = "src-tauri/resources/skills";
 
@@ -128,6 +130,14 @@ try {
   // sqlite3 resolves through bindings -> file-uri-to-path at runtime.
   for (const moduleName of RUNTIME_MODULES) {
     copyRuntimeModule(moduleName);
+  }
+
+  // Ship @4onstudios/iris-agent into resources so the ACP runner can resolve
+  // node_modules/@4onstudios/iris-agent/dist/cli.js in packaged desktop builds.
+  rmSync(IRIS_AGENT_DEST, { recursive: true, force: true });
+  if (existsSync(IRIS_AGENT_SOURCE)) {
+    mkdirSync(`${TAURI_NODE_MODULES_DIR}/@4onstudios`, { recursive: true });
+    cpSync(IRIS_AGENT_SOURCE, IRIS_AGENT_DEST, { recursive: true });
   }
 
   // Ship bundled skill definitions so desktop sidecar can populate
