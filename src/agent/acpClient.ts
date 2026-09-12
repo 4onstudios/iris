@@ -447,7 +447,9 @@ export class AcpClient {
       throw new Error(`Unknown ACP agent '${agentId}'`);
     }
 
-    const desktopKeys = sanitizeApiKeys(await loadDesktopStoredApiKeys());
+    const desktopKeys = process.env.TAURI_BUNDLED
+      ? sanitizeApiKeys(await loadDesktopStoredApiKeys())
+      : {};
     const validApiKeys = sanitizeApiKeys(apiKeys);
     const localBinPath = path.resolve(process.cwd(), "node_modules/.bin");
     const existingPath = process.env.PATH || "";

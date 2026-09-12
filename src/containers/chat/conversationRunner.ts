@@ -698,17 +698,19 @@ export async function runConversationLoop<T extends AnyRecord>({
       const maxToolCalls = Math.max(1, Math.min(100, Math.floor(maxSteps)));
       maxSteps = maxToolCalls;
 
+      const isDesktop = isTauri();
       const requestPayload = {
         message: conversationMessages[conversationMessages.length - 1].content,
         chatSessionId: chatSessionId || undefined,
-        agentId,
+        agentId: agentId || "iris",
+        useAcp: true,
         runId: activeRunId || undefined,
         conversationHistory: compressedConversationHistory,
         modelId,
         filesInContext: compactedContext.filesInContext,
         workspaceRoot,
         workspaceStructure,
-        isTauri: isTauri(),
+        isTauri: isDesktop,
         contextSummary,
         terminalContext: terminalContext
           ? buildTerminalContextAttachment(terminalContext)

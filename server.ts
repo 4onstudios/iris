@@ -212,15 +212,36 @@ const resolveWebGitRepoRoot = async (targetPath: string) => {
   };
 };
 
+const resolveVirtualWorkspacePath = async (allowedRoot: string, virtualInput: string): Promise<string> => {
+  const relativeSegment = virtualInput
+    .replace(/^(\/workspace|virtual:\/\/)/, "")
+    .replace(/^[/\\]+/, "")
+    .trim();
+  const safeSegment = relativeSegment ? path.normalize(relativeSegment).replace(/^(\.\.([/\\]|$))+/, "") : "default";
+  const virtualRoot = path.join(allowedRoot, ".airis", "virtual-workspaces", safeSegment || "default");
+  await fs.mkdir(virtualRoot, { recursive: true });
+  return virtualRoot;
+};
+
 const resolveWorkspaceRootForAirisConfig = async (workspaceRoot: string) => {
   const normalizedInput = workspaceRoot.trim();
   if (!normalizedInput) {
     throw new Error("Invalid workspace root");
   }
 
+  if (normalizedInput.startsWith("/workspace") || normalizedInput.startsWith("virtual://")) {
+    const allowedRoot = await getAllowedGitRoot();
+    return await resolveVirtualWorkspacePath(allowedRoot, normalizedInput);
+  }
+
   if (!process.env.TAURI_BUNDLED) {
-    const { targetPath } = await resolveWebGitRepoRoot(normalizedInput);
-    return targetPath;
+    try {
+      const { targetPath } = await resolveWebGitRepoRoot(normalizedInput);
+      return targetPath;
+    } catch {
+      const allowedRoot = await getAllowedGitRoot();
+      return await resolveVirtualWorkspacePath(allowedRoot, normalizedInput);
+    }
   }
 
   // In bundled desktop mode, the sidecar runs from AIRIS' app/resources
@@ -232,6 +253,10 @@ const resolveWorkspaceRootForAirisConfig = async (workspaceRoot: string) => {
   const stat = await fs.stat(realResolvedPath).catch(() => null);
 
   if (!stat?.isDirectory()) {
+    if (normalizedInput.startsWith("/workspace") || normalizedInput.startsWith("virtual://")) {
+      const baseDir = process.cwd();
+      return await resolveVirtualWorkspacePath(baseDir, normalizedInput);
+    }
     throw new Error("Workspace root must be an existing directory");
   }
 
@@ -848,14 +873,11 @@ app.post(
   "/api/agent/chat",
   requireDesktopAuthIfBundled,
   async (req: Request, res: Response, next: NextFunction) => {
-    if (
+    const isLegacyRequested =
       req.body?.useLegacyApi === true ||
-      req.body?.useAcp === false ||
-      (!req.body?.useAcp &&
-        !req.body?.agentId &&
-        typeof req.body?.preferredAgentId === "string" &&
-        req.body?.preferredAgentId !== "iris-acp")
-    ) {
+      req.body?.useAcp === false;
+
+    if (isLegacyRequested) {
       return next();
     }
 
