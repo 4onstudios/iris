@@ -1058,10 +1058,16 @@ export async function runConversationLoop<T extends AnyRecord>({
             return prev;
           }
 
+          const existingThoughtSteps = updated[assistantIndex].thoughtSteps || [];
+          const finalThoughtSteps =
+            normalizedThoughtSteps.length > 0
+              ? normalizedThoughtSteps
+              : existingThoughtSteps;
+
           updated[assistantIndex] = {
             ...updated[assistantIndex],
-            message: displayResponse,
-            thoughtSteps: normalizedThoughtSteps,
+            message: displayResponse || updated[assistantIndex].message,
+            thoughtSteps: finalThoughtSteps,
             usage: latestUsage,
             autoFixAttempted,
             autoFixFailureCount,

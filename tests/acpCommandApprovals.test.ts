@@ -131,4 +131,137 @@ describe("AcpClient command approval permissions", () => {
     expect(permissionOutcome).toEqual({ outcome: "selected", optionId: "allow_once" });
     expect(receivedUpdates.length).toBe(0);
   });
+
+  it("accumulates thoughtSteps and toolCalls in AcpClient.prompt", async () => {
+    let capturedOnSessionUpdate: ((notification: any) => void) | undefined;
+
+    (IrisClient.spawn as jest.Mock).mockImplementation(async (options: any) => {
+      capturedOnSessionUpdate = options.onSessionUpdate;
+      return {
+        client: {
+          openSession: jest.fn(async () => "session-456"),
+          prompt: jest.fn(async () => {
+            capturedOnSessionUpdate!({
+              sessionId: "session-456",
+              update: {
+                sessionUpdate: "agent_thought_chunk",
+                content: { type: "text", text: "Thinking about solution..." },
+              },
+            });
+            capturedOnSessionUpdate!({
+              sessionId: "session-456",
+              update: {
+                sessionUpdate: "tool_call",
+                toolCallId: "call-1",
+                name: "readFile",
+                rawInput: { filePath: "index.ts" },
+              },
+            });
+            capturedOnSessionUpdate!({
+              sessionId: "session-456",
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "Here is the response" },
+              },
+            });
+            return { stopReason: "end_turn" };
+          }),
+          close: jest.fn(async () => undefined),
+        },
+        process: { pid: 9999 },
+      };
+    });
+
+    const emittedEvents: any[] = [];
+    const result = await AcpClient.prompt({
+      agentId: "iris",
+      workspace: process.cwd(),
+      chatSessionKey: "test-chat-session",
+      prompt: "hello",
+      onEvent: (event) => {
+        emittedEvents.push(event);
+      },
+    });
+
+    expect(result.response).toBe("Here is the response");
+    expect(result.thoughtText).toBe("Thinking about solution...");
+    expect(result.thoughtSteps).toEqual(["Thinking about solution..."]);
+    expect(result.toolCalls?.length).toBe(1);
+    expect(result.toolCalls?.[0].name).toBe("readFile");
+  });
+
+  it("spawns a new client when MCP server command, args, or env changes on the same ID", async () => {
+    let spawnCount = 0;
+    (IrisClient.spawn as jest.Mock).mockImplementation(async () => {
+      spawnCount++;
+      return {
+        client: {
+          openSession: jest.fn(async () => `session-${spawnCount}`),
+          prompt: jest.fn(async () => ({ stopReason: "end_turn" })),
+          close: jest.fn(async () => undefined),
+        },
+        process: { pid: 9999 + spawnCount },
+      };
+    });
+
+    // Spawn 1: initial MCP server config
+    await AcpClient.prompt({
+      agentId: "iris",
+      workspace: process.cwd(),
+      chatSessionKey: "mcp-test-session",
+      prompt: "first turn",
+      mcpServers: [
+        {
+          id: "server-1",
+          name: "My Server",
+          command: "node",
+          args: ["server.js"],
+          env: { PORT: "3000" },
+        },
+      ],
+      onEvent: () => {},
+    });
+
+    expect(spawnCount).toBe(1);
+
+    // Spawn 2: changing command on same server ID must NOT reuse the old client
+    await AcpClient.prompt({
+      agentId: "iris",
+      workspace: process.cwd(),
+      chatSessionKey: "mcp-test-session",
+      prompt: "second turn with modified MCP command",
+      mcpServers: [
+        {
+          id: "server-1",
+          name: "My Server",
+          command: "python",
+          args: ["server.py"],
+          env: { PORT: "3000" },
+        },
+      ],
+      onEvent: () => {},
+    });
+
+    expect(spawnCount).toBe(2);
+
+    // Spawn 3: changing env var on same server ID must NOT reuse the old client
+    await AcpClient.prompt({
+      agentId: "iris",
+      workspace: process.cwd(),
+      chatSessionKey: "mcp-test-session",
+      prompt: "third turn with modified MCP env",
+      mcpServers: [
+        {
+          id: "server-1",
+          name: "My Server",
+          command: "python",
+          args: ["server.py"],
+          env: { PORT: "8080" },
+        },
+      ],
+      onEvent: () => {},
+    });
+
+    expect(spawnCount).toBe(3);
+  });
 });

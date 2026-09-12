@@ -28,6 +28,9 @@ type AcpTurnEvent =
 
 type AcpTurnResult = {
   response: string;
+  thoughtText?: string;
+  thoughtSteps?: string[];
+  toolCalls?: Array<Record<string, unknown>>;
   toolResults: Array<Record<string, unknown>>;
   sessionId: string;
   stopReason?: string;
@@ -155,8 +158,22 @@ const getMcpServersFingerprint = (mcpServers?: Array<Record<string, unknown>>): 
   if (!mcpServers || mcpServers.length === 0) {
     return "no-mcp";
   }
-  return mcpServers
-    .map((s) => `${s.id || s.name || s.command}:${s.enabled !== false ? "1" : "0"}`)
+  const sanitized = sanitizeMcpServers(mcpServers);
+  if (!sanitized || sanitized.length === 0) {
+    return "no-mcp";
+  }
+  return sanitized
+    .map((s) => {
+      const argsFp = Array.isArray(s.args) ? s.args.join(" ") : "";
+      const envFp =
+        s.env && typeof s.env === "object"
+          ? Object.keys(s.env)
+              .sort()
+              .map((k) => `${k}:${hashSecret(s.env[k] || "")}`)
+              .join(";")
+          : "";
+      return `${s.id || ""}|${s.name || ""}|${s.command || ""}|${argsFp}|${envFp}|${s.enabled !== false ? "1" : "0"}`;
+    })
     .sort()
     .join(",");
 };
@@ -665,6 +682,8 @@ export class AcpClient {
     onEvent: (event: AcpTurnEvent) => void;
   }): Promise<AcpTurnResult> {
     let response = "";
+    let thoughtText = "";
+    const toolCalls: Array<Record<string, unknown>> = [];
     const toolResults: Array<Record<string, unknown>> = [];
     const toolNamesById = new Map<string, string>();
     const toolArgsById = new Map<string, unknown>();
@@ -686,6 +705,10 @@ export class AcpClient {
 
         if (event.type === "text_delta") {
           response += event.text;
+        } else if (event.type === "thought_delta") {
+          thoughtText += event.text;
+        } else if (event.type === "tool_call") {
+          toolCalls.push(event.payload);
         } else if (event.type === "tool_result") {
           toolResults.push(event.payload);
         }
@@ -717,8 +740,13 @@ export class AcpClient {
           ? String((promptResponse as Record<string, unknown>).stopReason)
           : undefined;
 
+      const thoughtSteps = thoughtText.trim().length > 0 ? [thoughtText] : [];
+
       return {
         response,
+        thoughtText,
+        thoughtSteps,
+        toolCalls,
         toolResults,
         sessionId: managed.acpSessionId,
         stopReason,

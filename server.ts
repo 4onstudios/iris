@@ -1010,6 +1010,8 @@ app.post(
       writeEvent("done", {
         success: true,
         response: result.response,
+        thoughtSteps: result.thoughtSteps,
+        toolCalls: result.toolCalls,
         toolResults: result.toolResults,
         executedToolResults: result.toolResults,
         acp: {

@@ -7,9 +7,11 @@ import {
 import {
   checkLocalRuntimeConnectionCached,
   getLocalRuntimeConfigFromStorage,
+  getStoredApiKeys,
   isLocalModelId,
 } from "../../library/localRuntime";
 import { getEnabledMcpServersFromStorage } from "../../library/mcpSettings";
+import { getStoredTerminalAutoApproveRules } from "../../library/terminalAutoApproveSettings";
 import { consumeAgentChatSse } from "../../containers/utils/chatSseStream";
 import type { SseResponseLike } from "../../containers/utils/chatSseStream";
 import type { AnyRecord } from "./types";
@@ -234,40 +236,51 @@ export const requestChatCompletion = async ({
     console.warn("Could not load agentMaxSteps setting:", err);
   }
 
-  const response = await fetch(apiUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...agentHeaders() },
-    body: JSON.stringify({
-      message,
-      conversationHistory,
-      modelId,
-      filesInContext,
-      workspaceRoot,
-      workspaceStructure,
-      isTauri: isTauri(),
-      contextSummary: contextSummary ?? null,
-      terminalContext: terminalContext ?? null,
-      maxSteps,
-      enableSlashCommands,
-      preferredAgentId,
-      useMastraObservationalMemory,
-      observationalMemorySettings: {
-        model: observationalModel,
-        scope: observationalScope,
-        observationMessageTokens,
-        reflectionObservationTokens,
-        observationPreviousTokens,
-        activateAfterIdle:
-          observationalActivateAfterIdleSeconds > 0
-            ? `${observationalActivateAfterIdleSeconds}s`
-            : "",
-        activateOnProviderChange: observationalActivateOnProviderChange,
-      },
-      mcpServers: getEnabledMcpServersFromStorage(),
-      stream: true,
-    }),
-    signal: abortSignal,
-  });
+    const savedApprovalMode = localStorage.getItem("settings.approvalMode");
+    const approvalMode =
+      savedApprovalMode && savedApprovalMode.trim()
+        ? savedApprovalMode.trim()
+        : "Default Approvals";
+
+    const response = await fetch(apiUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...agentHeaders() },
+      body: JSON.stringify({
+        message,
+        conversationHistory,
+        modelId,
+        filesInContext,
+        workspaceRoot,
+        workspaceStructure,
+        isTauri: isTauri(),
+        contextSummary: contextSummary ?? null,
+        terminalContext: terminalContext ?? null,
+        maxSteps,
+        enableSlashCommands,
+        agentId: preferredAgentId,
+        preferredAgentId,
+        useAcp: true,
+        approvalMode,
+        useMastraObservationalMemory,
+        observationalMemorySettings: {
+          model: observationalModel,
+          scope: observationalScope,
+          observationMessageTokens,
+          reflectionObservationTokens,
+          observationPreviousTokens,
+          activateAfterIdle:
+            observationalActivateAfterIdleSeconds > 0
+              ? `${observationalActivateAfterIdleSeconds}s`
+              : "",
+          activateOnProviderChange: observationalActivateOnProviderChange,
+        },
+        mcpServers: getEnabledMcpServersFromStorage(),
+        terminalAutoApproveRules: getStoredTerminalAutoApproveRules(),
+        apiKeys: getStoredApiKeys(),
+        stream: true,
+      }),
+      signal: abortSignal,
+    });
 
   const contentType = response.headers.get("content-type") || "";
   const isSse = contentType.includes("text/event-stream");
