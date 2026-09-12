@@ -160,7 +160,7 @@ try {
           "typescript-language-server",
         ],
         banner: {
-          js: 'import { createRequire } from "module"; const require = createRequire(import.meta.url);',
+          js: 'import * as __nodeModule from "node:module"; const require = __nodeModule.createRequire(import.meta.url);',
         },
       });
     }
