@@ -89,9 +89,30 @@ const sanitizeEnv = (env: unknown): Record<string, string> => {
 
 const getDefaultId = (index: number): string => `mcp-${Date.now()}-${index}`;
 
+const resolveUniqueId = (
+  rawId: string,
+  rawName: string,
+  index: number,
+  seenIds?: Set<string>,
+): string => {
+  const baseId = rawId || rawName || getDefaultId(index);
+  if (!seenIds) {
+    return baseId;
+  }
+
+  let uniqueId = baseId;
+  let counter = 1;
+  while (seenIds.has(uniqueId)) {
+    uniqueId = `${baseId}-${counter++}`;
+  }
+  seenIds.add(uniqueId);
+  return uniqueId;
+};
+
 const normalizeMcpServerDraft = (
   input: unknown,
   index = 0,
+  seenIds?: Set<string>,
 ): McpServerConfig | null => {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
 
@@ -101,7 +122,7 @@ const normalizeMcpServerDraft = (
   const command = safeString(raw.command, MAX_COMMAND_LENGTH);
 
   const name = rawName || command || "New MCP Server";
-  const id = rawId || rawName || getDefaultId(index);
+  const id = resolveUniqueId(rawId, rawName, index, seenIds);
 
   return {
     id,
@@ -119,13 +140,19 @@ const normalizeMcpServerDrafts = (
 ): McpServerConfig[] => {
   if (!Array.isArray(input)) return [];
 
+  const seenIds = new Set<string>();
+
   return input
-    .map((entry, index) => normalizeMcpServerDraft(entry, index))
+    .map((entry, index) => normalizeMcpServerDraft(entry, index, seenIds))
     .filter((entry): entry is McpServerConfig => entry !== null)
     .slice(0, maxServers);
 };
 
-export const sanitizeMcpServer = (input: unknown, index = 0): McpServerConfig | null => {
+export const sanitizeMcpServer = (
+  input: unknown,
+  index = 0,
+  seenIds?: Set<string>,
+): McpServerConfig | null => {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
 
   const raw = input as Record<string, unknown>;
@@ -136,7 +163,7 @@ export const sanitizeMcpServer = (input: unknown, index = 0): McpServerConfig | 
   const rawName = safeString(raw.name, MAX_NAME_LENGTH);
 
   const name = rawName || command;
-  const id = rawId || rawName || getDefaultId(index);
+  const id = resolveUniqueId(rawId, rawName, index, seenIds);
 
   return {
     id,
@@ -154,8 +181,10 @@ export const sanitizeMcpServers = (
 ): McpServerConfig[] => {
   if (!Array.isArray(input)) return [];
 
+  const seenIds = new Set<string>();
+
   return input
-    .map((entry, index) => sanitizeMcpServer(entry, index))
+    .map((entry, index) => sanitizeMcpServer(entry, index, seenIds))
     .filter((entry): entry is McpServerConfig => entry !== null)
     .slice(0, maxServers);
 };

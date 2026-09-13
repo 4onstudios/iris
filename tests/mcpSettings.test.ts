@@ -191,6 +191,31 @@ describe("mcp settings sanitization", () => {
     expect(loaded[1].name).toEqual("New MCP Server");
   });
 
+  it("disambiguates fallback IDs when multiple servers share the same name or collide with an explicit ID", () => {
+    const input = [
+      {
+        id: "duplicate-name",
+        name: "First Server",
+        command: "node",
+      },
+      {
+        name: "duplicate-name",
+        command: "python",
+      },
+      {
+        name: "duplicate-name",
+        command: "ruby",
+      },
+    ];
+
+    const result = sanitizeMcpServers(input);
+
+    expect(result).toHaveLength(3);
+    expect(result[0].id).toBe("duplicate-name");
+    expect(result[1].id).toBe("duplicate-name-1");
+    expect(result[2].id).toBe("duplicate-name-2");
+  });
+
   it("handles ACP array formatted env variables and fallback id from name", () => {
     const input = [
       {

@@ -134,6 +134,74 @@ describe("ACP Agent MCP Server Resolution", () => {
     );
   });
 
+  it("loads MCP servers from IRIS_MCP_SERVERS_FILE env var when options.mcpServers is omitted", async () => {
+    const fileContent = JSON.stringify([
+      { name: "env-file-mcp", command: "python" },
+    ]);
+    const spyRead = jest.spyOn(fs, "readFileSync").mockReturnValue(fileContent);
+
+    process.env.IRIS_MCP_SERVERS_FILE = "/path/to/env-file-servers.json";
+
+    await runIrisAcpAgent({
+      modelId: "gpt-4o",
+      workspacePath: "/tmp/env-file-workspace",
+    });
+
+    expect(spyRead).toHaveBeenCalledWith("/path/to/env-file-servers.json", "utf8");
+    expect(createCodingAgent).toHaveBeenCalledWith(
+      "gpt-4o",
+      "/tmp/env-file-workspace",
+      {
+        mcpServers: [
+          {
+            id: "env-file-mcp",
+            name: "env-file-mcp",
+            command: "python",
+            args: [],
+            env: {},
+            enabled: true,
+          },
+        ],
+      },
+    );
+
+    spyRead.mockRestore();
+  });
+
+  it("loads MCP servers from AIRIS_MCP_SERVERS_FILE env var when IRIS_MCP_SERVERS_FILE is absent", async () => {
+    const fileContent = JSON.stringify([
+      { name: "airis-file-mcp", command: "bash" },
+    ]);
+    const spyRead = jest.spyOn(fs, "readFileSync").mockReturnValue(fileContent);
+
+    process.env.AIRIS_MCP_SERVERS_FILE = "/path/to/airis-env-file.json";
+
+    await runIrisAcpAgent({
+      modelId: "gpt-4o",
+      workspacePath: "/tmp/airis-env-file-workspace",
+    });
+
+    expect(spyRead).toHaveBeenCalledWith("/path/to/airis-env-file.json", "utf8");
+    expect(createCodingAgent).toHaveBeenCalledWith(
+      "gpt-4o",
+      "/tmp/airis-env-file-workspace",
+      {
+        mcpServers: [
+          {
+            id: "airis-file-mcp",
+            name: "airis-file-mcp",
+            command: "bash",
+            args: [],
+            env: {},
+            enabled: true,
+          },
+        ],
+      },
+    );
+
+    spyRead.mockRestore();
+  });
+
   it("parses --mcp-servers CLI flag in main() and passes parsed servers", async () => {
     process.argv = [
       "node",

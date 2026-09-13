@@ -239,11 +239,11 @@ export const main = async (): Promise<void> => {
   console.error(`🤖 Model: ${resolvedModelId}`);
   console.error("🔗 Starting ACP server over stdio...");
 
-  const mcpServers = resolveMcpServers(
-    undefined,
-    mcpServersArg,
-    mcpServersFileArg,
-  );
+  const hasCliMcpServers =
+    mcpServersArg !== undefined || mcpServersFileArg !== undefined;
+  const mcpServers = hasCliMcpServers
+    ? resolveMcpServers(undefined, mcpServersArg, mcpServersFileArg)
+    : undefined;
 
   await runIrisAcpAgent({
     modelId: resolvedModelId,
