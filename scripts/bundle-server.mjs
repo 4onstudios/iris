@@ -141,7 +141,9 @@ try {
     mkdirSync(`${TAURI_NODE_MODULES_DIR}/@4onstudios`, { recursive: true });
     cpSync(IRIS_AGENT_SOURCE, IRIS_AGENT_DEST, { recursive: true });
 
-    const cliSource = `${IRIS_AGENT_SOURCE}/dist/cli.js`;
+    const cliSource = existsSync("src/agent/acp.ts")
+      ? "src/agent/acp.ts"
+      : `${IRIS_AGENT_SOURCE}/dist/cli.js`;
     const cliDest = `${IRIS_AGENT_DEST}/dist/cli.js`;
     if (existsSync(cliSource)) {
       await build({

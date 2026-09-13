@@ -171,4 +171,33 @@ describe("mcp settings sanitization", () => {
 
     expect(duplicates).toEqual(["Filesystem"]);
   });
+
+  it("handles ACP array formatted env variables and fallback id from name", () => {
+    const input = [
+      {
+        name: "mcp-server-acp",
+        command: "npx",
+        args: ["-y", "@modelcontextprotocol/server-memory"],
+        env: [
+          { name: "MEMORY_KEY", value: "secret-value" },
+          { key: "OTHER_KEY", value: "another-value" },
+        ],
+      },
+    ];
+
+    const result = sanitizeMcpServers(input);
+
+    expect(result).toHaveLength(1);
+    expect(result[0]).toEqual({
+      id: "mcp-server-acp",
+      name: "mcp-server-acp",
+      command: "npx",
+      args: ["-y", "@modelcontextprotocol/server-memory"],
+      env: {
+        MEMORY_KEY: "secret-value",
+        OTHER_KEY: "another-value",
+      },
+      enabled: true,
+    });
+  });
 });

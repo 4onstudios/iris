@@ -60,12 +60,29 @@ const sanitizeArgs = (args: unknown): string[] => {
 };
 
 const sanitizeEnv = (env: unknown): Record<string, string> => {
-  if (!env || typeof env !== "object" || Array.isArray(env)) return {};
+  if (!env || typeof env !== "object") return {};
 
-  const entries = Object.entries(env)
-    .map(([key, value]) => [safeString(key, MAX_ENV_KEY_LENGTH), safeString(value, MAX_ENV_VALUE_LENGTH)] as const)
-    .filter(([key]) => key.length > 0 && isSafeEnvKey(key))
-    .slice(0, MAX_ENV_VARS);
+  let entries: Array<readonly [string, string]> = [];
+
+  if (Array.isArray(env)) {
+    entries = env
+      .map((item) => {
+        if (item && typeof item === "object" && !Array.isArray(item)) {
+          const rawItem = item as Record<string, unknown>;
+          const key = safeString(rawItem.name ?? rawItem.key, MAX_ENV_KEY_LENGTH);
+          const value = safeString(rawItem.value, MAX_ENV_VALUE_LENGTH);
+          return [key, value] as const;
+        }
+        return null;
+      })
+      .filter((entry): entry is readonly [string, string] => entry !== null && entry[0].length > 0 && isSafeEnvKey(entry[0]))
+      .slice(0, MAX_ENV_VARS);
+  } else {
+    entries = Object.entries(env)
+      .map(([key, value]) => [safeString(key, MAX_ENV_KEY_LENGTH), safeString(value, MAX_ENV_VALUE_LENGTH)] as const)
+      .filter(([key]) => key.length > 0 && isSafeEnvKey(key))
+      .slice(0, MAX_ENV_VARS);
+  }
 
   return Object.fromEntries(entries);
 };
@@ -79,9 +96,9 @@ const normalizeMcpServerDraft = (
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
 
   const raw = input as Record<string, unknown>;
-  const id = safeString(raw.id, 120) || getDefaultId(index);
   const command = safeString(raw.command, MAX_COMMAND_LENGTH);
   const name = safeString(raw.name, MAX_NAME_LENGTH) || command || "New MCP Server";
+  const id = safeString(raw.id, 120) || name || getDefaultId(index);
 
   return {
     id,
@@ -112,8 +129,8 @@ export const sanitizeMcpServer = (input: unknown, index = 0): McpServerConfig | 
   const command = safeString(raw.command, MAX_COMMAND_LENGTH);
   if (!command) return null;
 
-  const id = safeString(raw.id, 120) || getDefaultId(index);
   const name = safeString(raw.name, MAX_NAME_LENGTH) || command;
+  const id = safeString(raw.id, 120) || name || getDefaultId(index);
 
   return {
     id,

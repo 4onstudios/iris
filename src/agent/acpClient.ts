@@ -405,6 +405,30 @@ const resolveAgentSpawnCommand = (
   rawArgs: string[]
 ): { command: string; args: string[] } => {
   if (rawCommand === "iris-agent") {
+    const acpTsCandidates = [
+      path.resolve(process.cwd(), "src/agent/acp.ts"),
+      path.resolve(currentDir, "acp.ts"),
+      path.resolve(currentDir, "src/agent/acp.ts"),
+      path.resolve(currentDir, "../src/agent/acp.ts"),
+    ];
+
+    const tsxCliCandidates = [
+      path.resolve(process.cwd(), "node_modules/tsx/dist/cli.mjs"),
+      path.resolve(currentDir, "node_modules/tsx/dist/cli.mjs"),
+      path.resolve(currentDir, "../node_modules/tsx/dist/cli.mjs"),
+      path.resolve(currentDir, "../../node_modules/tsx/dist/cli.mjs"),
+    ];
+
+    const acpTs = acpTsCandidates.find((c) => fs.existsSync(c));
+    const tsxCli = tsxCliCandidates.find((c) => fs.existsSync(c));
+
+    if (acpTs && tsxCli) {
+      return {
+        command: process.execPath,
+        args: [tsxCli, acpTs, ...rawArgs],
+      };
+    }
+
     const candidates = [
       path.resolve(process.cwd(), "node_modules/@4onstudios/iris-agent/dist/cli.js"),
       path.resolve(currentDir, "node_modules/@4onstudios/iris-agent/dist/cli.js"),

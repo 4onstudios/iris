@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { startAcpServer } from "@4onstudios/iris-agent";
 
 import { createCodingAgent } from "./index";
@@ -98,6 +99,57 @@ const createAgentRuntime = async (
   });
 };
 
+const resolveMcpServers = (
+  optionsMcpServers?: McpServerConfig[],
+  cliMcpServersRaw?: string,
+  cliMcpServersFileRaw?: string,
+): McpServerConfig[] => {
+  if (Array.isArray(optionsMcpServers) && optionsMcpServers.length > 0) {
+    return optionsMcpServers;
+  }
+
+  const rawJson =
+    cliMcpServersRaw ||
+    process.env.IRIS_MCP_SERVERS ||
+    process.env.AIRIS_MCP_SERVERS;
+
+  if (rawJson && rawJson.trim()) {
+    try {
+      const parsed = JSON.parse(rawJson.trim());
+      if (Array.isArray(parsed)) {
+        return sanitizeMcpServers(parsed);
+      }
+    } catch (error) {
+      console.warn(
+        "[acp] Failed to parse MCP servers JSON from env/args:",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+
+  const filePath =
+    cliMcpServersFileRaw ||
+    process.env.IRIS_MCP_SERVERS_FILE ||
+    process.env.AIRIS_MCP_SERVERS_FILE;
+
+  if (filePath && filePath.trim()) {
+    try {
+      const content = fs.readFileSync(filePath.trim(), "utf8");
+      const parsed = JSON.parse(content);
+      if (Array.isArray(parsed)) {
+        return sanitizeMcpServers(parsed);
+      }
+    } catch (error) {
+      console.warn(
+        "[acp] Failed to read MCP servers from file:",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+
+  return [];
+};
+
 export const runIrisAcpAgent = async (
   options: IrisAcpOptions = {},
 ): Promise<void> => {
@@ -111,13 +163,15 @@ export const runIrisAcpAgent = async (
     process.env.IRIS_ACP_PREFERRED_AGENT_ID ||
     "";
 
+  const mcpServers = resolveMcpServers(options.mcpServers);
+
   await hydrateDesktopApiKeys();
   assertAcpRuntimeIsConfigured(modelId);
 
   const runtime = await createAgentRuntime(
     modelId,
     workspacePath,
-    options.mcpServers || [],
+    mcpServers,
     preferredAgentId,
   );
   await startAcpServer(runtime, workspacePath);
@@ -140,10 +194,35 @@ const parseArgValue = (argv: string[], name: string): string | undefined => {
 
 const main = async (): Promise<void> => {
   const argv = process.argv.slice(2);
+  const mcpServersArg = parseArgValue(argv, "mcp-servers");
+  const mcpServersFileArg = parseArgValue(argv, "mcp-servers-file");
+
+  const modelId =
+    parseArgValue(argv, "modelId") || parseArgValue(argv, "model");
+  const workspacePath = parseArgValue(argv, "workspace");
+  const preferredAgentId = parseArgValue(argv, "agent");
+
+  const resolvedWorkspace =
+    workspacePath || process.env.IRIS_ACP_WORKSPACE || process.cwd();
+  const resolvedModelId =
+    modelId || process.env.IRIS_ACP_MODEL_ID || "gpt-4o";
+
+  console.error("🚀 Iris Agent CLI");
+  console.error(`📁 Workspace: ${resolvedWorkspace}`);
+  console.error(`🤖 Model: ${resolvedModelId}`);
+  console.error("🔗 Starting ACP server over stdio...");
+
+  const mcpServers = resolveMcpServers(
+    undefined,
+    mcpServersArg,
+    mcpServersFileArg,
+  );
+
   await runIrisAcpAgent({
-    modelId: parseArgValue(argv, "model"),
-    workspacePath: parseArgValue(argv, "workspace"),
-    preferredAgentId: parseArgValue(argv, "agent"),
+    modelId: resolvedModelId,
+    workspacePath: resolvedWorkspace,
+    preferredAgentId,
+    mcpServers: mcpServers.length > 0 ? mcpServers : undefined,
   });
 };
 
@@ -156,7 +235,9 @@ const isDirectExecution = (): boolean => {
   return (
     entryPath.endsWith("/src/agent/acp.ts") ||
     entryPath.endsWith("/src/agent/acp.js") ||
-    entryPath.endsWith("/dist/acp.js")
+    entryPath.endsWith("/dist/acp.js") ||
+    entryPath.endsWith("/dist/cli.js") ||
+    entryPath.endsWith("/cli.js")
   );
 };
 
