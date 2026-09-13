@@ -95,11 +95,11 @@ const resolveUniqueId = (
   index: number,
   seenIds?: Set<string>,
 ): string => {
-  const baseId = rawId || rawName || getDefaultId(index);
   if (!seenIds) {
-    return baseId;
+    return rawId || getDefaultId(index);
   }
 
+  const baseId = rawId || rawName || getDefaultId(index);
   let uniqueId = baseId;
   let counter = 1;
   while (seenIds.has(uniqueId)) {
@@ -237,3 +237,11 @@ export const saveMcpServersToStorage = (servers: McpServerConfig[]): void => {
 
 export const getEnabledMcpServersFromStorage = (): McpServerConfig[] =>
   sanitizeMcpServers(loadMcpServersFromStorage().filter((server) => server.enabled));
+
+export const getStoredMcpServersForApi = (): McpServerConfig[] | undefined => {
+  const allStored = loadMcpServersFromStorage();
+  if (allStored.length === 0) {
+    return undefined;
+  }
+  return getEnabledMcpServersFromStorage();
+};

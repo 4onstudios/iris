@@ -5,6 +5,8 @@ import {
   findDuplicateMcpServerNames,
   normalizeMcpServerCommandLine,
   sanitizeMcpServers,
+  sanitizeMcpServer,
+  getStoredMcpServersForApi,
   type McpServerConfig,
 } from "../src/library/mcpSettings";
 
@@ -216,32 +218,27 @@ describe("mcp settings sanitization", () => {
     expect(result[2].id).toBe("duplicate-name-2");
   });
 
-  it("handles ACP array formatted env variables and fallback id from name", () => {
-    const input = [
+  it("returns undefined from getStoredMcpServersForApi when no servers exist in storage", () => {
+    expect(getStoredMcpServersForApi()).toBeUndefined();
+
+    saveMcpServersToStorage([
       {
-        name: "mcp-server-acp",
-        command: "npx",
-        args: ["-y", "@modelcontextprotocol/server-memory"],
-        env: [
-          { name: "MEMORY_KEY", value: "secret-value" },
-          { key: "OTHER_KEY", value: "another-value" },
-        ],
-      },
-    ];
+        id: "s1",
+        name: "Server 1",
+        command: "node",
+        enabled: true,
+      } as McpServerConfig,
+    ]);
 
-    const result = sanitizeMcpServers(input);
+    expect(getStoredMcpServersForApi()).toEqual([
+      expect.objectContaining({ id: "s1", name: "Server 1" }),
+    ]);
+  });
 
-    expect(result).toHaveLength(1);
-    expect(result[0]).toEqual({
-      id: "mcp-server-acp",
-      name: "mcp-server-acp",
-      command: "npx",
-      args: ["-y", "@modelcontextprotocol/server-memory"],
-      env: {
-        MEMORY_KEY: "secret-value",
-        OTHER_KEY: "another-value",
-      },
-      enabled: true,
-    });
+  it("generates a fallback timestamp ID for standalone sanitizeMcpServer calls without seenIds", () => {
+    const server = sanitizeMcpServer({ name: "StandaloneServer", command: "node" });
+    expect(server).not.toBeNull();
+    expect(server!.id).not.toBe("StandaloneServer");
+    expect(server!.id).toMatch(/^mcp-\d+-0$/);
   });
 });

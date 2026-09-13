@@ -99,6 +99,49 @@ const createAgentRuntime = async (
   });
 };
 
+const tryParseMcpJson = (
+  rawJson?: string,
+  sourceLabel = "env",
+): McpServerConfig[] | null => {
+  if (!rawJson || !rawJson.trim()) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(rawJson.trim());
+    if (Array.isArray(parsed)) {
+      return sanitizeMcpServers(parsed);
+    }
+  } catch (error) {
+    console.warn(
+      `[acp] Failed to parse MCP servers JSON from ${sourceLabel}:`,
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+  return null;
+};
+
+const tryReadMcpFile = (
+  filePath?: string,
+  sourceLabel = "file",
+): McpServerConfig[] | null => {
+  if (!filePath || !filePath.trim()) {
+    return null;
+  }
+  try {
+    const content = fs.readFileSync(filePath.trim(), "utf8");
+    const parsed = JSON.parse(content);
+    if (Array.isArray(parsed)) {
+      return sanitizeMcpServers(parsed);
+    }
+  } catch (error) {
+    console.warn(
+      `[acp] Failed to read MCP servers from ${sourceLabel}:`,
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+  return null;
+};
+
 const resolveMcpServers = (
   optionsMcpServers?: McpServerConfig[],
   cliMcpServersRaw?: string,
@@ -108,68 +151,50 @@ const resolveMcpServers = (
     return optionsMcpServers;
   }
 
-  if (cliMcpServersRaw && cliMcpServersRaw.trim()) {
-    try {
-      const parsed = JSON.parse(cliMcpServersRaw.trim());
-      if (Array.isArray(parsed)) {
-        return sanitizeMcpServers(parsed);
-      }
-    } catch (error) {
-      console.warn(
-        "[acp] Failed to parse MCP servers JSON from CLI args:",
-        error instanceof Error ? error.message : String(error),
-      );
+  if (cliMcpServersRaw) {
+    const cliParsed = tryParseMcpJson(cliMcpServersRaw, "CLI args");
+    if (cliParsed !== null) {
+      return cliParsed;
     }
   }
 
-  if (cliMcpServersFileRaw && cliMcpServersFileRaw.trim()) {
-    try {
-      const content = fs.readFileSync(cliMcpServersFileRaw.trim(), "utf8");
-      const parsed = JSON.parse(content);
-      if (Array.isArray(parsed)) {
-        return sanitizeMcpServers(parsed);
-      }
-    } catch (error) {
-      console.warn(
-        "[acp] Failed to read MCP servers from CLI file:",
-        error instanceof Error ? error.message : String(error),
-      );
+  if (cliMcpServersFileRaw) {
+    const cliFileParsed = tryReadMcpFile(cliMcpServersFileRaw, "CLI file");
+    if (cliFileParsed !== null) {
+      return cliFileParsed;
     }
   }
 
-  const envRawJson =
-    process.env.IRIS_MCP_SERVERS || process.env.AIRIS_MCP_SERVERS;
-
-  if (envRawJson && envRawJson.trim()) {
-    try {
-      const parsed = JSON.parse(envRawJson.trim());
-      if (Array.isArray(parsed)) {
-        return sanitizeMcpServers(parsed);
-      }
-    } catch (error) {
-      console.warn(
-        "[acp] Failed to parse MCP servers JSON from env:",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
+  const irisEnvParsed = tryParseMcpJson(
+    process.env.IRIS_MCP_SERVERS,
+    "IRIS_MCP_SERVERS env",
+  );
+  if (irisEnvParsed !== null) {
+    return irisEnvParsed;
   }
 
-  const envFilePath =
-    process.env.IRIS_MCP_SERVERS_FILE || process.env.AIRIS_MCP_SERVERS_FILE;
+  const airisEnvParsed = tryParseMcpJson(
+    process.env.AIRIS_MCP_SERVERS,
+    "AIRIS_MCP_SERVERS env",
+  );
+  if (airisEnvParsed !== null) {
+    return airisEnvParsed;
+  }
 
-  if (envFilePath && envFilePath.trim()) {
-    try {
-      const content = fs.readFileSync(envFilePath.trim(), "utf8");
-      const parsed = JSON.parse(content);
-      if (Array.isArray(parsed)) {
-        return sanitizeMcpServers(parsed);
-      }
-    } catch (error) {
-      console.warn(
-        "[acp] Failed to read MCP servers from env file:",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
+  const irisFileParsed = tryReadMcpFile(
+    process.env.IRIS_MCP_SERVERS_FILE,
+    "IRIS_MCP_SERVERS_FILE env",
+  );
+  if (irisFileParsed !== null) {
+    return irisFileParsed;
+  }
+
+  const airisFileParsed = tryReadMcpFile(
+    process.env.AIRIS_MCP_SERVERS_FILE,
+    "AIRIS_MCP_SERVERS_FILE env",
+  );
+  if (airisFileParsed !== null) {
+    return airisFileParsed;
   }
 
   return [];

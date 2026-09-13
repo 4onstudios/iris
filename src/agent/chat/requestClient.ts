@@ -10,7 +10,7 @@ import {
   getStoredApiKeys,
   isLocalModelId,
 } from "../../library/localRuntime";
-import { getEnabledMcpServersFromStorage } from "../../library/mcpSettings";
+import { getStoredMcpServersForApi } from "../../library/mcpSettings";
 import { getStoredTerminalAutoApproveRules } from "../../library/terminalAutoApproveSettings";
 import { consumeAgentChatSse } from "../../containers/utils/chatSseStream";
 import type { SseResponseLike } from "../../containers/utils/chatSseStream";
@@ -274,7 +274,7 @@ export const requestChatCompletion = async ({
               : "",
           activateOnProviderChange: observationalActivateOnProviderChange,
         },
-        mcpServers: getEnabledMcpServersFromStorage(),
+        mcpServers: getStoredMcpServersForApi(),
         terminalAutoApproveRules: getStoredTerminalAutoApproveRules(),
         apiKeys: getStoredApiKeys(),
         stream: true,
