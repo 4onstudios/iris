@@ -525,7 +525,7 @@ export class AcpClient {
       mergedEnv.IRIS_ACP_MODEL_ID = modelId.trim();
     }
 
-    if (mcpServers && mcpServers.length > 0) {
+    if (mcpServers !== undefined) {
       const mcpJson = JSON.stringify(mcpServers);
       mergedEnv.AIRIS_MCP_SERVERS = mcpJson;
       mergedEnv.IRIS_MCP_SERVERS = mcpJson;

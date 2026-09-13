@@ -108,40 +108,65 @@ const resolveMcpServers = (
     return optionsMcpServers;
   }
 
-  const rawJson =
-    cliMcpServersRaw ||
-    process.env.IRIS_MCP_SERVERS ||
-    process.env.AIRIS_MCP_SERVERS;
-
-  if (rawJson && rawJson.trim()) {
+  if (cliMcpServersRaw && cliMcpServersRaw.trim()) {
     try {
-      const parsed = JSON.parse(rawJson.trim());
+      const parsed = JSON.parse(cliMcpServersRaw.trim());
       if (Array.isArray(parsed)) {
         return sanitizeMcpServers(parsed);
       }
     } catch (error) {
       console.warn(
-        "[acp] Failed to parse MCP servers JSON from env/args:",
+        "[acp] Failed to parse MCP servers JSON from CLI args:",
         error instanceof Error ? error.message : String(error),
       );
     }
   }
 
-  const filePath =
-    cliMcpServersFileRaw ||
-    process.env.IRIS_MCP_SERVERS_FILE ||
-    process.env.AIRIS_MCP_SERVERS_FILE;
-
-  if (filePath && filePath.trim()) {
+  if (cliMcpServersFileRaw && cliMcpServersFileRaw.trim()) {
     try {
-      const content = fs.readFileSync(filePath.trim(), "utf8");
+      const content = fs.readFileSync(cliMcpServersFileRaw.trim(), "utf8");
       const parsed = JSON.parse(content);
       if (Array.isArray(parsed)) {
         return sanitizeMcpServers(parsed);
       }
     } catch (error) {
       console.warn(
-        "[acp] Failed to read MCP servers from file:",
+        "[acp] Failed to read MCP servers from CLI file:",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+
+  const envRawJson =
+    process.env.IRIS_MCP_SERVERS || process.env.AIRIS_MCP_SERVERS;
+
+  if (envRawJson && envRawJson.trim()) {
+    try {
+      const parsed = JSON.parse(envRawJson.trim());
+      if (Array.isArray(parsed)) {
+        return sanitizeMcpServers(parsed);
+      }
+    } catch (error) {
+      console.warn(
+        "[acp] Failed to parse MCP servers JSON from env:",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+
+  const envFilePath =
+    process.env.IRIS_MCP_SERVERS_FILE || process.env.AIRIS_MCP_SERVERS_FILE;
+
+  if (envFilePath && envFilePath.trim()) {
+    try {
+      const content = fs.readFileSync(envFilePath.trim(), "utf8");
+      const parsed = JSON.parse(content);
+      if (Array.isArray(parsed)) {
+        return sanitizeMcpServers(parsed);
+      }
+    } catch (error) {
+      console.warn(
+        "[acp] Failed to read MCP servers from env file:",
         error instanceof Error ? error.message : String(error),
       );
     }
@@ -222,7 +247,7 @@ const main = async (): Promise<void> => {
     modelId: resolvedModelId,
     workspacePath: resolvedWorkspace,
     preferredAgentId,
-    mcpServers: mcpServers.length > 0 ? mcpServers : undefined,
+    mcpServers,
   });
 };
 

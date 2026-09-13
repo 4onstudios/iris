@@ -96,9 +96,12 @@ const normalizeMcpServerDraft = (
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
 
   const raw = input as Record<string, unknown>;
+  const rawId = safeString(raw.id, 120);
+  const rawName = safeString(raw.name, MAX_NAME_LENGTH);
   const command = safeString(raw.command, MAX_COMMAND_LENGTH);
-  const name = safeString(raw.name, MAX_NAME_LENGTH) || command || "New MCP Server";
-  const id = safeString(raw.id, 120) || name || getDefaultId(index);
+
+  const name = rawName || command || "New MCP Server";
+  const id = rawId || rawName || getDefaultId(index);
 
   return {
     id,
@@ -129,8 +132,11 @@ export const sanitizeMcpServer = (input: unknown, index = 0): McpServerConfig | 
   const command = safeString(raw.command, MAX_COMMAND_LENGTH);
   if (!command) return null;
 
-  const name = safeString(raw.name, MAX_NAME_LENGTH) || command;
-  const id = safeString(raw.id, 120) || name || getDefaultId(index);
+  const rawId = safeString(raw.id, 120);
+  const rawName = safeString(raw.name, MAX_NAME_LENGTH);
+
+  const name = rawName || command;
+  const id = rawId || rawName || getDefaultId(index);
 
   return {
     id,

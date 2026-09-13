@@ -172,6 +172,25 @@ describe("mcp settings sanitization", () => {
     expect(duplicates).toEqual(["Filesystem"]);
   });
 
+  it("assigns unique collision-safe ids to drafts without id or name", () => {
+    const drafts = [
+      {
+        command: "",
+      },
+      {
+        command: "",
+      },
+    ];
+
+    saveMcpServersToStorage(drafts as McpServerConfig[]);
+    const loaded = loadMcpServersFromStorage();
+
+    expect(loaded).toHaveLength(2);
+    expect(loaded[0].id).not.toEqual(loaded[1].id);
+    expect(loaded[0].name).toEqual("New MCP Server");
+    expect(loaded[1].name).toEqual("New MCP Server");
+  });
+
   it("handles ACP array formatted env variables and fallback id from name", () => {
     const input = [
       {
