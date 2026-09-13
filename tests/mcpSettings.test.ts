@@ -5,6 +5,8 @@ import {
   findDuplicateMcpServerNames,
   normalizeMcpServerCommandLine,
   sanitizeMcpServers,
+  sanitizeMcpServer,
+  getStoredMcpServersForApi,
   type McpServerConfig,
 } from "../src/library/mcpSettings";
 
@@ -170,5 +172,73 @@ describe("mcp settings sanitization", () => {
     ]);
 
     expect(duplicates).toEqual(["Filesystem"]);
+  });
+
+  it("assigns unique collision-safe ids to drafts without id or name", () => {
+    const drafts = [
+      {
+        command: "",
+      },
+      {
+        command: "",
+      },
+    ];
+
+    saveMcpServersToStorage(drafts as McpServerConfig[]);
+    const loaded = loadMcpServersFromStorage();
+
+    expect(loaded).toHaveLength(2);
+    expect(loaded[0].id).not.toEqual(loaded[1].id);
+    expect(loaded[0].name).toEqual("New MCP Server");
+    expect(loaded[1].name).toEqual("New MCP Server");
+  });
+
+  it("disambiguates fallback IDs when multiple servers share the same name or collide with an explicit ID", () => {
+    const input = [
+      {
+        id: "duplicate-name",
+        name: "First Server",
+        command: "node",
+      },
+      {
+        name: "duplicate-name",
+        command: "python",
+      },
+      {
+        name: "duplicate-name",
+        command: "ruby",
+      },
+    ];
+
+    const result = sanitizeMcpServers(input);
+
+    expect(result).toHaveLength(3);
+    expect(result[0].id).toBe("duplicate-name");
+    expect(result[1].id).toBe("duplicate-name-1");
+    expect(result[2].id).toBe("duplicate-name-2");
+  });
+
+  it("returns undefined from getStoredMcpServersForApi when no servers exist in storage", () => {
+    expect(getStoredMcpServersForApi()).toBeUndefined();
+
+    saveMcpServersToStorage([
+      {
+        id: "s1",
+        name: "Server 1",
+        command: "node",
+        enabled: true,
+      } as McpServerConfig,
+    ]);
+
+    expect(getStoredMcpServersForApi()).toEqual([
+      expect.objectContaining({ id: "s1", name: "Server 1" }),
+    ]);
+  });
+
+  it("generates a fallback timestamp ID for standalone sanitizeMcpServer calls without seenIds", () => {
+    const server = sanitizeMcpServer({ name: "StandaloneServer", command: "node" });
+    expect(server).not.toBeNull();
+    expect(server!.id).not.toBe("StandaloneServer");
+    expect(server!.id).toMatch(/^mcp-\d+-0$/);
   });
 });

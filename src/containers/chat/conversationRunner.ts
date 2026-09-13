@@ -7,7 +7,7 @@ import {
   refreshDesktopConnection,
   resolveApiUrl,
 } from "../../library/agentApi";
-import { getEnabledMcpServersFromStorage } from "../../library/mcpSettings";
+import { getStoredMcpServersForApi } from "../../library/mcpSettings";
 import { knowledgeGraph } from "../../library/knowledgeGraph";
 import { isTauri } from "../../library/tauri";
 import { getModelContextWindow } from "../../components/ModelSelector";
@@ -732,7 +732,7 @@ export async function runConversationLoop<T extends AnyRecord>({
         },
         enabledSkills: enabledSkillIds,
         approvalMode,
-        mcpServers: getEnabledMcpServersFromStorage(),
+        mcpServers: getStoredMcpServersForApi(),
         terminalAutoApproveRules: getStoredTerminalAutoApproveRules(),
         apiKeys: getStoredApiKeys(),
         stream: true,
