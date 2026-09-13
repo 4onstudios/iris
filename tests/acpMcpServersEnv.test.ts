@@ -109,4 +109,24 @@ describe("ACP Agent MCP Server Resolution", () => {
       },
     );
   });
+
+  it("respects explicitly supplied empty mcpServers array instead of loading environment variables", async () => {
+    process.env.IRIS_MCP_SERVERS = JSON.stringify([
+      { name: "env-mcp", command: "node" },
+    ]);
+
+    await runIrisAcpAgent({
+      modelId: "gpt-4o",
+      workspacePath: "/tmp/test-workspace",
+      mcpServers: [],
+    });
+
+    expect(createCodingAgent).toHaveBeenCalledWith(
+      "gpt-4o",
+      "/tmp/test-workspace",
+      {
+        mcpServers: [],
+      },
+    );
+  });
 });

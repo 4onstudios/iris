@@ -104,7 +104,7 @@ const resolveMcpServers = (
   cliMcpServersRaw?: string,
   cliMcpServersFileRaw?: string,
 ): McpServerConfig[] => {
-  if (Array.isArray(optionsMcpServers) && optionsMcpServers.length > 0) {
+  if (optionsMcpServers !== undefined) {
     return optionsMcpServers;
   }
 
