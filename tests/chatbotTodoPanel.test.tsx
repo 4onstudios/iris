@@ -171,6 +171,7 @@ jest.mock("../src/library/localRuntime", () => ({
 jest.mock("../src/library/mcpSettings", () => ({
   __esModule: true,
   getEnabledMcpServersFromStorage: () => [],
+  getStoredMcpServersForApi: () => undefined,
 }));
 
 jest.mock("../src/library/diff/closeDiffTabUndo", () => ({

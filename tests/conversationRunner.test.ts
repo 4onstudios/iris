@@ -10,6 +10,7 @@ jest.mock("../src/library/agentApi", () => ({
 
 jest.mock("../src/library/mcpSettings", () => ({
   getEnabledMcpServersFromStorage: jest.fn(() => []),
+  getStoredMcpServersForApi: jest.fn(() => undefined),
 }));
 
 jest.mock("../src/library/terminalAutoApproveSettings", () => ({
