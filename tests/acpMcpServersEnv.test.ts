@@ -27,19 +27,23 @@ jest.mock("../src/agent/acpRuntime", () => ({
   assertAcpRuntimeIsConfigured: jest.fn(),
 }));
 
-import { runIrisAcpAgent } from "../src/agent/acp";
+import fs from "node:fs";
+import { runIrisAcpAgent, main } from "../src/agent/acp";
 import { createCodingAgent } from "../src/agent/index";
 
 describe("ACP Agent MCP Server Resolution", () => {
   const originalEnv = process.env;
+  const originalArgv = process.argv;
 
   beforeEach(() => {
     jest.clearAllMocks();
     process.env = { ...originalEnv };
+    process.argv = [...originalArgv];
   });
 
   afterAll(() => {
     process.env = originalEnv;
+    process.argv = originalArgv;
   });
 
   it("loads MCP servers from IRIS_MCP_SERVERS env var when options.mcpServers is omitted", async () => {
@@ -128,5 +132,145 @@ describe("ACP Agent MCP Server Resolution", () => {
         mcpServers: [],
       },
     );
+  });
+
+  it("parses --mcp-servers CLI flag in main() and passes parsed servers", async () => {
+    process.argv = [
+      "node",
+      "acp.js",
+      "--mcp-servers=[{\"name\":\"cli-mcp\",\"command\":\"python\"}]",
+      "--workspace=/tmp/cli-workspace",
+      "--model=gpt-4o-mini",
+    ];
+
+    await main();
+
+    expect(createCodingAgent).toHaveBeenCalledWith(
+      "gpt-4o-mini",
+      "/tmp/cli-workspace",
+      {
+        mcpServers: [
+          {
+            id: "cli-mcp",
+            name: "cli-mcp",
+            command: "python",
+            args: [],
+            env: {},
+            enabled: true,
+          },
+        ],
+      },
+    );
+  });
+
+  it("parses --mcp-servers-file CLI flag in main() and loads servers from file", async () => {
+    const fileContent = JSON.stringify([
+      { name: "file-cli-mcp", command: "ruby" },
+    ]);
+    const spyRead = jest.spyOn(fs, "readFileSync").mockReturnValue(fileContent);
+
+    process.argv = [
+      "node",
+      "acp.js",
+      "--mcp-servers-file=/path/to/servers.json",
+      "--workspace=/tmp/file-workspace",
+    ];
+
+    await main();
+
+    expect(spyRead).toHaveBeenCalledWith("/path/to/servers.json", "utf8");
+    expect(createCodingAgent).toHaveBeenCalledWith(
+      "gpt-4o",
+      "/tmp/file-workspace",
+      {
+        mcpServers: [
+          {
+            id: "file-cli-mcp",
+            name: "file-cli-mcp",
+            command: "ruby",
+            args: [],
+            env: {},
+            enabled: true,
+          },
+        ],
+      },
+    );
+
+    spyRead.mockRestore();
+  });
+
+  it("prioritizes --mcp-servers-file over environment variables", async () => {
+    const fileContent = JSON.stringify([
+      { name: "file-mcp", command: "ruby" },
+    ]);
+    const spyRead = jest.spyOn(fs, "readFileSync").mockReturnValue(fileContent);
+
+    process.env.IRIS_MCP_SERVERS = JSON.stringify([
+      { name: "env-mcp", command: "node" },
+    ]);
+
+    process.argv = [
+      "node",
+      "acp.js",
+      "--mcp-servers-file=/path/to/servers.json",
+      "--workspace=/tmp/precedence-workspace",
+    ];
+
+    await main();
+
+    expect(createCodingAgent).toHaveBeenCalledWith(
+      "gpt-4o",
+      "/tmp/precedence-workspace",
+      {
+        mcpServers: [
+          {
+            id: "file-mcp",
+            name: "file-mcp",
+            command: "ruby",
+            args: [],
+            env: {},
+            enabled: true,
+          },
+        ],
+      },
+    );
+
+    spyRead.mockRestore();
+  });
+
+  it("prioritizes --mcp-servers over --mcp-servers-file in CLI args", async () => {
+    const fileContent = JSON.stringify([
+      { name: "file-mcp", command: "ruby" },
+    ]);
+    const spyRead = jest.spyOn(fs, "readFileSync").mockReturnValue(fileContent);
+
+    process.argv = [
+      "node",
+      "acp.js",
+      "--mcp-servers=[{\"name\":\"inline-cli-mcp\",\"command\":\"go\"}]",
+      "--mcp-servers-file=/path/to/servers.json",
+      "--workspace=/tmp/cli-precedence-workspace",
+    ];
+
+    await main();
+
+    expect(createCodingAgent).toHaveBeenCalledWith(
+      "gpt-4o",
+      "/tmp/cli-precedence-workspace",
+      {
+        mcpServers: [
+          {
+            id: "inline-cli-mcp",
+            name: "inline-cli-mcp",
+            command: "go",
+            args: [],
+            env: {},
+            enabled: true,
+          },
+        ],
+      },
+    );
+
+    spyRead.mockRestore();
   });
 });
