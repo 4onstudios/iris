@@ -218,6 +218,8 @@ const parseArgValue = (argv: string[], name: string): string | undefined => {
 };
 
 export const main = async (): Promise<void> => {
+  redirectConsoleToStderr();
+
   const argv = process.argv.slice(2);
   const mcpServersArg = parseArgValue(argv, "mcp-servers");
   const mcpServersFileArg = parseArgValue(argv, "mcp-servers-file");
