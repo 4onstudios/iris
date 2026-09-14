@@ -295,8 +295,12 @@ export const saveOpenTabs = (
   const tabsKey = (isTauri() && windowId) ? `openTabs_${windowId}` : "openTabs";
   const activeKey = (isTauri() && windowId) ? `activeTab_${windowId}` : "activeTab";
 
-  localStorage.setItem(tabsKey, JSON.stringify(tabsToSave));
-  localStorage.setItem(activeKey, activeTab);
+  try {
+    localStorage.setItem(tabsKey, JSON.stringify(tabsToSave));
+    localStorage.setItem(activeKey, activeTab);
+  } catch (err) {
+    console.error("Error saving open tabs to localStorage:", err);
+  }
 };
 
 // Load open tabs from localStorage
