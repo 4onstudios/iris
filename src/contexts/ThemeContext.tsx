@@ -42,7 +42,11 @@ export const ThemeProvider = ({ children }) => {
     root.style.cssText = getCSSVariables(mode);
 
     // Save preference
-    localStorage.setItem("iris-theme-mode", mode);
+    try {
+      localStorage.setItem("iris-theme-mode", mode);
+    } catch (err) {
+      console.error("Error saving theme mode to localStorage:", err);
+    }
   }, [mode]);
 
   const toggleTheme = () => {

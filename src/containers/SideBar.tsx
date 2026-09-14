@@ -101,10 +101,14 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(
-      "sidebarState",
-      JSON.stringify({ expanded: isExpanded, tab: activeTab })
-    );
+    try {
+      localStorage.setItem(
+        "sidebarState",
+        JSON.stringify({ expanded: isExpanded, tab: activeTab })
+      );
+    } catch (err) {
+      console.error("Error saving sidebar state to localStorage:", err);
+    }
   }, [isExpanded, activeTab]);
 
   useEffect(() => {

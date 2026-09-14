@@ -95,6 +95,44 @@ describe("chatSessionStore timeline persistence", () => {
     expect(bootstrapped.timelineState).toBeDefined();
   });
 
+  it("createSession completes even when localStorage.setItem throws QuotaExceededError", async () => {
+    const store = createChatSessionStore({ disableRemoteSync: true });
+
+    const setItemSpy = jest
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      });
+
+    try {
+      const created = await store.createSession();
+      expect(created.activeSessionId).toBeTruthy();
+      expect(created.sessions).toHaveLength(1);
+      expect(created.sessions[0].id).toBe(created.activeSessionId);
+      expect(created.messages).toEqual([]);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
+  it("bootstrap completes even when localStorage.setItem throws QuotaExceededError", async () => {
+    const store = createChatSessionStore({ disableRemoteSync: true });
+
+    const setItemSpy = jest
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      });
+
+    try {
+      const bootstrapped = await store.bootstrap();
+      expect(bootstrapped.activeSessionId).toBeTruthy();
+      expect(bootstrapped.messages).toEqual([]);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
   it("clears both workspace and global chat session storage when called without a scope", () => {
     const workspaceSessionId = "workspace-session";
     const globalSessionId = "global-session";

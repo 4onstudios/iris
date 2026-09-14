@@ -829,7 +829,11 @@ const App = (props: any) => {
   }, [contextWorkspaceRoot]);
 
   useEffect(() => {
-    window.localStorage.setItem(APP_ZOOM_STORAGE_KEYS.global, String(uiZoom));
+    try {
+      window.localStorage.setItem(APP_ZOOM_STORAGE_KEYS.global, String(uiZoom));
+    } catch (err) {
+      console.error("Error saving zoom level to localStorage:", err);
+    }
     markZoomTransitionActive();
     document.documentElement.style.setProperty(
       "--app-ui-zoom",
@@ -842,7 +846,11 @@ const App = (props: any) => {
   }, [editorZoom, uiZoom]);
 
   useEffect(() => {
-    window.localStorage.setItem("iris.layoutArrangement", layoutArrangement);
+    try {
+      window.localStorage.setItem("iris.layoutArrangement", layoutArrangement);
+    } catch (err) {
+      console.error("Error saving layout arrangement to localStorage:", err);
+    }
   }, [layoutArrangement]);
 
   // Save window state (zoom, UI settings) for restoration on next app launch (desktop only)

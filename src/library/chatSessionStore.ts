@@ -312,7 +312,11 @@ const writeActiveSessionId = (sessionId: string, storageScope: ChatSessionStorag
     return;
   }
 
-  window.localStorage.setItem(getStorageKeyForScope(CHAT_SESSION_ACTIVE_KEY, storageScope), sessionId);
+  try {
+    window.localStorage.setItem(getStorageKeyForScope(CHAT_SESSION_ACTIVE_KEY, storageScope), sessionId);
+  } catch {
+    // Best-effort local persistence; errors are handled by caller logging.
+  }
 };
 
 const readActiveSessionId = (storageScope: ChatSessionStorageScope) => {

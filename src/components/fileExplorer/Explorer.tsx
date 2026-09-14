@@ -277,7 +277,11 @@ const Explorer = () => {
         return prev;
       }
 
-      localStorage.setItem("expandedFolders", JSON.stringify([...next]));
+      try {
+        localStorage.setItem("expandedFolders", JSON.stringify([...next]));
+      } catch (err) {
+        console.error("Error saving expanded folders to localStorage:", err);
+      }
       return next;
     });
   }, [fileStructure]);
@@ -850,7 +854,11 @@ const Explorer = () => {
       newExpanded.delete(path);
       setExpandedFolders(newExpanded);
       // Save to localStorage
-      localStorage.setItem("expandedFolders", JSON.stringify([...newExpanded]));
+      try {
+        localStorage.setItem("expandedFolders", JSON.stringify([...newExpanded]));
+      } catch (err) {
+        console.error("Error saving expanded folders to localStorage:", err);
+      }
       console.groupEnd();
       return;
     }
@@ -859,7 +867,11 @@ const Explorer = () => {
     newExpanded.add(path);
     setExpandedFolders(newExpanded);
     // Save to localStorage
-    localStorage.setItem("expandedFolders", JSON.stringify([...newExpanded]));
+    try {
+      localStorage.setItem("expandedFolders", JSON.stringify([...newExpanded]));
+    } catch (err) {
+      console.error("Error saving expanded folders to localStorage:", err);
+    }
 
     // Find folder
     const findFolder = (
