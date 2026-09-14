@@ -83,7 +83,11 @@ const ResizablePanel = ({
   // Save width to localStorage when it changes
   useEffect(() => {
     if (storageKey) {
-      localStorage.setItem(`panel-width-${storageKey}`, width.toString());
+      try {
+        localStorage.setItem(`panel-width-${storageKey}`, width.toString());
+      } catch (err) {
+        console.error("Error saving panel width to localStorage:", err);
+      }
     }
   }, [width, storageKey]);
 
