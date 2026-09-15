@@ -2245,7 +2245,10 @@ const Explorer = () => {
   }, [fileStructure, isTauriApp, loadFolderChildren]);
 
   useEffect(() => {
-    const unsubscribe = eventBus.subscribe(Events.WORKSPACE_FILES_CHANGED, (payload) => {
+    const scheduleWorkspaceRefresh = (
+      payload: unknown,
+      fallbackTool: string | null = null,
+    ) => {
       if (!fileStructure && !directoryPath && !directoryHandle) {
         return;
       }
@@ -2254,7 +2257,8 @@ const Explorer = () => {
         ? (payload as { path?: unknown; tool?: unknown })
         : undefined;
       const changedPath = details?.path;
-      const changedTool = typeof details?.tool === "string" ? details.tool : null;
+      const changedTool =
+        typeof details?.tool === "string" ? details.tool : fallbackTool;
 
       if (
         typeof changedPath === "string" &&
@@ -2297,10 +2301,20 @@ const Explorer = () => {
           }
         })();
       }, 300);
-    });
+    };
+
+    const unsubscribeWorkspaceChanges = eventBus.subscribe(
+      Events.WORKSPACE_FILES_CHANGED,
+      (payload) => scheduleWorkspaceRefresh(payload),
+    );
+    const unsubscribeFileSaves = eventBus.subscribe(
+      Events.FILE_SAVE,
+      (payload) => scheduleWorkspaceRefresh(payload, "saveFile"),
+    );
 
     return () => {
-      unsubscribe();
+      unsubscribeWorkspaceChanges();
+      unsubscribeFileSaves();
       if (workspaceRefreshDebounceRef.current) {
         window.clearTimeout(workspaceRefreshDebounceRef.current);
         workspaceRefreshDebounceRef.current = null;

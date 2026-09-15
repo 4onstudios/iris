@@ -119,6 +119,7 @@ jest.mock("../src/library/eventBus", () => ({
     emit: (...args: unknown[]) => mockEventBusEmit(...args),
   },
   Events: {
+    FILE_SAVE: "FILE_SAVE",
     FILE_SELECT: "FILE_SELECT",
     OPEN_FILE_BY_PATH: "OPEN_FILE_BY_PATH",
     OPEN_WORKSPACE_DIALOG: "OPEN_WORKSPACE_DIALOG",
@@ -395,6 +396,55 @@ describe("FileExplorer refresh bootstrap", () => {
     ).toHaveLength(1);
     expect(container.textContent).toContain("hello.ts");
     consoleErrorSpy.mockRestore();
+  });
+
+  it("refreshes the affected branch when a saved-file signal is emitted", async () => {
+    mockIsTauri.mockReturnValue(true);
+    mockDialogOpen.mockResolvedValue("/workspace");
+    const fileSaveHandlers: Array<(payload?: unknown) => void> = [];
+    mockEventBusSubscribe.mockImplementation((eventName: unknown, handler: unknown) => {
+      if (eventName === "FILE_SAVE") {
+        fileSaveHandlers.push(handler as (payload?: unknown) => void);
+      }
+      return jest.fn();
+    });
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(
+          FileContext.Provider,
+          {
+            value: {
+              openFile: jest.fn(),
+              closeAllTabs: jest.fn(),
+            },
+          },
+          React.createElement(FileExplorer),
+        ),
+        container,
+      );
+    });
+
+    const openFolderButton = container.querySelector(
+      ".open-folder-btn",
+    ) as HTMLButtonElement | null;
+    await act(async () => {
+      openFolderButton?.click();
+    });
+    await flushPromises();
+
+    mockInvoke.mockClear();
+    await act(async () => {
+      for (const handler of fileSaveHandlers) {
+        handler({ path: "/workspace/hello.ts" });
+      }
+      jest.advanceTimersByTime(300);
+    });
+    await flushPromises();
+
+    expect(mockInvoke).toHaveBeenCalledWith("list_workspace_dir", {
+      path: "/workspace",
+    });
   });
 
   it("registers and cleans up native menu listeners while Explorer is unmounted", async () => {
