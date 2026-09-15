@@ -198,6 +198,38 @@ export const findFolderByPath = (
   return visit(fileStructure);
 };
 
+/**
+ * Collects every folder whose children are already loaded within the given
+ * subtree, ordered parents-first. Lazy folders are skipped so a refresh never
+ * forces work the user has not expanded.
+ */
+export const collectLoadedFolderPaths = (
+  fileStructure: ExplorerNode | null,
+  rootPath: string,
+): string[] => {
+  const root = findFolderByPath(fileStructure, rootPath);
+  if (!root) {
+    return [];
+  }
+
+  const paths: string[] = [];
+
+  const visit = (node: ExplorerNode) => {
+    if (node.type !== "folder" || node._needsLoad === true) {
+      return;
+    }
+
+    paths.push(node.path);
+
+    for (const child of node.children || []) {
+      visit(child);
+    }
+  };
+
+  visit(root);
+  return paths;
+};
+
 export const reconcileFolderChildren = (
   existingChildren: ExplorerNode[],
   refreshedChildren: ExplorerNode[],

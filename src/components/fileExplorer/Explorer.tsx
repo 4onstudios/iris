@@ -67,7 +67,10 @@ import {
   type ExplorerNode,
   type OpenFileOptions,
   loadExpandedFoldersFromStorage,
+  collectLoadedFolderPaths,
+  findClosestKnownFolderPath,
   findFolderByPath,
+  getParentDirectoryPath,
   getDirectoryHandleForWorkspacePath,
   getOrCreateDirectoryHandle,
   getWorkspaceChildPath,
@@ -2244,6 +2247,67 @@ const Explorer = () => {
     return "updated";
   }, [fileStructure, isTauriApp, loadFolderChildren]);
 
+  /**
+   * Re-reads every already-loaded folder under `rootPath` and reconciles the
+   * results in a single state update. Unlike a full rebuild this keeps lazy
+   * folders lazy and preserves expanded descendants, while still dropping
+   * entries that disappeared on disk (e.g. deleted from the terminal).
+   */
+  const refreshLoadedSubtree = useCallback(async (
+    rootPath: string,
+  ): Promise<FolderRefreshResult> => {
+    const folderPaths = collectLoadedFolderPaths(fileStructure, rootPath);
+    if (folderPaths.length === 0) {
+      return "missing";
+    }
+
+    const loaded = await Promise.all(
+      folderPaths.map(async (folderPath) => ({
+        folderPath,
+        result: await loadFolderChildren(folderPath),
+      })),
+    );
+
+    const updates: Array<{ folderPath: string; children: ExplorerNode[] }> = [];
+    for (const entry of loaded) {
+      const { folderPath, result } = entry;
+      if (result.ok === false) {
+        // The subtree root must be readable; descendant failures are expected
+        // when that descendant is exactly what was just removed, and refreshing
+        // its parent already prunes it.
+        if (folderPath === folderPaths[0]) {
+          console.error(`Failed to refresh folder "${folderPath}":`, result.error);
+          return "failed";
+        }
+        continue;
+      }
+
+      updates.push({ folderPath, children: result.children });
+    }
+
+    setFileStructure((prev) => {
+      if (!prev) {
+        return prev;
+      }
+
+      let next = prev;
+      for (const { folderPath, children } of updates) {
+        next = updateFolderChildren(next, folderPath, children);
+      }
+
+      if (next !== prev) {
+        window.workspaceStructure = next;
+        if (isTauriApp) {
+          window.tauriWorkspaceStructure = next;
+        }
+      }
+
+      return next;
+    });
+
+    return "updated";
+  }, [fileStructure, isTauriApp, loadFolderChildren]);
+
   useEffect(() => {
     const scheduleWorkspaceRefresh = (
       payload: unknown,
@@ -2254,11 +2318,14 @@ const Explorer = () => {
       }
 
       const details = payload && typeof payload === "object"
-        ? (payload as { path?: unknown; tool?: unknown })
+        ? (payload as { path?: unknown; tool?: unknown; recursive?: unknown })
         : undefined;
       const changedPath = details?.path;
       const changedTool =
         typeof details?.tool === "string" ? details.tool : fallbackTool;
+      // Signals from sources that cannot name the affected file (e.g. an
+      // arbitrary terminal command) only identify a directory to re-scan.
+      const isRecursive = details?.recursive === true;
 
       if (
         typeof changedPath === "string" &&
@@ -2278,6 +2345,30 @@ const Explorer = () => {
         void (async () => {
           if (typeof changedPath !== "string" || changedPath.trim().length === 0) {
             await refreshFileStructure();
+            return;
+          }
+
+          if (isRecursive) {
+            const subtreeRoot =
+              findClosestKnownFolderPath(
+                resolvePathWithinWorkspace({
+                  targetPath: changedPath,
+                  directoryPath,
+                  fileStructurePath: fileStructure?.path,
+                  desktopWorkspacePath: getDesktopWorkspacePath(),
+                }),
+                fileStructure,
+              ) || fileStructure?.path;
+
+            if (!subtreeRoot) {
+              await refreshFileStructure();
+              return;
+            }
+
+            const subtreeResult = await refreshLoadedSubtree(subtreeRoot);
+            if (subtreeResult === "missing") {
+              await refreshFileStructure();
+            }
             return;
           }
 
@@ -2326,6 +2417,7 @@ const Explorer = () => {
     fileStructure,
     refreshFileStructure,
     refreshFolderBranch,
+    refreshLoadedSubtree,
   ]);
 
   useEffect(() => {
@@ -2461,7 +2553,19 @@ const Explorer = () => {
     if (isTauriApp) {
       const { remove } = await tauriImport("@tauri-apps/plugin-fs");
       await remove(filePath, { recursive: isFolder });
-      await refreshFileStructure();
+
+      // Refresh only the parent branch so sibling folders keep the descendants
+      // the user already expanded.
+      const parentPath = getParentDirectoryPath(
+        filePath,
+        directoryPath || fileStructure?.path || null,
+      );
+      const refreshResult = parentPath
+        ? await refreshFolderBranch(parentPath)
+        : "missing";
+      if (refreshResult === "missing") {
+        await refreshFileStructure();
+      }
     } else {
       alert("Deletion is only supported in the desktop application.");
       return;

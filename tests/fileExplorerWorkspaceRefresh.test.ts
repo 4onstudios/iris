@@ -1,4 +1,5 @@
 import {
+  collectLoadedFolderPaths,
   findFolderByPath,
   getDirectoryHandleForWorkspacePath,
   getOrCreateDirectoryHandle,
@@ -260,5 +261,61 @@ describe("file explorer workspace refresh", () => {
     ]);
 
     expect(updated.children?.[0]._needsLoad).toBe(true);
+  });
+
+  describe("collectLoadedFolderPaths", () => {
+    const tree: ExplorerNode = {
+      name: "workspace",
+      path: "/workspace",
+      type: "folder",
+      children: [
+        loadedFolder,
+        {
+          name: "dist",
+          path: "/workspace/dist",
+          type: "folder",
+          children: [],
+          _needsLoad: true,
+        },
+        { name: "README.md", path: "/workspace/README.md", type: "file" },
+      ],
+      _needsLoad: false,
+    };
+
+    it("returns loaded folders parents-first and skips lazy branches", () => {
+      expect(collectLoadedFolderPaths(tree, "/workspace")).toEqual([
+        "/workspace",
+        "/workspace/src",
+        "/workspace/src/components",
+      ]);
+    });
+
+    it("scopes collection to the requested subtree", () => {
+      expect(collectLoadedFolderPaths(tree, "/workspace/src")).toEqual([
+        "/workspace/src",
+        "/workspace/src/components",
+      ]);
+    });
+
+    it("returns nothing when the subtree root is unknown", () => {
+      expect(collectLoadedFolderPaths(tree, "/workspace/missing")).toEqual([]);
+    });
+  });
+
+  it("drops a deleted nested file while preserving sibling loaded state", () => {
+    const tree: ExplorerNode = {
+      name: "workspace",
+      path: "/workspace",
+      type: "folder",
+      children: [loadedFolder],
+      _needsLoad: false,
+    };
+
+    // Simulate `rm /workspace/src/components/App.tsx` from the terminal.
+    const refreshed = updateFolderChildren(tree, "/workspace/src/components", []);
+    const components = findFolderByPath(refreshed, "/workspace/src/components");
+
+    expect(components?.children).toEqual([]);
+    expect(findFolderByPath(refreshed, "/workspace/src")).toBeTruthy();
   });
 });
