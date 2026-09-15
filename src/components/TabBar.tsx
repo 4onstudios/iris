@@ -89,6 +89,9 @@ const TabBar = ({
   } | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const activeTabIndex = activeTab
+    ? openTabs.findIndex((tab) => tab.path === activeTab)
+    : -1;
 
   // Whenever the active tab changes (e.g. a file is selected in the file
   // explorer that already has an open tab), scroll that tab into view so
@@ -106,7 +109,7 @@ const TabBar = ({
         inline: "nearest",
       });
     }
-  }, [activeTab]);
+  }, [activeTab, activeTabIndex]);
 
   useLayoutEffect(() => {
     if (!contextMenu) {

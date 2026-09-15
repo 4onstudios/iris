@@ -317,7 +317,7 @@ describe("FileExplorer refresh bootstrap", () => {
     expect(container.textContent).toContain("hello.ts");
   });
 
-  it("falls back to a full refresh without clearing children when a branch refresh fails", async () => {
+  it("preserves the current tree when a branch refresh fails", async () => {
     mockIsTauri.mockReturnValue(true);
     mockDialogOpen.mockResolvedValue("/workspace");
     const workspaceChangedHandlerRef: {
@@ -392,7 +392,7 @@ describe("FileExplorer refresh bootstrap", () => {
     });
     expect(
       mockInvoke.mock.calls.filter(([command]) => command === "list_workspace_tree"),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
     expect(container.textContent).toContain("hello.ts");
     consoleErrorSpy.mockRestore();
   });

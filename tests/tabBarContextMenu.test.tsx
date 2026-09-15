@@ -116,6 +116,47 @@ describe("TabBar context menu", () => {
     };
   };
 
+  it("scrolls a restored active tab after it is added to the tab list", async () => {
+    const scrollIntoView = jest.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: scrollIntoView,
+    });
+
+    try {
+      await act(async () => {
+        root.render(
+          <TabBar
+            openTabs={[]}
+            activeTab="restored.ts"
+            onTabClick={jest.fn()}
+            onTabClose={jest.fn()}
+          />,
+        );
+      });
+      expect(scrollIntoView).not.toHaveBeenCalled();
+
+      await act(async () => {
+        root.render(
+          <TabBar
+            openTabs={[{ path: "restored.ts", name: "restored.ts" }]}
+            activeTab="restored.ts"
+            onTabClick={jest.fn()}
+            onTabClose={jest.fn()}
+          />,
+        );
+      });
+
+      expect(scrollIntoView).toHaveBeenCalledWith({
+        behavior: "smooth",
+        block: "nearest",
+        inline: "nearest",
+      });
+    } finally {
+      delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+    }
+  });
+
   it("opens on right-click and closes on outside click or Escape", async () => {
     await renderTabBar([
       { path: "README.md", name: "README.md" },

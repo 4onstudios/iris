@@ -2130,6 +2130,7 @@ const Explorer = () => {
   type FolderLoadResult =
     | { ok: true; children: ExplorerNode[] }
     | { ok: false; error: unknown };
+  type FolderRefreshResult = "updated" | "missing" | "failed";
 
   const loadFolderChildren = useCallback(async (
     folderPath: string,
@@ -2208,15 +2209,15 @@ const Explorer = () => {
   const refreshFolderBranch = useCallback(async (
     folderPath: string,
     newlyCreatedEmptyChildPath?: string,
-  ): Promise<boolean> => {
+  ): Promise<FolderRefreshResult> => {
     if (!findFolderByPath(fileStructure, folderPath)) {
-      return false;
+      return "missing";
     }
 
     const result = await loadFolderChildren(folderPath);
     if (result.ok === false) {
       console.error(`Failed to refresh folder "${folderPath}":`, result.error);
-      return false;
+      return "failed";
     }
 
     setFileStructure((prev) => {
@@ -2240,7 +2241,7 @@ const Explorer = () => {
       return updated;
     });
 
-    return true;
+    return "updated";
   }, [fileStructure, isTauriApp, loadFolderChildren]);
 
   useEffect(() => {
@@ -2290,8 +2291,8 @@ const Explorer = () => {
             return;
           }
 
-          const updated = await refreshFolderBranch(refreshPath);
-          if (!updated) {
+          const refreshResult = await refreshFolderBranch(refreshPath);
+          if (refreshResult === "missing") {
             await refreshFileStructure();
           }
         })();
@@ -2354,8 +2355,8 @@ const Explorer = () => {
     // Refresh only the parent folder's branch so newly created files show up
     // immediately without collapsing/resetting sibling folders that were
     // lazily loaded beyond the initial tree depth.
-    const updated = await refreshFolderBranch(newFileParentPath);
-    if (!updated) {
+    const refreshResult = await refreshFolderBranch(newFileParentPath);
+    if (refreshResult === "missing") {
       await refreshFileStructure();
     }
   };
@@ -2406,16 +2407,16 @@ const Explorer = () => {
     // Refresh only the parent folder's branch so the newly created folder
     // shows up immediately without collapsing sibling folders elsewhere in
     // the tree that were lazily loaded beyond the initial tree depth.
-    const updated = await refreshFolderBranch(
+    const refreshResult = await refreshFolderBranch(
       newFolderParentPath,
       createdEmptyFolder ? newFolderPath : undefined,
     );
-    if (!updated) {
+    if (refreshResult === "missing") {
       await refreshFileStructure();
       return;
     }
 
-    if (createdEmptyFolder) {
+    if (refreshResult === "updated" && createdEmptyFolder) {
       setExpandedFolders((prev) => {
         const next = new Set(prev);
         next.add(newFolderPath);
