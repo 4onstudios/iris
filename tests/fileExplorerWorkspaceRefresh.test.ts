@@ -148,4 +148,26 @@ describe("file explorer workspace refresh", () => {
       _needsLoad: false,
     });
   });
+
+  it("preserves lazy state when the folder already existed", () => {
+    const existingFolder: ExplorerNode = {
+      name: "existing",
+      path: "/workspace/existing",
+      type: "folder",
+      children: [],
+      _needsLoad: true,
+    };
+    const tree: ExplorerNode = {
+      name: "workspace",
+      path: "/workspace",
+      type: "folder",
+      children: [existingFolder],
+    };
+
+    const updated = updateFolderChildren(tree, "/workspace", [
+      { ...existingFolder, _needsLoad: true },
+    ]);
+
+    expect(updated.children?.[0]._needsLoad).toBe(true);
+  });
 });

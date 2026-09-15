@@ -2124,7 +2124,13 @@ const Explorer = () => {
     return unsubscribe;
   }, [refreshFileStructure]);
 
-  const loadFolderChildren = useCallback(async (folderPath: string): Promise<ExplorerNode[]> => {
+  type FolderLoadResult =
+    | { ok: true; children: ExplorerNode[] }
+    | { ok: false; error: unknown };
+
+  const loadFolderChildren = useCallback(async (
+    folderPath: string,
+  ): Promise<FolderLoadResult> => {
     if (isTauriApp) {
       try {
         const { invoke } = await tauriImport("@tauri-apps/api/tauri");
@@ -2135,85 +2141,101 @@ const Explorer = () => {
 
         const listWorkspaceDir = invoke as ListWorkspaceDirCommand;
         const dirEntries = await listWorkspaceDir("list_workspace_dir", { path: folderPath });
-        return mapRustTreeToExplorerNodes(dirEntries);
-      } catch {
-        return [];
+        return { ok: true, children: mapRustTreeToExplorerNodes(dirEntries) };
+      } catch (error) {
+        return { ok: false, error };
       }
     }
 
     if (!directoryHandle || !fileStructure?.path) {
-      return [];
+      return {
+        ok: false,
+        error: new Error("No directory handle is available for the active workspace"),
+      };
     }
 
-    const normalizedTarget = normalizePathForLookup(folderPath).replace(/\/+$/, "");
-    const normalizedRoot = normalizePathForLookup(fileStructure.path).replace(/\/+$/, "");
+    try {
+      const normalizedTarget = normalizePathForLookup(folderPath).replace(/\/+$/, "");
+      const normalizedRoot = normalizePathForLookup(fileStructure.path).replace(/\/+$/, "");
 
-    let targetHandle: FileSystemDirectoryHandle = directoryHandle;
-    const relativePath = normalizedTarget.startsWith(`${normalizedRoot}/`)
-      ? normalizedTarget.slice(normalizedRoot.length + 1)
-      : normalizedTarget === normalizedRoot
-        ? ""
-        : normalizedTarget;
+      let targetHandle: FileSystemDirectoryHandle = directoryHandle;
+      const relativePath = normalizedTarget.startsWith(`${normalizedRoot}/`)
+        ? normalizedTarget.slice(normalizedRoot.length + 1)
+        : normalizedTarget === normalizedRoot
+          ? ""
+          : normalizedTarget;
 
-    if (relativePath) {
-      const parts = relativePath.split("/").filter(Boolean);
-      for (const part of parts) {
-        targetHandle = await targetHandle.getDirectoryHandle(part);
+      if (relativePath) {
+        const parts = relativePath.split("/").filter(Boolean);
+        for (const part of parts) {
+          targetHandle = await targetHandle.getDirectoryHandle(part);
+        }
       }
+
+      const entries: ExplorerNode[] = [];
+      for await (const entry of iterateDirectoryHandles(targetHandle)) {
+        if (isDirectoryHandle(entry) && IGNORE_FOLDERS.includes(entry.name)) {
+          continue;
+        }
+
+        const childPath = normalizedTarget
+          ? `${normalizedTarget}/${entry.name}`
+          : entry.name;
+
+        if (isDirectoryHandle(entry)) {
+          entries.push({
+            name: entry.name,
+            path: childPath,
+            type: "folder",
+            children: [],
+            _needsLoad: true,
+            _handle: entry,
+          });
+        } else {
+          entries.push({
+            name: entry.name,
+            path: childPath,
+            type: "file",
+          });
+        }
+      }
+
+      entries.sort((a, b) => {
+        if (a.type === b.type) return a.name.localeCompare(b.name);
+        return a.type === "folder" ? -1 : 1;
+      });
+
+      return { ok: true, children: entries };
+    } catch (error) {
+      return { ok: false, error };
     }
-
-    const entries: ExplorerNode[] = [];
-    for await (const entry of iterateDirectoryHandles(targetHandle)) {
-      if (isDirectoryHandle(entry) && IGNORE_FOLDERS.includes(entry.name)) {
-        continue;
-      }
-
-      const childPath = normalizedTarget
-        ? `${normalizedTarget}/${entry.name}`
-        : entry.name;
-
-      if (isDirectoryHandle(entry)) {
-        entries.push({
-          name: entry.name,
-          path: childPath,
-          type: "folder",
-          children: [],
-          _needsLoad: true,
-          _handle: entry,
-        });
-      } else {
-        entries.push({
-          name: entry.name,
-          path: childPath,
-          type: "file",
-        });
-      }
-    }
-
-    entries.sort((a, b) => {
-      if (a.type === b.type) return a.name.localeCompare(b.name);
-      return a.type === "folder" ? -1 : 1;
-    });
-
-    return entries;
   }, [directoryHandle, fileStructure?.path, isTauriApp]);
 
   const refreshFolderBranch = useCallback(async (
     folderPath: string,
-    loadedChildPath?: string,
+    newlyCreatedEmptyChildPath?: string,
   ): Promise<boolean> => {
     if (!findFolderByPath(fileStructure, folderPath)) {
       return false;
     }
 
-    const children = await loadFolderChildren(folderPath);
+    const result = await loadFolderChildren(folderPath);
+    if (result.ok === false) {
+      console.error(`Failed to refresh folder "${folderPath}":`, result.error);
+      return false;
+    }
 
     setFileStructure((prev) => {
       if (!prev) {
         return prev;
       }
 
-      const updated = updateFolderChildren(prev, folderPath, children, loadedChildPath);
+      const updated = updateFolderChildren(
+        prev,
+        folderPath,
+        result.children,
+        newlyCreatedEmptyChildPath,
+      );
       if (updated !== prev) {
         window.workspaceStructure = updated;
         if (isTauriApp) {
@@ -2351,6 +2373,7 @@ const Explorer = () => {
     if (!newFolderName.trim() || !newFolderParentPath) return;
 
     const newFolderPath = `${newFolderParentPath}/${newFolderName.trim()}`;
+    const folderAlreadyExists = Boolean(findFolderByPath(fileStructure, newFolderPath));
 
     if (isTauriApp) {
       const { mkdir } = await tauriImport("@tauri-apps/plugin-fs");
@@ -2368,7 +2391,10 @@ const Explorer = () => {
     // Refresh only the parent folder's branch so the newly created folder
     // shows up immediately without collapsing sibling folders elsewhere in
     // the tree that were lazily loaded beyond the initial tree depth.
-    const updated = await refreshFolderBranch(newFolderParentPath, newFolderPath);
+    const updated = await refreshFolderBranch(
+      newFolderParentPath,
+      folderAlreadyExists ? undefined : newFolderPath,
+    );
     if (!updated) {
       await refreshFileStructure();
       return;

@@ -166,19 +166,19 @@ export const updateFolderChildren = (
   fileStructure: ExplorerNode,
   folderPath: string,
   refreshedChildren: ExplorerNode[],
-  loadedChildPath?: string,
+  newlyCreatedEmptyChildPath?: string,
 ): ExplorerNode => {
   const normalizedFolderPath = normalizePathForLookup(folderPath).replace(/\/+$/, "");
   const normalizedNodePath = normalizePathForLookup(fileStructure.path).replace(/\/+$/, "");
 
   if (fileStructure.type === "folder" && normalizedNodePath === normalizedFolderPath) {
-    const normalizedLoadedChildPath = loadedChildPath
-      ? normalizePathForLookup(loadedChildPath).replace(/\/+$/, "")
+    const normalizedNewChildPath = newlyCreatedEmptyChildPath
+      ? normalizePathForLookup(newlyCreatedEmptyChildPath).replace(/\/+$/, "")
       : null;
-    const children = normalizedLoadedChildPath
+    const children = normalizedNewChildPath
       ? refreshedChildren.map((child) => {
           const normalizedChildPath = normalizePathForLookup(child.path).replace(/\/+$/, "");
-          if (child.type !== "folder" || normalizedChildPath !== normalizedLoadedChildPath) {
+          if (child.type !== "folder" || normalizedChildPath !== normalizedNewChildPath) {
             return child;
           }
 
@@ -207,7 +207,7 @@ export const updateFolderChildren = (
       child,
       folderPath,
       refreshedChildren,
-      loadedChildPath,
+      newlyCreatedEmptyChildPath,
     );
     changed ||= updatedChild !== child;
     return updatedChild;

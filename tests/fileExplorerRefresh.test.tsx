@@ -126,6 +126,7 @@ jest.mock("../src/library/eventBus", () => ({
     NEW_FOLDER: "NEW_FOLDER",
     CLOSE_WORKSPACE: "CLOSE_WORKSPACE",
     REFRESH_WORKSPACE: "REFRESH_WORKSPACE",
+    WORKSPACE_FILES_CHANGED: "WORKSPACE_FILES_CHANGED",
     OPEN_SEARCH_PANEL: "OPEN_SEARCH_PANEL",
     NAVIGATE_BACK: "NAVIGATE_BACK",
     NAVIGATE_FORWARD: "NAVIGATE_FORWARD",
@@ -314,6 +315,86 @@ describe("FileExplorer refresh bootstrap", () => {
     expect(persistedHandle.queryPermission).toHaveBeenCalledWith({ mode: "readwrite" });
     expect(mockUpdateWorkspace).toHaveBeenCalledWith("/workspace/project", "project");
     expect(container.textContent).toContain("hello.ts");
+  });
+
+  it("falls back to a full refresh without clearing children when a branch refresh fails", async () => {
+    mockIsTauri.mockReturnValue(true);
+    mockDialogOpen.mockResolvedValue("/workspace");
+    const workspaceChangedHandlerRef: {
+      current?: (payload?: unknown) => void;
+    } = {};
+    mockEventBusSubscribe.mockImplementation((eventName: unknown, handler: unknown) => {
+      if (eventName === "WORKSPACE_FILES_CHANGED") {
+        workspaceChangedHandlerRef.current = handler as (payload?: unknown) => void;
+      }
+      return jest.fn();
+    });
+    const consoleErrorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(
+          FileContext.Provider,
+          {
+            value: {
+              openFile: jest.fn(),
+              closeAllTabs: jest.fn(),
+            },
+          },
+          React.createElement(FileExplorer),
+        ),
+        container,
+      );
+    });
+
+    const openFolderButton = container.querySelector(
+      ".open-folder-btn",
+    ) as HTMLButtonElement | null;
+    await act(async () => {
+      openFolderButton?.click();
+    });
+    await flushPromises();
+    expect(container.textContent).toContain("hello.ts");
+
+    mockInvoke.mockImplementation((command: string, args?: Record<string, unknown>) => {
+      if (command === "list_workspace_dir") {
+        return Promise.reject(new Error("temporary read failure"));
+      }
+      if (command === "list_workspace_tree") {
+        const cwd = typeof args?.cwd === "string" ? args.cwd : "/workspace";
+        return Promise.resolve([
+          {
+            name: "hello.ts",
+            path: `${cwd}/hello.ts`,
+            isDirectory: false,
+            isFile: true,
+            hasChildren: false,
+          },
+        ]);
+      }
+      if (command === "get_git_status") {
+        return Promise.resolve({ files: [] });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    await act(async () => {
+      workspaceChangedHandlerRef.current?.({
+        path: "/workspace/new-file.ts",
+        tool: "createFile",
+      });
+      jest.advanceTimersByTime(300);
+    });
+    await flushPromises();
+
+    expect(mockInvoke).toHaveBeenCalledWith("list_workspace_dir", {
+      path: "/workspace",
+    });
+    expect(
+      mockInvoke.mock.calls.filter(([command]) => command === "list_workspace_tree"),
+    ).toHaveLength(2);
+    expect(container.textContent).toContain("hello.ts");
+    consoleErrorSpy.mockRestore();
   });
 
   it("registers and cleans up native menu listeners while Explorer is unmounted", async () => {
