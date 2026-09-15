@@ -1,0 +1,100 @@
+import {
+  findFolderByPath,
+  reconcileFolderChildren,
+  updateFolderChildren,
+} from "../src/components/fileExplorer/workspaceRefresh";
+import { type ExplorerNode } from "../src/components/fileExplorer/types";
+
+describe("file explorer workspace refresh", () => {
+  const loadedFolder: ExplorerNode = {
+    name: "src",
+    path: "/workspace/src",
+    type: "folder",
+    children: [
+      {
+        name: "components",
+        path: "/workspace/src/components",
+        type: "folder",
+        children: [
+          {
+            name: "App.tsx",
+            path: "/workspace/src/components/App.tsx",
+            type: "file",
+          },
+        ],
+        _needsLoad: false,
+      },
+    ],
+    _needsLoad: false,
+  };
+
+  it("finds a known folder independently of a React state updater", () => {
+    const tree: ExplorerNode = {
+      name: "workspace",
+      path: "/workspace",
+      type: "folder",
+      children: [loadedFolder],
+    };
+
+    expect(findFolderByPath(tree, "/workspace/src/components")).toBe(
+      loadedFolder.children?.[0],
+    );
+    expect(findFolderByPath(tree, "/workspace/missing")).toBeNull();
+  });
+
+  it("retains loaded descendant state while accepting refreshed entries", () => {
+    const refreshedChildren: ExplorerNode[] = [
+      {
+        name: "src",
+        path: "/workspace/src",
+        type: "folder",
+        children: [],
+        _needsLoad: true,
+      },
+      {
+        name: "README.md",
+        path: "/workspace/README.md",
+        type: "file",
+      },
+    ];
+
+    const reconciled = reconcileFolderChildren([loadedFolder], refreshedChildren);
+
+    expect(reconciled[0]).toEqual({
+      ...refreshedChildren[0],
+      children: loadedFolder.children,
+      _needsLoad: false,
+    });
+    expect(reconciled[1]).toBe(refreshedChildren[1]);
+  });
+
+  it("updates only the requested branch and preserves loaded descendants", () => {
+    const tree: ExplorerNode = {
+      name: "workspace",
+      path: "/workspace",
+      type: "folder",
+      children: [loadedFolder],
+    };
+    const refreshedChildren: ExplorerNode[] = [
+      {
+        name: "src",
+        path: "/workspace/src",
+        type: "folder",
+        children: [],
+        _needsLoad: true,
+      },
+      {
+        name: "new-file.ts",
+        path: "/workspace/new-file.ts",
+        type: "file",
+      },
+    ];
+
+    const updated = updateFolderChildren(tree, "/workspace", refreshedChildren);
+
+    expect(updated.children?.[0].children).toBe(loadedFolder.children);
+    expect(updated.children?.[0]._needsLoad).toBe(false);
+    expect(updated.children?.[1].path).toBe("/workspace/new-file.ts");
+    expect(updateFolderChildren(tree, "/missing", refreshedChildren)).toBe(tree);
+  });
+});

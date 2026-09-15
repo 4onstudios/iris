@@ -67,9 +67,11 @@ import {
   type ExplorerNode,
   type OpenFileOptions,
   loadExpandedFoldersFromStorage,
+  findFolderByPath,
   normalizePathForLookup,
   resolvePathWithinWorkspace,
   resolveRefreshPathForChange,
+  updateFolderChildren,
 } from "./index";
 
 const Explorer = () => {
@@ -2197,37 +2199,19 @@ const Explorer = () => {
   }, [directoryHandle, fileStructure?.path, isTauriApp]);
 
   const refreshFolderBranch = useCallback(async (folderPath: string): Promise<boolean> => {
-    const children = await loadFolderChildren(folderPath);
+    if (!findFolderByPath(fileStructure, folderPath)) {
+      return false;
+    }
 
-    let updatedAny = false;
+    const children = await loadFolderChildren(folderPath);
 
     setFileStructure((prev) => {
       if (!prev) {
         return prev;
       }
 
-      const updateNode = (node: ExplorerNode): ExplorerNode => {
-        if (node.type === "folder" && node.path === folderPath) {
-          updatedAny = true;
-          return {
-            ...node,
-            children,
-            _needsLoad: false,
-          };
-        }
-
-        if (node.children) {
-          return {
-            ...node,
-            children: node.children.map(updateNode),
-          };
-        }
-
-        return node;
-      };
-
-      const updated = updateNode(prev);
-      if (updatedAny) {
+      const updated = updateFolderChildren(prev, folderPath, children);
+      if (updated !== prev) {
         window.workspaceStructure = updated;
         if (isTauriApp) {
           window.tauriWorkspaceStructure = updated;
@@ -2237,8 +2221,8 @@ const Explorer = () => {
       return updated;
     });
 
-    return updatedAny;
-  }, [isTauriApp, loadFolderChildren]);
+    return true;
+  }, [fileStructure, isTauriApp, loadFolderChildren]);
 
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(Events.WORKSPACE_FILES_CHANGED, (payload) => {

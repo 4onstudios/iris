@@ -99,7 +99,13 @@ const TabBar = ({
     }
 
     const tabElement = tabRefs.current.get(activeTab);
-    tabElement?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+    if (typeof tabElement?.scrollIntoView === "function") {
+      tabElement.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+        inline: "nearest",
+      });
+    }
   }, [activeTab]);
 
   useLayoutEffect(() => {

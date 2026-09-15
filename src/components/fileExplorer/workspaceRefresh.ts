@@ -101,6 +101,93 @@ export const findClosestKnownFolderPath = (
   return bestMatch;
 };
 
+export const findFolderByPath = (
+  fileStructure: ExplorerNode | null,
+  folderPath: string,
+): ExplorerNode | null => {
+  if (!fileStructure) {
+    return null;
+  }
+
+  const normalizedFolderPath = normalizePathForLookup(folderPath).replace(/\/+$/, "");
+
+  const visit = (node: ExplorerNode): ExplorerNode | null => {
+    const normalizedNodePath = normalizePathForLookup(node.path).replace(/\/+$/, "");
+    if (node.type === "folder" && normalizedNodePath === normalizedFolderPath) {
+      return node;
+    }
+
+    for (const child of node.children || []) {
+      const match = visit(child);
+      if (match) {
+        return match;
+      }
+    }
+
+    return null;
+  };
+
+  return visit(fileStructure);
+};
+
+export const reconcileFolderChildren = (
+  existingChildren: ExplorerNode[],
+  refreshedChildren: ExplorerNode[],
+): ExplorerNode[] => {
+  const existingByPath = new Map(
+    existingChildren.map((child) => [
+      normalizePathForLookup(child.path).replace(/\/+$/, ""),
+      child,
+    ]),
+  );
+
+  return refreshedChildren.map((refreshedChild) => {
+    const existingChild = existingByPath.get(
+      normalizePathForLookup(refreshedChild.path).replace(/\/+$/, ""),
+    );
+
+    if (existingChild?.type !== "folder" || refreshedChild.type !== "folder") {
+      return refreshedChild;
+    }
+
+    return {
+      ...refreshedChild,
+      children: existingChild.children,
+      _needsLoad: existingChild._needsLoad,
+    };
+  });
+};
+
+export const updateFolderChildren = (
+  fileStructure: ExplorerNode,
+  folderPath: string,
+  refreshedChildren: ExplorerNode[],
+): ExplorerNode => {
+  const normalizedFolderPath = normalizePathForLookup(folderPath).replace(/\/+$/, "");
+  const normalizedNodePath = normalizePathForLookup(fileStructure.path).replace(/\/+$/, "");
+
+  if (fileStructure.type === "folder" && normalizedNodePath === normalizedFolderPath) {
+    return {
+      ...fileStructure,
+      children: reconcileFolderChildren(fileStructure.children || [], refreshedChildren),
+      _needsLoad: false,
+    };
+  }
+
+  if (!fileStructure.children) {
+    return fileStructure;
+  }
+
+  let changed = false;
+  const children = fileStructure.children.map((child) => {
+    const updatedChild = updateFolderChildren(child, folderPath, refreshedChildren);
+    changed ||= updatedChild !== child;
+    return updatedChild;
+  });
+
+  return changed ? { ...fileStructure, children } : fileStructure;
+};
+
 export const resolveRefreshPathForChange = ({
   changedPath,
   changedTool,
