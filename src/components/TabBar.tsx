@@ -88,6 +88,19 @@ const TabBar = ({
     y: number;
   } | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  const tabRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  // Whenever the active tab changes (e.g. a file is selected in the file
+  // explorer that already has an open tab), scroll that tab into view so
+  // the user is navigated to it instead of it staying hidden off-screen.
+  useEffect(() => {
+    if (!activeTab) {
+      return;
+    }
+
+    const tabElement = tabRefs.current.get(activeTab);
+    tabElement?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+  }, [activeTab]);
 
   useLayoutEffect(() => {
     if (!contextMenu) {
@@ -170,6 +183,13 @@ const TabBar = ({
           return (
             <div
             key={tab.path}
+            ref={(el) => {
+              if (el) {
+                tabRefs.current.set(tab.path, el);
+              } else {
+                tabRefs.current.delete(tab.path);
+              }
+            }}
             className={`tab tab-base-item ${activeTab === tab.path ? "active" : ""} ${
               tab.isDiff ? "diff-tab" : ""
             }`}

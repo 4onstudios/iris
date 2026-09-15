@@ -2339,7 +2339,14 @@ const Explorer = () => {
 
     setNewFileParentPath(null);
     setNewFileName("");
-    await refreshFileStructure();
+
+    // Refresh only the parent folder's branch so newly created files show up
+    // immediately without collapsing/resetting sibling folders that were
+    // lazily loaded beyond the initial tree depth.
+    const updated = await refreshFolderBranch(newFileParentPath);
+    if (!updated) {
+      await refreshFileStructure();
+    }
   };
 
   const handleCreateNewFile = async (folderPath: string) => {
@@ -2370,7 +2377,14 @@ const Explorer = () => {
 
     setNewFolderParentPath(null);
     setNewFolderName("");
-    await refreshFileStructure();
+
+    // Refresh only the parent folder's branch so the newly created folder
+    // shows up immediately without collapsing sibling folders elsewhere in
+    // the tree that were lazily loaded beyond the initial tree depth.
+    const updated = await refreshFolderBranch(newFolderParentPath);
+    if (!updated) {
+      await refreshFileStructure();
+    }
     await toggleFolder(newFolderPath);
   };
 
