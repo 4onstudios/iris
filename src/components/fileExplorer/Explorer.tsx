@@ -2612,7 +2612,21 @@ const Explorer = () => {
     try {
       const { rename } = await tauriImport("@tauri-apps/plugin-fs");
       await rename(sourcePath, targetPath);
-      await refreshFileStructure();
+
+      // Only the branch the node left and the branch it joined changed, so
+      // refresh those instead of rebuilding the bounded-depth tree and losing
+      // every lazily loaded descendant elsewhere.
+      const sourceParentPath = getParentDirectoryPath(
+        sourcePath,
+        fileStructure?.path ?? null,
+      );
+      const results = [
+        sourceParentPath ? await refreshFolderBranch(sourceParentPath) : "missing",
+        await refreshFolderBranch(destinationFolderPath),
+      ];
+      if (results.includes("missing")) {
+        await refreshFileStructure();
+      }
     } catch (error) {
       console.error("Move failed:", error);
       alert(`Failed to move ${sourceName}`);
@@ -2635,7 +2649,19 @@ const Explorer = () => {
     if (isTauriApp) {
       const { rename } = await tauriImport("@tauri-apps/plugin-fs");
       await rename(renamingPath, newPath);
-      await refreshFileStructure();
+
+      // A rename stays inside the same folder, so refreshing that one branch is
+      // enough and keeps loaded descendants elsewhere in the tree intact.
+      const renameParentPath = getParentDirectoryPath(
+        renamingPath,
+        fileStructure?.path ?? null,
+      );
+      const refreshResult = renameParentPath
+        ? await refreshFolderBranch(renameParentPath)
+        : "missing";
+      if (refreshResult === "missing") {
+        await refreshFileStructure();
+      }
     } else {
       alert("Rename is only supported in the desktop application.");
     }

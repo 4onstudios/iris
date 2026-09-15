@@ -96,6 +96,8 @@ const TabBar = ({
   // Whenever the active tab changes (e.g. a file is selected in the file
   // explorer that already has an open tab), scroll that tab into view so
   // the user is navigated to it instead of it staying hidden off-screen.
+  // The tab list is included because restoration sets the active path before
+  // the tabs themselves render, so the first pass finds no ref to scroll.
   useEffect(() => {
     if (!activeTab) {
       return;
@@ -109,7 +111,7 @@ const TabBar = ({
         inline: "nearest",
       });
     }
-  }, [activeTab, activeTabIndex]);
+  }, [activeTab, activeTabIndex, openTabs.length]);
 
   useLayoutEffect(() => {
     if (!contextMenu) {

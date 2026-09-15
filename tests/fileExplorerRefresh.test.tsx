@@ -569,6 +569,106 @@ describe("FileExplorer refresh bootstrap", () => {
     expect(findNode(treeAfter, "/workspace/src/doomed.ts")).toBeNull();
   });
 
+  it("refreshes only the source and destination branches when moving a node", async () => {
+    mockIsTauri.mockReturnValue(true);
+    mockDialogOpen.mockResolvedValue("/workspace");
+    const renameMock = jest.fn().mockResolvedValue(undefined);
+    mockTauriImport.mockImplementation((moduleName: unknown) => {
+      if (moduleName === "@tauri-apps/plugin-fs") {
+        return Promise.resolve({ rename: renameMock });
+      }
+      if (moduleName === "@tauri-apps/api/tauri") {
+        return Promise.resolve({ invoke: mockInvoke });
+      }
+      if (moduleName === "@tauri-apps/api/os") {
+        return Promise.resolve({ platform: async () => "macos" });
+      }
+      return Promise.resolve({});
+    });
+
+    mockInvoke.mockImplementation((command: string, args?: Record<string, unknown>) => {
+      const entriesFor = (dir: string) => {
+        if (dir === "/workspace") {
+          return [
+            {
+              name: "hello.ts",
+              path: "/workspace/hello.ts",
+              isDirectory: false,
+              isFile: true,
+              hasChildren: false,
+            },
+            {
+              name: "src",
+              path: "/workspace/src",
+              isDirectory: true,
+              isFile: false,
+              hasChildren: false,
+              children: [],
+            },
+          ];
+        }
+        return [];
+      };
+
+      if (command === "list_workspace_tree") {
+        return Promise.resolve(
+          entriesFor(typeof args?.cwd === "string" ? args.cwd : "/workspace"),
+        );
+      }
+      if (command === "list_workspace_dir") {
+        return Promise.resolve(
+          entriesFor(typeof args?.path === "string" ? args.path : "/workspace"),
+        );
+      }
+      if (command === "get_git_status") {
+        return Promise.resolve({ files: [] });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(
+          FileContext.Provider,
+          {
+            value: { openFile: jest.fn(), closeAllTabs: jest.fn() },
+          },
+          React.createElement(FileExplorer),
+        ),
+        container,
+      );
+    });
+
+    const openFolderButton = container.querySelector(
+      ".open-folder-btn",
+    ) as HTMLButtonElement | null;
+    await act(async () => {
+      openFolderButton?.click();
+    });
+    await flushPromises();
+
+    mockInvoke.mockClear();
+    const onMoveItem = mockExplorerTreeRender.mock.calls.at(-1)?.[0]?.onMoveItem;
+    await act(async () => {
+      await onMoveItem?.("/workspace/hello.ts", "/workspace/src");
+    });
+    await flushPromises();
+
+    expect(renameMock).toHaveBeenCalledWith(
+      "/workspace/hello.ts",
+      "/workspace/src/hello.ts",
+    );
+    expect(mockInvoke).toHaveBeenCalledWith("list_workspace_dir", {
+      path: "/workspace",
+    });
+    expect(mockInvoke).toHaveBeenCalledWith("list_workspace_dir", {
+      path: "/workspace/src",
+    });
+    expect(
+      mockInvoke.mock.calls.filter(([command]) => command === "list_workspace_tree"),
+    ).toHaveLength(0);
+  });
+
   it("registers and cleans up native menu listeners while Explorer is unmounted", async () => {
     mockIsTauri.mockReturnValue(true);
 
