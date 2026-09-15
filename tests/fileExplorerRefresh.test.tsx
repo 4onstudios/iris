@@ -669,6 +669,151 @@ describe("FileExplorer refresh bootstrap", () => {
     ).toHaveLength(0);
   });
 
+  it("keeps loaded descendants when a nested branch read fails", async () => {
+    mockIsTauri.mockReturnValue(true);
+    mockDialogOpen.mockResolvedValue("/workspace");
+    const workspaceHandlers: Array<(payload?: unknown) => void> = [];
+    mockEventBusSubscribe.mockImplementation((eventName: unknown, handler: unknown) => {
+      if (eventName === "WORKSPACE_FILES_CHANGED") {
+        workspaceHandlers.push(handler as (payload?: unknown) => void);
+      }
+      return jest.fn();
+    });
+    const consoleErrorSpy = jest
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+
+    let failReads = false;
+    const nestedEntries = (dir: string) => {
+      if (dir === "/workspace") {
+        return [
+          {
+            name: "src",
+            path: "/workspace/src",
+            isDirectory: true,
+            isFile: false,
+            hasChildren: true,
+            children: [
+              {
+                name: "keep.ts",
+                path: "/workspace/src/keep.ts",
+                isDirectory: false,
+                isFile: true,
+                hasChildren: false,
+              },
+            ],
+          },
+        ];
+      }
+      if (dir === "/workspace/src") {
+        return [
+          {
+            name: "keep.ts",
+            path: "/workspace/src/keep.ts",
+            isDirectory: false,
+            isFile: true,
+            hasChildren: false,
+          },
+        ];
+      }
+      return [];
+    };
+
+    mockInvoke.mockImplementation((command: string, args?: Record<string, unknown>) => {
+      if (command === "list_workspace_tree") {
+        return Promise.resolve(
+          nestedEntries(typeof args?.cwd === "string" ? args.cwd : "/workspace"),
+        );
+      }
+      if (command === "list_workspace_dir") {
+        if (failReads) {
+          // Matches the backend contract: an unreadable directory rejects
+          // rather than resolving to an empty listing.
+          return Promise.reject(new Error("permission denied"));
+        }
+        return Promise.resolve(
+          nestedEntries(typeof args?.path === "string" ? args.path : "/workspace"),
+        );
+      }
+      if (command === "get_git_status") {
+        return Promise.resolve({ files: [] });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(
+          FileContext.Provider,
+          { value: { openFile: jest.fn(), closeAllTabs: jest.fn() } },
+          React.createElement(FileExplorer),
+        ),
+        container,
+      );
+    });
+
+    const openFolderButton = container.querySelector(
+      ".open-folder-btn",
+    ) as HTMLButtonElement | null;
+    await act(async () => {
+      openFolderButton?.click();
+    });
+    await flushPromises();
+
+    const findNode = (node: any, path: string): any => {
+      if (!node) return null;
+      if (node.path === path) return node;
+      for (const child of node.children || []) {
+        const match = findNode(child, path);
+        if (match) return match;
+      }
+      return null;
+    };
+
+    expect(
+      findNode(
+        mockExplorerTreeRender.mock.calls.at(-1)?.[0]?.rootNode,
+        "/workspace/src/keep.ts",
+      ),
+    ).toBeTruthy();
+
+    expect(workspaceHandlers.length).toBeGreaterThan(0);
+
+    failReads = true;
+    const treeCallsBefore = mockInvoke.mock.calls.filter(
+      ([command]) => command === "list_workspace_tree",
+    ).length;
+    const dirCallsBefore = mockInvoke.mock.calls.filter(
+      ([command]) => command === "list_workspace_dir",
+    ).length;
+
+    await act(async () => {
+      for (const handler of workspaceHandlers) {
+        handler({ path: "/workspace", tool: "terminalCommand", recursive: true });
+      }
+      jest.advanceTimersByTime(300);
+    });
+    await flushPromises();
+
+    // The refresh must have actually attempted a (failing) branch read.
+    expect(
+      mockInvoke.mock.calls.filter(([command]) => command === "list_workspace_dir")
+        .length,
+    ).toBeGreaterThan(dirCallsBefore);
+
+    // A failed read must not trigger the destructive bounded-depth rebuild.
+    expect(
+      mockInvoke.mock.calls.filter(([command]) => command === "list_workspace_tree")
+        .length,
+    ).toBe(treeCallsBefore);
+
+    // The read failed, so the tree must be left exactly as it was rather than
+    // erasing children or falling back to a bounded-depth rebuild.
+    const treeAfter = mockExplorerTreeRender.mock.calls.at(-1)?.[0]?.rootNode;
+    expect(findNode(treeAfter, "/workspace/src/keep.ts")).toBeTruthy();
+    consoleErrorSpy.mockRestore();
+  });
+
   it("registers and cleans up native menu listeners while Explorer is unmounted", async () => {
     mockIsTauri.mockReturnValue(true);
 

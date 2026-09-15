@@ -62,6 +62,7 @@ Object.defineProperty(window, "getComputedStyle", {
 import {
   getTerminalFontSize,
   getCommandTaskStatusForCompletion,
+  decideWorkspaceSignalForOutput,
   mergeCommandTask,
   parseCompletionSignalFromTerminalOutput,
   parseCwdSignalFromTerminalOutput,
@@ -243,5 +244,86 @@ describe("mergeCommandTask", () => {
     });
 
     expect(merged.exitCode).toBe(5);
+  });
+});
+
+describe("decideWorkspaceSignalForOutput", () => {
+  const COMPLETION = "\u001b]633;D;0\u0007";
+
+  const run = (
+    chunks: string[],
+    { pending = true, shellIntegrationDetected = false } = {},
+  ) => {
+    let state = {
+      completionSignalBuffer: "",
+      pending,
+      shellIntegrationDetected,
+    };
+    const actions: string[] = [];
+
+    for (const chunk of chunks) {
+      const decision = decideWorkspaceSignalForOutput({
+        completionSignalBuffer: state.completionSignalBuffer,
+        terminalOutputChunk: chunk,
+        pending: state.pending,
+        shellIntegrationDetected: state.shellIntegrationDetected,
+      });
+      actions.push(decision.action);
+      state = {
+        completionSignalBuffer: decision.completionSignalBuffer,
+        pending: decision.pending,
+        shellIntegrationDetected: decision.shellIntegrationDetected,
+      };
+    }
+
+    return { actions, state };
+  };
+
+  it("does nothing when no command is pending", () => {
+    const { actions } = run(["some passive output"], { pending: false });
+    expect(actions).toEqual(["none"]);
+  });
+
+  it("emits as soon as the shell reports completion", () => {
+    const { actions, state } = run([`touch new.ts\r\n${COMPLETION}`]);
+    expect(actions).toEqual(["emit"]);
+    expect(state.pending).toBe(false);
+  });
+
+  it("waits for completion instead of idling once shell integration is seen", () => {
+    // A quiet command such as `sleep 1; touch new.ts` produces the echo, then
+    // nothing for a long time. With integration we must not guess.
+    const { actions, state } = run([
+      "\u001b]633;A\u0007sleep 1; touch new.ts\r\n",
+      "",
+    ]);
+    expect(actions).toEqual(["none", "none"]);
+    expect(state.pending).toBe(true);
+    expect(state.shellIntegrationDetected).toBe(true);
+  });
+
+  it("emits when the quiet command finally completes", () => {
+    const { actions, state } = run([
+      "\u001b]633;A\u0007sleep 1; touch new.ts\r\n",
+      COMPLETION,
+    ]);
+    expect(actions).toEqual(["none", "emit"]);
+    expect(state.pending).toBe(false);
+  });
+
+  it("stays armed after an idle fallback so late output still refreshes", () => {
+    // Without shell integration the echo goes quiet before `touch` runs, so the
+    // fallback must remain armed to catch the later output.
+    const { actions, state } = run([
+      "sleep 1; touch new.ts\r\n",
+      "$ ",
+    ]);
+    expect(actions).toEqual(["scheduleFallback", "scheduleFallback"]);
+    expect(state.pending).toBe(true);
+  });
+
+  it("detects shell integration from any OSC 633 sequence", () => {
+    const { state } = run(["\u001b]633;P;Cwd=/workspace\u0007"]);
+    expect(state.shellIntegrationDetected).toBe(true);
   });
 });

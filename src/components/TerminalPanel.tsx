@@ -162,8 +162,11 @@ const MAX_TRACKED_COMMAND_TASKS = 200;
 const COMPLETION_SIGNAL_BUFFER_MAX_CHARS = 4096;
 const COMPLETION_SIGNAL_REGEX = /\u001b\]633;D;(-?\d+)(?:\u0007|\u001b\\)/;
 const CWD_SIGNAL_REGEX = /\u001b\]633;P;Cwd=([^\u0007]*?)(?:\u0007|\u001b\\)/;
-// How long terminal output must stay quiet after a submitted command before we
-// tell the file tree to re-scan the working directory.
+// Any OSC 633 sequence means the shell has VS Code-style integration, so we can
+// trust its command-completion signals instead of guessing from output timing.
+const SHELL_INTEGRATION_SEQUENCE_PREFIX = "\u001b]633;";
+// Fallback only, for shells without integration: how long terminal output must
+// stay quiet after a submitted command before we re-scan the working directory.
 const TERMINAL_WORKSPACE_SIGNAL_IDLE_MS = 500;
 
 type TerminalCommandTask = CommandTaskInfo;
@@ -340,6 +343,82 @@ export const getCommandTaskStatusForCompletion = (
   return "completed";
 };
 
+export type WorkspaceSignalAction = "none" | "emit" | "scheduleFallback";
+
+export type WorkspaceSignalDecision = {
+  action: WorkspaceSignalAction;
+  completionSignalBuffer: string;
+  shellIntegrationDetected: boolean;
+  pending: boolean;
+};
+
+/**
+ * Decides whether a chunk of terminal output means a submitted command has
+ * finished mutating the workspace.
+ *
+ * Output idleness alone is not command completion: `sleep 1; touch new.ts`
+ * goes quiet right after the echo, long before `touch` runs. So when the shell
+ * reports completion via OSC 633;D we use that, and only shells without
+ * integration fall back to an idle timer.
+ */
+export const decideWorkspaceSignalForOutput = ({
+  completionSignalBuffer,
+  terminalOutputChunk,
+  pending,
+  shellIntegrationDetected,
+}: {
+  completionSignalBuffer: string;
+  terminalOutputChunk: string;
+  pending: boolean;
+  shellIntegrationDetected: boolean;
+}): WorkspaceSignalDecision => {
+  const nextShellIntegrationDetected =
+    shellIntegrationDetected ||
+    terminalOutputChunk.includes(SHELL_INTEGRATION_SEQUENCE_PREFIX);
+
+  const completionResult = parseCompletionSignalFromTerminalOutput({
+    completionSignalBuffer,
+    terminalOutputChunk,
+  });
+
+  if (!pending) {
+    return {
+      action: "none",
+      completionSignalBuffer: completionResult.completionSignalBuffer,
+      shellIntegrationDetected: nextShellIntegrationDetected,
+      pending,
+    };
+  }
+
+  if (completionResult.completed) {
+    return {
+      action: "emit",
+      completionSignalBuffer: "",
+      shellIntegrationDetected: nextShellIntegrationDetected,
+      pending: false,
+    };
+  }
+
+  if (nextShellIntegrationDetected) {
+    // Wait for the authoritative completion signal instead of guessing.
+    return {
+      action: "none",
+      completionSignalBuffer: completionResult.completionSignalBuffer,
+      shellIntegrationDetected: nextShellIntegrationDetected,
+      pending,
+    };
+  }
+
+  // No shell integration: guess from idleness but stay armed, so late output
+  // from a slow command still produces another refresh.
+  return {
+    action: "scheduleFallback",
+    completionSignalBuffer: completionResult.completionSignalBuffer,
+    shellIntegrationDetected: nextShellIntegrationDetected,
+    pending: true,
+  };
+};
+
 export const mergeCommandTask = ({
   taskId,
   patch,
@@ -445,10 +524,15 @@ const TerminalPanel = forwardRef(
   const terminalCwdRef = useRef<string | null>(workingDir);
   const terminalCwdSignalBufferRef = useRef<string>("");
   const terminalCommandTasksRef = useRef<Map<string, TerminalCommandTask>>(new Map());
-  // Set when the user submits a line, cleared once the resulting output settles
-  // and the workspace-change signal has been emitted.
+  // Set when the user submits a line, cleared once the command's completion is
+  // observed (OSC 633;D) and the workspace-change signal has been emitted.
   const pendingWorkspaceSignalRef = useRef(false);
   const workspaceSignalTimerRef = useRef<number | null>(null);
+  const workspaceSignalCompletionBufferRef = useRef<string>("");
+  // Shells with VS Code shell integration emit OSC 633 sequences. Once we have
+  // seen one we can rely on real completion signals and stop guessing from
+  // output idleness.
+  const shellIntegrationDetectedRef = useRef(false);
 
   useEffect(() => {
     const handleSettingsChanged = (event: Event) => {
@@ -572,34 +656,63 @@ const TerminalPanel = forwardRef(
    * Terminal commands mutate the workspace without going through the agent
    * tool pipeline, so the file tree has no other way to learn about `rm`,
    * `mv`, `mkdir`, `git checkout`, etc. We cannot know which paths changed,
-   * so we signal the terminal's working directory for a recursive re-scan
-   * once the submitted command's output has settled.
+   * so we signal the terminal's working directory for a recursive re-scan.
    */
-  const scheduleWorkspaceChangeSignal = useCallback(() => {
-    if (!pendingWorkspaceSignalRef.current) {
+  const emitWorkspaceChangeSignal = useCallback(() => {
+    const cwd = terminalCwdRef.current || workingDirRef.current;
+    if (!cwd) {
+      return;
+    }
+
+    eventBus.emit(Events.WORKSPACE_FILES_CHANGED, {
+      path: cwd,
+      tool: "terminalCommand",
+      recursive: true,
+    });
+  }, []);
+
+  /**
+   * Decides when a submitted command has finished mutating the workspace.
+   *
+   * With shell integration we wait for the OSC 633;D completion signal, which
+   * is the only reliable indicator - a command like `sleep 1; touch new.ts` is
+   * quiet for far longer than any idle threshold.
+   *
+   * Without shell integration we fall back to output idleness, but stay armed
+   * afterwards so late output from a slow command still triggers another
+   * refresh instead of being silently dropped.
+   */
+  const handleWorkspaceSignalForOutput = useCallback((chunk: string) => {
+    const decision = decideWorkspaceSignalForOutput({
+      completionSignalBuffer: workspaceSignalCompletionBufferRef.current,
+      terminalOutputChunk: chunk,
+      pending: pendingWorkspaceSignalRef.current,
+      shellIntegrationDetected: shellIntegrationDetectedRef.current,
+    });
+
+    workspaceSignalCompletionBufferRef.current = decision.completionSignalBuffer;
+    shellIntegrationDetectedRef.current = decision.shellIntegrationDetected;
+    pendingWorkspaceSignalRef.current = decision.pending;
+
+    if (decision.action === "none") {
       return;
     }
 
     if (workspaceSignalTimerRef.current !== null) {
       window.clearTimeout(workspaceSignalTimerRef.current);
+      workspaceSignalTimerRef.current = null;
+    }
+
+    if (decision.action === "emit") {
+      emitWorkspaceChangeSignal();
+      return;
     }
 
     workspaceSignalTimerRef.current = window.setTimeout(() => {
       workspaceSignalTimerRef.current = null;
-      pendingWorkspaceSignalRef.current = false;
-
-      const cwd = terminalCwdRef.current || workingDirRef.current;
-      if (!cwd) {
-        return;
-      }
-
-      eventBus.emit(Events.WORKSPACE_FILES_CHANGED, {
-        path: cwd,
-        tool: "terminalCommand",
-        recursive: true,
-      });
+      emitWorkspaceChangeSignal();
     }, TERMINAL_WORKSPACE_SIGNAL_IDLE_MS);
-  }, []);
+  }, [emitWorkspaceChangeSignal]);
 
   useEffect(() => {
     return () => {
@@ -934,8 +1047,8 @@ const TerminalPanel = forwardRef(
         }
 
         // The command may have created/removed files; let the file tree re-scan.
-        pendingWorkspaceSignalRef.current = true;
-        scheduleWorkspaceChangeSignal();
+        // We already waited for completion here, so emit directly.
+        emitWorkspaceChangeSignal();
 
         return {
           success: true,
@@ -1029,7 +1142,7 @@ const TerminalPanel = forwardRef(
         return isReady;
       },
     }),
-    [cleanupTrackedTasks, getScopedSessionKey, isOpen, scheduleWorkspaceChangeSignal, upsertCommandTask, useRealTerminal, workingDir],
+    [cleanupTrackedTasks, emitWorkspaceChangeSignal, getScopedSessionKey, isOpen, upsertCommandTask, useRealTerminal, workingDir],
   );
 
   // Security warning modal ref for focus trapping
@@ -1160,7 +1273,7 @@ const TerminalPanel = forwardRef(
           updateTerminalCwdFromOutput(event.payload);
           appendTerminalOutputChunk(event.payload, "terminal", id ?? undefined);
           term.write(event.payload);
-          scheduleWorkspaceChangeSignal();
+          handleWorkspaceSignalForOutput(event.payload);
         });
 
         // Create onData handler for user input
@@ -1319,7 +1432,7 @@ const TerminalPanel = forwardRef(
       addOutput,
       appendTerminalOutputChunk,
       getScopedSessionKey,
-      scheduleWorkspaceChangeSignal,
+      handleWorkspaceSignalForOutput,
       updateTerminalCwdFromOutput,
     ],
   ); // workingDirRef.current is accessed directly, no need in deps
