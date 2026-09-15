@@ -68,6 +68,28 @@ describe("file explorer workspace refresh", () => {
     expect(reconciled[1]).toBe(refreshedChildren[1]);
   });
 
+  it("uses authoritative refresh state for folders that were not loaded", () => {
+    const lazyFolder: ExplorerNode = {
+      name: "src",
+      path: "/workspace/src",
+      type: "folder",
+      children: [],
+      _needsLoad: true,
+    };
+    const refreshedFolder: ExplorerNode = {
+      name: "src",
+      path: "/workspace/src",
+      type: "folder",
+      children: [],
+      _needsLoad: false,
+    };
+
+    const reconciled = reconcileFolderChildren([lazyFolder], [refreshedFolder]);
+
+    expect(reconciled[0]).toBe(refreshedFolder);
+    expect(reconciled[0]._needsLoad).toBe(false);
+  });
+
   it("updates only the requested branch and preserves loaded descendants", () => {
     const tree: ExplorerNode = {
       name: "workspace",
@@ -96,5 +118,34 @@ describe("file explorer workspace refresh", () => {
     expect(updated.children?.[0]._needsLoad).toBe(false);
     expect(updated.children?.[1].path).toBe("/workspace/new-file.ts");
     expect(updateFolderChildren(tree, "/missing", refreshedChildren)).toBe(tree);
+  });
+
+  it("marks a newly created folder as loaded during its parent refresh", () => {
+    const tree: ExplorerNode = {
+      name: "workspace",
+      path: "/workspace",
+      type: "folder",
+      children: [],
+    };
+    const newFolder: ExplorerNode = {
+      name: "new-folder",
+      path: "/workspace/new-folder",
+      type: "folder",
+      children: [],
+      _needsLoad: true,
+    };
+
+    const updated = updateFolderChildren(
+      tree,
+      "/workspace",
+      [newFolder],
+      "/workspace/new-folder",
+    );
+
+    expect(updated.children?.[0]).toEqual({
+      ...newFolder,
+      children: [],
+      _needsLoad: false,
+    });
   });
 });

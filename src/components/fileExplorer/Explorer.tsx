@@ -2198,7 +2198,10 @@ const Explorer = () => {
     return entries;
   }, [directoryHandle, fileStructure?.path, isTauriApp]);
 
-  const refreshFolderBranch = useCallback(async (folderPath: string): Promise<boolean> => {
+  const refreshFolderBranch = useCallback(async (
+    folderPath: string,
+    loadedChildPath?: string,
+  ): Promise<boolean> => {
     if (!findFolderByPath(fileStructure, folderPath)) {
       return false;
     }
@@ -2210,7 +2213,7 @@ const Explorer = () => {
         return prev;
       }
 
-      const updated = updateFolderChildren(prev, folderPath, children);
+      const updated = updateFolderChildren(prev, folderPath, children, loadedChildPath);
       if (updated !== prev) {
         window.workspaceStructure = updated;
         if (isTauriApp) {
@@ -2365,11 +2368,22 @@ const Explorer = () => {
     // Refresh only the parent folder's branch so the newly created folder
     // shows up immediately without collapsing sibling folders elsewhere in
     // the tree that were lazily loaded beyond the initial tree depth.
-    const updated = await refreshFolderBranch(newFolderParentPath);
+    const updated = await refreshFolderBranch(newFolderParentPath, newFolderPath);
     if (!updated) {
       await refreshFileStructure();
+      return;
     }
-    await toggleFolder(newFolderPath);
+
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      next.add(newFolderPath);
+      try {
+        localStorage.setItem("expandedFolders", JSON.stringify([...next]));
+      } catch (err) {
+        console.error("Error saving expanded folders to localStorage:", err);
+      }
+      return next;
+    });
   };
 
   const handleCreateNewFolder = (folderPath: string) => {

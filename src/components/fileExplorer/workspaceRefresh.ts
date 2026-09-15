@@ -146,7 +146,11 @@ export const reconcileFolderChildren = (
       normalizePathForLookup(refreshedChild.path).replace(/\/+$/, ""),
     );
 
-    if (existingChild?.type !== "folder" || refreshedChild.type !== "folder") {
+    if (
+      existingChild?.type !== "folder" ||
+      refreshedChild.type !== "folder" ||
+      existingChild._needsLoad === true
+    ) {
       return refreshedChild;
     }
 
@@ -162,14 +166,33 @@ export const updateFolderChildren = (
   fileStructure: ExplorerNode,
   folderPath: string,
   refreshedChildren: ExplorerNode[],
+  loadedChildPath?: string,
 ): ExplorerNode => {
   const normalizedFolderPath = normalizePathForLookup(folderPath).replace(/\/+$/, "");
   const normalizedNodePath = normalizePathForLookup(fileStructure.path).replace(/\/+$/, "");
 
   if (fileStructure.type === "folder" && normalizedNodePath === normalizedFolderPath) {
+    const normalizedLoadedChildPath = loadedChildPath
+      ? normalizePathForLookup(loadedChildPath).replace(/\/+$/, "")
+      : null;
+    const children = normalizedLoadedChildPath
+      ? refreshedChildren.map((child) => {
+          const normalizedChildPath = normalizePathForLookup(child.path).replace(/\/+$/, "");
+          if (child.type !== "folder" || normalizedChildPath !== normalizedLoadedChildPath) {
+            return child;
+          }
+
+          return {
+            ...child,
+            children: [],
+            _needsLoad: false,
+          };
+        })
+      : refreshedChildren;
+
     return {
       ...fileStructure,
-      children: reconcileFolderChildren(fileStructure.children || [], refreshedChildren),
+      children: reconcileFolderChildren(fileStructure.children || [], children),
       _needsLoad: false,
     };
   }
@@ -180,7 +203,12 @@ export const updateFolderChildren = (
 
   let changed = false;
   const children = fileStructure.children.map((child) => {
-    const updatedChild = updateFolderChildren(child, folderPath, refreshedChildren);
+    const updatedChild = updateFolderChildren(
+      child,
+      folderPath,
+      refreshedChildren,
+      loadedChildPath,
+    );
     changed ||= updatedChild !== child;
     return updatedChild;
   });
