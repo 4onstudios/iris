@@ -68,7 +68,9 @@ import {
   type OpenFileOptions,
   loadExpandedFoldersFromStorage,
   findFolderByPath,
+  getDirectoryHandleForWorkspacePath,
   getOrCreateDirectoryHandle,
+  getWorkspaceChildPath,
   normalizePathForLookup,
   resolvePathWithinWorkspace,
   resolveRefreshPathForChange,
@@ -2156,22 +2158,11 @@ const Explorer = () => {
     }
 
     try {
-      const normalizedTarget = normalizePathForLookup(folderPath).replace(/\/+$/, "");
-      const normalizedRoot = normalizePathForLookup(fileStructure.path).replace(/\/+$/, "");
-
-      let targetHandle: FileSystemDirectoryHandle = directoryHandle;
-      const relativePath = normalizedTarget.startsWith(`${normalizedRoot}/`)
-        ? normalizedTarget.slice(normalizedRoot.length + 1)
-        : normalizedTarget === normalizedRoot
-          ? ""
-          : normalizedTarget;
-
-      if (relativePath) {
-        const parts = relativePath.split("/").filter(Boolean);
-        for (const part of parts) {
-          targetHandle = await targetHandle.getDirectoryHandle(part);
-        }
-      }
+      const targetHandle = await getDirectoryHandleForWorkspacePath(
+        directoryHandle,
+        folderPath,
+        fileStructure.path,
+      );
 
       const entries: ExplorerNode[] = [];
       for await (const entry of iterateDirectoryHandles(targetHandle)) {
@@ -2179,9 +2170,11 @@ const Explorer = () => {
           continue;
         }
 
-        const childPath = normalizedTarget
-          ? `${normalizedTarget}/${entry.name}`
-          : entry.name;
+        const childPath = getWorkspaceChildPath(
+          folderPath,
+          fileStructure.path,
+          entry.name,
+        );
 
         if (isDirectoryHandle(entry)) {
           entries.push({
@@ -2335,16 +2328,24 @@ const Explorer = () => {
   const confirmNewFile = async () => {
     if (!newFileName.trim() || !newFileParentPath) return;
 
-    const newFilePath = `${newFileParentPath}/${newFileName.trim()}`;
+    const newFilePath = isTauriApp
+      ? `${newFileParentPath}/${newFileName.trim()}`
+      : getWorkspaceChildPath(
+          newFileParentPath,
+          fileStructure?.path || "",
+          newFileName.trim(),
+        );
 
     if (isTauriApp) {
       const { writeTextFile } = await tauriImport("@tauri-apps/plugin-fs");
       await writeTextFile(newFilePath, "");
-    } else {
-      const dirHandle = fileHandleCache[newFileParentPath];
-      if (dirHandle && !(dirHandle instanceof File) && "getFileHandle" in dirHandle) {
-        await (dirHandle as FileSystemDirectoryHandle).getFileHandle(newFileName.trim(), { create: true });
-      }
+    } else if (directoryHandle && fileStructure?.path) {
+      const parentHandle = await getDirectoryHandleForWorkspacePath(
+        directoryHandle,
+        newFileParentPath,
+        fileStructure.path,
+      );
+      await parentHandle.getFileHandle(newFileName.trim(), { create: true });
     }
 
     setNewFileParentPath(null);
@@ -2373,22 +2374,30 @@ const Explorer = () => {
   const confirmNewFolder = async () => {
     if (!newFolderName.trim() || !newFolderParentPath) return;
 
-    const newFolderPath = `${newFolderParentPath}/${newFolderName.trim()}`;
+    const newFolderPath = isTauriApp
+      ? `${newFolderParentPath}/${newFolderName.trim()}`
+      : getWorkspaceChildPath(
+          newFolderParentPath,
+          fileStructure?.path || "",
+          newFolderName.trim(),
+        );
     let createdEmptyFolder = false;
 
     if (isTauriApp) {
       const { mkdir } = await tauriImport("@tauri-apps/plugin-fs");
       await mkdir(newFolderPath);
       createdEmptyFolder = true;
-    } else {
-      const dirHandle = fileHandleCache[newFolderParentPath];
-      if (dirHandle && !(dirHandle instanceof File) && "getDirectoryHandle" in dirHandle) {
-        const result = await getOrCreateDirectoryHandle(
-          dirHandle as FileSystemDirectoryHandle,
-          newFolderName.trim(),
-        );
-        createdEmptyFolder = result.created;
-      }
+    } else if (directoryHandle && fileStructure?.path) {
+      const parentHandle = await getDirectoryHandleForWorkspacePath(
+        directoryHandle,
+        newFolderParentPath,
+        fileStructure.path,
+      );
+      const result = await getOrCreateDirectoryHandle(
+        parentHandle,
+        newFolderName.trim(),
+      );
+      createdEmptyFolder = result.created;
     }
 
     setNewFolderParentPath(null);
@@ -2406,16 +2415,18 @@ const Explorer = () => {
       return;
     }
 
-    setExpandedFolders((prev) => {
-      const next = new Set(prev);
-      next.add(newFolderPath);
-      try {
-        localStorage.setItem("expandedFolders", JSON.stringify([...next]));
-      } catch (err) {
-        console.error("Error saving expanded folders to localStorage:", err);
-      }
-      return next;
-    });
+    if (createdEmptyFolder) {
+      setExpandedFolders((prev) => {
+        const next = new Set(prev);
+        next.add(newFolderPath);
+        try {
+          localStorage.setItem("expandedFolders", JSON.stringify([...next]));
+        } catch (err) {
+          console.error("Error saving expanded folders to localStorage:", err);
+        }
+        return next;
+      });
+    }
   };
 
   const handleCreateNewFolder = (folderPath: string) => {

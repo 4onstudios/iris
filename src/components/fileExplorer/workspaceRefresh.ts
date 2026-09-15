@@ -17,6 +17,50 @@ type ResolveRefreshPathForChangeArgs = {
   fileStructure: ExplorerNode | null;
 };
 
+export const getWorkspaceRelativeFolderPath = (
+  folderPath: string,
+  rootPath: string,
+): string => {
+  const normalizedFolderPath = normalizePathForLookup(folderPath).replace(/\/+$/, "");
+  const normalizedRootPath = normalizePathForLookup(rootPath).replace(/\/+$/, "");
+
+  if (normalizedFolderPath === normalizedRootPath) {
+    return "";
+  }
+
+  if (normalizedFolderPath.startsWith(`${normalizedRootPath}/`)) {
+    return normalizedFolderPath.slice(normalizedRootPath.length + 1);
+  }
+
+  return normalizedFolderPath;
+};
+
+export const getWorkspaceChildPath = (
+  folderPath: string,
+  rootPath: string,
+  childName: string,
+): string => {
+  const relativeFolderPath = getWorkspaceRelativeFolderPath(folderPath, rootPath);
+  return relativeFolderPath
+    ? `${relativeFolderPath}/${childName}`
+    : childName;
+};
+
+export const getDirectoryHandleForWorkspacePath = async (
+  rootHandle: FileSystemDirectoryHandle,
+  folderPath: string,
+  rootPath: string,
+): Promise<FileSystemDirectoryHandle> => {
+  const relativeFolderPath = getWorkspaceRelativeFolderPath(folderPath, rootPath);
+  let currentHandle = rootHandle;
+
+  for (const part of relativeFolderPath.split("/").filter(Boolean)) {
+    currentHandle = await currentHandle.getDirectoryHandle(part);
+  }
+
+  return currentHandle;
+};
+
 export const getOrCreateDirectoryHandle = async (
   parentHandle: FileSystemDirectoryHandle,
   directoryName: string,

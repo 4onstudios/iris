@@ -1,6 +1,9 @@
 import {
   findFolderByPath,
+  getDirectoryHandleForWorkspacePath,
   getOrCreateDirectoryHandle,
+  getWorkspaceChildPath,
+  getWorkspaceRelativeFolderPath,
   reconcileFolderChildren,
   updateFolderChildren,
 } from "../src/components/fileExplorer/workspaceRefresh";
@@ -41,6 +44,44 @@ describe("file explorer workspace refresh", () => {
       loadedFolder.children?.[0],
     );
     expect(findFolderByPath(tree, "/workspace/missing")).toBeNull();
+  });
+
+  it("keeps browser workspace paths root-relative during refresh and creation", () => {
+    expect(getWorkspaceRelativeFolderPath("project", "project")).toBe("");
+    expect(getWorkspaceRelativeFolderPath("src/components", "project")).toBe(
+      "src/components",
+    );
+    expect(getWorkspaceChildPath("project", "project", "src")).toBe("src");
+    expect(getWorkspaceChildPath("src", "project", "index.ts")).toBe(
+      "src/index.ts",
+    );
+  });
+
+  it("resolves browser directory handles using root-relative paths", async () => {
+    const componentsHandle = { kind: "directory", name: "components" };
+    const srcHandle = {
+      kind: "directory",
+      name: "src",
+      getDirectoryHandle: jest.fn(async () => componentsHandle),
+    };
+    const rootHandle = {
+      kind: "directory",
+      name: "project",
+      getDirectoryHandle: jest.fn(async () => srcHandle),
+    } as unknown as FileSystemDirectoryHandle;
+
+    await expect(
+      getDirectoryHandleForWorkspacePath(rootHandle, "project", "project"),
+    ).resolves.toBe(rootHandle);
+    await expect(
+      getDirectoryHandleForWorkspacePath(
+        rootHandle,
+        "src/components",
+        "project",
+      ),
+    ).resolves.toBe(componentsHandle);
+    expect(rootHandle.getDirectoryHandle).toHaveBeenCalledWith("src");
+    expect(srcHandle.getDirectoryHandle).toHaveBeenCalledWith("components");
   });
 
   it("reports an existing browser directory without recreating it", async () => {
