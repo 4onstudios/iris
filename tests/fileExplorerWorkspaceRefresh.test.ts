@@ -1,5 +1,6 @@
 import {
   findFolderByPath,
+  getOrCreateDirectoryHandle,
   reconcileFolderChildren,
   updateFolderChildren,
 } from "../src/components/fileExplorer/workspaceRefresh";
@@ -40,6 +41,55 @@ describe("file explorer workspace refresh", () => {
       loadedFolder.children?.[0],
     );
     expect(findFolderByPath(tree, "/workspace/missing")).toBeNull();
+  });
+
+  it("reports an existing browser directory without recreating it", async () => {
+    const existingHandle = { kind: "directory", name: "existing" };
+    const parentHandle = {
+      getDirectoryHandle: jest.fn(async () => existingHandle),
+    } as unknown as FileSystemDirectoryHandle;
+
+    const result = await getOrCreateDirectoryHandle(parentHandle, "existing");
+
+    expect(result).toEqual({ handle: existingHandle, created: false });
+    expect(parentHandle.getDirectoryHandle).toHaveBeenCalledTimes(1);
+    expect(parentHandle.getDirectoryHandle).toHaveBeenCalledWith("existing");
+  });
+
+  it("creates a browser directory only after an authoritative not-found result", async () => {
+    const createdHandle = { kind: "directory", name: "new-folder" };
+    const notFoundError = Object.assign(new Error("missing"), {
+      name: "NotFoundError",
+    });
+    const getDirectoryHandle = jest.fn()
+      .mockRejectedValueOnce(notFoundError)
+      .mockResolvedValueOnce(createdHandle);
+    const parentHandle = {
+      getDirectoryHandle,
+    } as unknown as FileSystemDirectoryHandle;
+
+    const result = await getOrCreateDirectoryHandle(parentHandle, "new-folder");
+
+    expect(result).toEqual({ handle: createdHandle, created: true });
+    expect(getDirectoryHandle).toHaveBeenNthCalledWith(1, "new-folder");
+    expect(getDirectoryHandle).toHaveBeenNthCalledWith(2, "new-folder", {
+      create: true,
+    });
+  });
+
+  it("does not create a browser directory when the existence probe fails unexpectedly", async () => {
+    const permissionError = Object.assign(new Error("denied"), {
+      name: "NotAllowedError",
+    });
+    const getDirectoryHandle = jest.fn().mockRejectedValue(permissionError);
+    const parentHandle = {
+      getDirectoryHandle,
+    } as unknown as FileSystemDirectoryHandle;
+
+    await expect(
+      getOrCreateDirectoryHandle(parentHandle, "protected"),
+    ).rejects.toBe(permissionError);
+    expect(getDirectoryHandle).toHaveBeenCalledTimes(1);
   });
 
   it("retains loaded descendant state while accepting refreshed entries", () => {

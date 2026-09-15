@@ -68,6 +68,7 @@ import {
   type OpenFileOptions,
   loadExpandedFoldersFromStorage,
   findFolderByPath,
+  getOrCreateDirectoryHandle,
   normalizePathForLookup,
   resolvePathWithinWorkspace,
   resolveRefreshPathForChange,
@@ -2373,15 +2374,20 @@ const Explorer = () => {
     if (!newFolderName.trim() || !newFolderParentPath) return;
 
     const newFolderPath = `${newFolderParentPath}/${newFolderName.trim()}`;
-    const folderAlreadyExists = Boolean(findFolderByPath(fileStructure, newFolderPath));
+    let createdEmptyFolder = false;
 
     if (isTauriApp) {
       const { mkdir } = await tauriImport("@tauri-apps/plugin-fs");
       await mkdir(newFolderPath);
+      createdEmptyFolder = true;
     } else {
       const dirHandle = fileHandleCache[newFolderParentPath];
       if (dirHandle && !(dirHandle instanceof File) && "getDirectoryHandle" in dirHandle) {
-        await (dirHandle as FileSystemDirectoryHandle).getDirectoryHandle(newFolderName.trim(), { create: true });
+        const result = await getOrCreateDirectoryHandle(
+          dirHandle as FileSystemDirectoryHandle,
+          newFolderName.trim(),
+        );
+        createdEmptyFolder = result.created;
       }
     }
 
@@ -2393,7 +2399,7 @@ const Explorer = () => {
     // the tree that were lazily loaded beyond the initial tree depth.
     const updated = await refreshFolderBranch(
       newFolderParentPath,
-      folderAlreadyExists ? undefined : newFolderPath,
+      createdEmptyFolder ? newFolderPath : undefined,
     );
     if (!updated) {
       await refreshFileStructure();

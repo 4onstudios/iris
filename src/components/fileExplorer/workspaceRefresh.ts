@@ -17,6 +17,30 @@ type ResolveRefreshPathForChangeArgs = {
   fileStructure: ExplorerNode | null;
 };
 
+export const getOrCreateDirectoryHandle = async (
+  parentHandle: FileSystemDirectoryHandle,
+  directoryName: string,
+): Promise<{ handle: FileSystemDirectoryHandle; created: boolean }> => {
+  try {
+    const handle = await parentHandle.getDirectoryHandle(directoryName);
+    return { handle, created: false };
+  } catch (error) {
+    const errorName =
+      typeof error === "object" && error !== null && "name" in error
+        ? String(error.name)
+        : "";
+
+    if (errorName !== "NotFoundError") {
+      throw error;
+    }
+  }
+
+  const handle = await parentHandle.getDirectoryHandle(directoryName, {
+    create: true,
+  });
+  return { handle, created: true };
+};
+
 export const resolvePathWithinWorkspace = ({
   targetPath,
   directoryPath,
