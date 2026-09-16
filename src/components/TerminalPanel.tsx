@@ -160,7 +160,7 @@ const MAX_TERMINAL_CAPTURE_CHARS = 12000;
 const TERMINAL_CURSOR_BLINK_ENABLED = true;
 const MAX_TRACKED_COMMAND_TASKS = 200;
 const COMPLETION_SIGNAL_BUFFER_MAX_CHARS = 4096;
-const COMPLETION_SIGNAL_REGEX = /\u001b\]633;D;(-?\d+)(?:\u0007|\u001b\\)/;
+const COMPLETION_SIGNAL_REGEX = /\u001b\]633;D;(-?\d+)(?:\u0007|\u001b\\)/g;
 const CWD_SIGNAL_REGEX = /\u001b\]633;P;Cwd=([^\u0007]*?)(?:\u0007|\u001b\\)/;
 // Any OSC 633 sequence means the shell has VS Code-style integration, so we can
 // trust its command-completion signals instead of guessing from output timing.
@@ -266,6 +266,7 @@ export const countSubmittedTerminalLines = (data: string): number => {
 type CompletionSignalParseResult = {
   completionSignalBuffer: string;
   completed: boolean;
+  completionCount: number;
   exitCode?: number;
 };
 
@@ -280,6 +281,7 @@ export const parseCompletionSignalFromTerminalOutput = ({
     return {
       completionSignalBuffer,
       completed: false,
+      completionCount: 0,
       exitCode: undefined,
     };
   }
@@ -289,19 +291,24 @@ export const parseCompletionSignalFromTerminalOutput = ({
     nextBuffer = nextBuffer.slice(-COMPLETION_SIGNAL_BUFFER_MAX_CHARS);
   }
 
-  const completionMatch = nextBuffer.match(COMPLETION_SIGNAL_REGEX);
+  const completionMatches = [...nextBuffer.matchAll(COMPLETION_SIGNAL_REGEX)];
+  const completionMatch = completionMatches.at(-1);
   if (!completionMatch) {
     return {
       completionSignalBuffer: nextBuffer,
       completed: false,
+      completionCount: 0,
       exitCode: undefined,
     };
   }
 
   const parsedExitCode = Number.parseInt(completionMatch[1], 10);
   return {
-    completionSignalBuffer: nextBuffer,
+    completionSignalBuffer: nextBuffer.slice(
+      (completionMatch.index || 0) + completionMatch[0].length,
+    ),
     completed: true,
+    completionCount: completionMatches.length,
     exitCode: Number.isFinite(parsedExitCode) ? parsedExitCode : undefined,
   };
 };
@@ -411,9 +418,7 @@ export const decideWorkspaceSignalForOutput = ({
     // signals can complete a future command.
     return {
       action: "none",
-      completionSignalBuffer: completionResult.completed
-        ? ""
-        : completionResult.completionSignalBuffer,
+      completionSignalBuffer: completionResult.completionSignalBuffer,
       shellIntegrationDetected: nextShellIntegrationDetected,
       pendingCount,
     };
@@ -422,9 +427,12 @@ export const decideWorkspaceSignalForOutput = ({
   if (completionResult.completed) {
     return {
       action: "emit",
-      completionSignalBuffer: "",
+      completionSignalBuffer: completionResult.completionSignalBuffer,
       shellIntegrationDetected: nextShellIntegrationDetected,
-      pendingCount: Math.max(0, pendingCount - 1),
+      pendingCount: Math.max(
+        0,
+        pendingCount - completionResult.completionCount,
+      ),
     };
   }
 

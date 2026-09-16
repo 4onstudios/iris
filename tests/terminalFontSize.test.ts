@@ -133,6 +133,7 @@ describe("parseCompletionSignalFromTerminalOutput", () => {
     });
 
     expect(result.completed).toBe(true);
+    expect(result.completionCount).toBe(1);
     expect(result.exitCode).toBe(17);
   });
 
@@ -142,6 +143,7 @@ describe("parseCompletionSignalFromTerminalOutput", () => {
       terminalOutputChunk: "some output\n\u001b]633;D;",
     });
     expect(partial.completed).toBe(false);
+    expect(partial.completionCount).toBe(0);
     expect(partial.exitCode).toBeUndefined();
 
     const completed = parseCompletionSignalFromTerminalOutput({
@@ -149,7 +151,20 @@ describe("parseCompletionSignalFromTerminalOutput", () => {
       terminalOutputChunk: "-3\u0007\nnext",
     });
     expect(completed.completed).toBe(true);
+    expect(completed.completionCount).toBe(1);
     expect(completed.exitCode).toBe(-3);
+  });
+
+  it("counts and consumes all completion signals in one transport chunk", () => {
+    const result = parseCompletionSignalFromTerminalOutput({
+      completionSignalBuffer: "",
+      terminalOutputChunk: "\u001b]633;D;0\u0007\u001b]633;D;2\u0007",
+    });
+
+    expect(result.completed).toBe(true);
+    expect(result.completionCount).toBe(2);
+    expect(result.exitCode).toBe(2);
+    expect(result.completionSignalBuffer).toBe("");
   });
 });
 
@@ -399,6 +414,16 @@ describe("decideWorkspaceSignalForOutput", () => {
       { pendingCount: 2 },
     );
     expect(actions).toEqual(["emit", "emit"]);
+    expect(state.pendingCount).toBe(0);
+  });
+
+  it("consumes every queued completion delivered in one chunk", () => {
+    const { actions, state } = run(
+      [`${COMPLETION}${COMPLETION}`],
+      { pendingCount: 2 },
+    );
+
+    expect(actions).toEqual(["emit"]);
     expect(state.pendingCount).toBe(0);
   });
 });
