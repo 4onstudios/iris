@@ -78,6 +78,7 @@ import {
   getWorkspaceChildPath,
   mapWithConcurrency,
   normalizePathForLookup,
+  RefreshGenerationTracker,
   resolvePathWithinWorkspace,
   resolveRefreshPathForChange,
   updateFolderChildren,
@@ -104,7 +105,7 @@ const Explorer = () => {
   const [gitStatusByPath, setGitStatusByPath] = useState<
     Record<string, { isNew: boolean; isModified: boolean }>
   >({});
-  const refreshGenerationRef = useRef(0);
+  const refreshGenerationTrackerRef = useRef(new RefreshGenerationTracker());
 
   //I added this for the inline new file and folder addition
   const [newFileParentPath, setNewFileParentPath] = useState<string | null>(null);
@@ -2116,6 +2117,8 @@ const Explorer = () => {
   }, [handleFolderSelect]);
 
   const refreshFileStructure = useCallback(async () => {
+    refreshGenerationTrackerRef.current.invalidateWorkspace();
+
     if (isTauriApp && directoryPath) {
       await loadTauriFolder(directoryPath);
       return;
@@ -2217,7 +2220,7 @@ const Explorer = () => {
     folderPath: string,
     newlyCreatedEmptyChildPath?: string,
   ): Promise<FolderRefreshResult> => {
-    const refreshGeneration = ++refreshGenerationRef.current;
+    const refreshGeneration = refreshGenerationTrackerRef.current.start(folderPath);
     if (!findFolderByPath(fileStructure, folderPath)) {
       return "missing";
     }
@@ -2228,12 +2231,12 @@ const Explorer = () => {
       return "failed";
     }
 
-    if (refreshGeneration !== refreshGenerationRef.current) {
+    if (!refreshGenerationTrackerRef.current.isCurrent(refreshGeneration)) {
       return "stale";
     }
 
     setFileStructure((prev) => {
-      if (refreshGeneration !== refreshGenerationRef.current) {
+      if (!refreshGenerationTrackerRef.current.isCurrent(refreshGeneration)) {
         return prev;
       }
 
@@ -2269,7 +2272,7 @@ const Explorer = () => {
   const refreshLoadedSubtree = useCallback(async (
     rootPath: string,
   ): Promise<FolderRefreshResult> => {
-    const refreshGeneration = ++refreshGenerationRef.current;
+    const refreshGeneration = refreshGenerationTrackerRef.current.start(rootPath);
     const folderPaths = collectLoadedFolderPaths(fileStructure, rootPath);
     if (folderPaths.length === 0) {
       return "missing";
@@ -2305,12 +2308,12 @@ const Explorer = () => {
       updates.push({ folderPath, children: result.children });
     }
 
-    if (refreshGeneration !== refreshGenerationRef.current) {
+    if (!refreshGenerationTrackerRef.current.isCurrent(refreshGeneration)) {
       return "stale";
     }
 
     setFileStructure((prev) => {
-      if (refreshGeneration !== refreshGenerationRef.current) {
+      if (!refreshGenerationTrackerRef.current.isCurrent(refreshGeneration)) {
         return prev;
       }
 

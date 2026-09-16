@@ -242,6 +242,54 @@ export const collectLoadedFolderPaths = (
 
 export const DEFAULT_REFRESH_CONCURRENCY = 8;
 
+export type RefreshGeneration = {
+  path: string;
+  generation: number;
+  workspaceEpoch: number;
+};
+
+const pathsOverlap = (firstPath: string, secondPath: string): boolean =>
+  firstPath === secondPath ||
+  firstPath.startsWith(`${secondPath}/`) ||
+  secondPath.startsWith(`${firstPath}/`);
+
+/**
+ * Tracks in-flight refreshes by their subtree root. A newer refresh only
+ * invalidates a request for the same subtree or one of its ancestors or
+ * descendants; requests for separate branches may complete independently.
+ */
+export class RefreshGenerationTracker {
+  private workspaceEpoch = 0;
+  private nextGeneration = 0;
+  private latestByPath = new Map<string, number>();
+
+  start(folderPath: string): RefreshGeneration {
+    const path = normalizePathForLookup(folderPath).replace(/\/+$/, "");
+    const generation = ++this.nextGeneration;
+
+    for (const trackedPath of this.latestByPath.keys()) {
+      if (pathsOverlap(path, trackedPath)) {
+        this.latestByPath.delete(trackedPath);
+      }
+    }
+    this.latestByPath.set(path, generation);
+
+    return { path, generation, workspaceEpoch: this.workspaceEpoch };
+  }
+
+  invalidateWorkspace(): void {
+    this.workspaceEpoch += 1;
+    this.latestByPath.clear();
+  }
+
+  isCurrent(refresh: RefreshGeneration): boolean {
+    return (
+      refresh.workspaceEpoch === this.workspaceEpoch &&
+      this.latestByPath.get(refresh.path) === refresh.generation
+    );
+  }
+}
+
 /**
  * Maps `items` through `mapper` with at most `concurrency` calls in flight at
  * once, instead of firing them all simultaneously like `Promise.all` would.

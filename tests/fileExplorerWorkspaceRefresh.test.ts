@@ -8,6 +8,7 @@ import {
   getWorkspaceChildPath,
   getWorkspaceRelativeFolderPath,
   mapWithConcurrency,
+  RefreshGenerationTracker,
   reconcileFolderChildren,
   resolvePathWithinWorkspace,
   resolveRefreshPathForChange,
@@ -37,6 +38,35 @@ describe("file explorer workspace refresh", () => {
     ],
     _needsLoad: false,
   };
+
+  describe("RefreshGenerationTracker", () => {
+    it("keeps refreshes for independent branches current", () => {
+      const tracker = new RefreshGenerationTracker();
+      const first = tracker.start("/workspace/a");
+      const second = tracker.start("/workspace/b");
+
+      expect(tracker.isCurrent(first)).toBe(true);
+      expect(tracker.isCurrent(second)).toBe(true);
+    });
+
+    it("invalidates an older refresh when its subtree overlaps", () => {
+      const tracker = new RefreshGenerationTracker();
+      const parent = tracker.start("/workspace/src");
+      const child = tracker.start("/workspace/src/components");
+
+      expect(tracker.isCurrent(parent)).toBe(false);
+      expect(tracker.isCurrent(child)).toBe(true);
+    });
+
+    it("invalidates all branch refreshes when the workspace is refreshed", () => {
+      const tracker = new RefreshGenerationTracker();
+      const refresh = tracker.start("/workspace/src");
+
+      tracker.invalidateWorkspace();
+
+      expect(tracker.isCurrent(refresh)).toBe(false);
+    });
+  });
 
   it("finds a known folder independently of a React state updater", () => {
     const tree: ExplorerNode = {
