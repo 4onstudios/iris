@@ -353,7 +353,7 @@ export type WorkspaceSignalDecision = {
   action: WorkspaceSignalAction;
   completionSignalBuffer: string;
   shellIntegrationDetected: boolean;
-  pending: boolean;
+  pendingCount: number;
 };
 
 /**
@@ -364,16 +364,22 @@ export type WorkspaceSignalDecision = {
  * goes quiet right after the echo, long before `touch` runs. So when the shell
  * reports completion via OSC 633;D we use that, and only shells without
  * integration fall back to an idle timer.
+ *
+ * `pendingCount` tracks *outstanding* submitted commands rather than a single
+ * boolean flag: submitting `sleep 1` then `touch new.ts` while `sleep` is
+ * still running leaves two commands outstanding, and each one's own OSC
+ * 633;D must still be able to trigger a refresh. A boolean cleared by the
+ * first completion would silently discard the second.
  */
 export const decideWorkspaceSignalForOutput = ({
   completionSignalBuffer,
   terminalOutputChunk,
-  pending,
+  pendingCount,
   shellIntegrationDetected,
 }: {
   completionSignalBuffer: string;
   terminalOutputChunk: string;
-  pending: boolean;
+  pendingCount: number;
   shellIntegrationDetected: boolean;
 }): WorkspaceSignalDecision => {
   const completionResult = parseCompletionSignalFromTerminalOutput({
@@ -391,21 +397,21 @@ export const decideWorkspaceSignalForOutput = ({
       SHELL_INTEGRATION_SEQUENCE_PREFIX,
     );
 
-  if (!pending) {
+  if (pendingCount <= 0) {
     // Commands sent through executeInTerminal bypass term.onData, so their
     // completion is observed here with no pending command. If we kept the
     // buffer as-is, that stale completion would still be sitting in it, and
     // the next manual command's first output chunk would immediately
-    // re-match it, emitting a refresh and clearing `pending` before the new
-    // command actually finishes. Consume it so only genuinely new signals
-    // can complete a future command.
+    // re-match it, emitting a refresh and clearing `pendingCount` before the
+    // new command actually finishes. Consume it so only genuinely new
+    // signals can complete a future command.
     return {
       action: "none",
       completionSignalBuffer: completionResult.completed
         ? ""
         : completionResult.completionSignalBuffer,
       shellIntegrationDetected: nextShellIntegrationDetected,
-      pending,
+      pendingCount,
     };
   }
 
@@ -414,7 +420,7 @@ export const decideWorkspaceSignalForOutput = ({
       action: "emit",
       completionSignalBuffer: "",
       shellIntegrationDetected: nextShellIntegrationDetected,
-      pending: false,
+      pendingCount: Math.max(0, pendingCount - 1),
     };
   }
 
@@ -426,7 +432,7 @@ export const decideWorkspaceSignalForOutput = ({
       action: "cancelFallback",
       completionSignalBuffer: completionResult.completionSignalBuffer,
       shellIntegrationDetected: nextShellIntegrationDetected,
-      pending,
+      pendingCount,
     };
   }
 
@@ -436,7 +442,7 @@ export const decideWorkspaceSignalForOutput = ({
     action: "scheduleFallback",
     completionSignalBuffer: completionResult.completionSignalBuffer,
     shellIntegrationDetected: nextShellIntegrationDetected,
-    pending: true,
+    pendingCount,
   };
 };
 
@@ -545,9 +551,13 @@ const TerminalPanel = forwardRef(
   const terminalCwdRef = useRef<string | null>(workingDir);
   const terminalCwdSignalBufferRef = useRef<string>("");
   const terminalCommandTasksRef = useRef<Map<string, TerminalCommandTask>>(new Map());
-  // Set when the user submits a line, cleared once the command's completion is
-  // observed (OSC 633;D) and the workspace-change signal has been emitted.
-  const pendingWorkspaceSignalRef = useRef(false);
+  // Counts submitted commands not yet resolved by a completion signal.
+  // Incremented when the user submits a line or an agent runs a command via
+  // executeInTerminal, decremented once that command's completion is
+  // observed (OSC 633;D) and the workspace-change signal has been emitted. A
+  // plain boolean would let one command's completion silently swallow a
+  // second command submitted while the first was still running.
+  const pendingWorkspaceSignalRef = useRef(0);
   const workspaceSignalTimerRef = useRef<number | null>(null);
   const workspaceSignalCompletionBufferRef = useRef<string>("");
   // Shells with VS Code shell integration emit OSC 633 sequences. Once we have
@@ -716,13 +726,13 @@ const TerminalPanel = forwardRef(
     const decision = decideWorkspaceSignalForOutput({
       completionSignalBuffer: workspaceSignalCompletionBufferRef.current,
       terminalOutputChunk: chunk,
-      pending: pendingWorkspaceSignalRef.current,
+      pendingCount: pendingWorkspaceSignalRef.current,
       shellIntegrationDetected: shellIntegrationDetectedRef.current,
     });
 
     workspaceSignalCompletionBufferRef.current = decision.completionSignalBuffer;
     shellIntegrationDetectedRef.current = decision.shellIntegrationDetected;
-    pendingWorkspaceSignalRef.current = decision.pending;
+    pendingWorkspaceSignalRef.current = decision.pendingCount;
 
     if (decision.action === "none") {
       return;
@@ -941,11 +951,19 @@ const TerminalPanel = forwardRef(
           lastExecutedCommandRef.current = command;
           taskId = `cmd-task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
           taskStartedAt = Date.now();
+          // Writes here bypass term.onData, which is what normally increments
+          // pendingWorkspaceSignalRef for user-typed commands. Without this,
+          // this command's own OSC 633;D completion would be observed with
+          // no pending command, get silently consumed, and never refresh the
+          // file tree - including after waitForCommandOutput times out and
+          // stops watching for it itself. Increment only after the write
+          // succeeds so a failed send doesn't leave the counter inflated.
           // Write the command to the terminal with newline to execute it
           await invoke("write_to_terminal", {
             terminalId,
             data: `${command}\n`,
           });
+          pendingWorkspaceSignalRef.current += 1;
           upsertCommandTask(taskId, {}, {
             command,
             commandMarkerId,
@@ -1081,9 +1099,15 @@ const TerminalPanel = forwardRef(
           }
         }
 
-        // The command may have created/removed files; let the file tree re-scan.
-        // We already waited for completion here, so emit directly.
-        emitWorkspaceChangeSignal();
+        // The command may have created/removed files. We don't emit here
+        // directly: pendingWorkspaceSignalRef was incremented when the
+        // command was sent (see executeInTerminal), so the terminal-output
+        // listener's handleWorkspaceSignalForOutput has already emitted (or,
+        // if we timed out and the command is still running, will still emit
+        // once its real completion signal eventually arrives). Emitting here
+        // unconditionally would double-refresh on normal completion and,
+        // worse, would be the *only* refresh on timeout - one that fires
+        // before the command (and its filesystem changes) actually finished.
 
         return {
           success: true,
@@ -1177,7 +1201,7 @@ const TerminalPanel = forwardRef(
         return isReady;
       },
     }),
-    [cleanupTrackedTasks, emitWorkspaceChangeSignal, getScopedSessionKey, isOpen, upsertCommandTask, useRealTerminal, workingDir],
+    [cleanupTrackedTasks, getScopedSessionKey, isOpen, upsertCommandTask, useRealTerminal, workingDir],
   );
 
   // Security warning modal ref for focus trapping
@@ -1313,8 +1337,13 @@ const TerminalPanel = forwardRef(
 
         // Create onData handler for user input
       onDataDisposable = term.onData(async (data: string) => {
-          if (/[\r\n]/.test(data)) {
-            pendingWorkspaceSignalRef.current = true;
+          // Count line endings rather than setting a flag: a paste can submit
+          // multiple lines in one event, and each submitted line needs its
+          // own slot in pendingWorkspaceSignalRef so its eventual completion
+          // signal isn't swallowed by an earlier command's completion.
+          const submittedLineCount = (data.match(/\r\n|\r|\n/g) || []).length;
+          if (submittedLineCount > 0) {
+            pendingWorkspaceSignalRef.current += submittedLineCount;
           }
           if (id) {
             await invoke("write_to_terminal", {

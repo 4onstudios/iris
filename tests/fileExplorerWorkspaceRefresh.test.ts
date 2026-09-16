@@ -5,6 +5,7 @@ import {
   getOrCreateDirectoryHandle,
   getWorkspaceChildPath,
   getWorkspaceRelativeFolderPath,
+  mapWithConcurrency,
   reconcileFolderChildren,
   updateFolderChildren,
 } from "../src/components/fileExplorer/workspaceRefresh";
@@ -317,5 +318,46 @@ describe("file explorer workspace refresh", () => {
 
     expect(components?.children).toEqual([]);
     expect(findFolderByPath(refreshed, "/workspace/src")).toBeTruthy();
+  });
+
+  describe("mapWithConcurrency", () => {
+    it("maps every item and preserves input order regardless of completion order", async () => {
+      const items = [50, 10, 30, 5, 20];
+      const results = await mapWithConcurrency(items, 2, async (item) => {
+        await new Promise((resolve) => setTimeout(resolve, item));
+        return item * 2;
+      });
+
+      expect(results).toEqual([100, 20, 60, 10, 40]);
+    });
+
+    it("never runs more than the given number of mappers concurrently", async () => {
+      const items = Array.from({ length: 20 }, (_, i) => i);
+      let active = 0;
+      let maxActive = 0;
+
+      await mapWithConcurrency(items, 3, async (item) => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        active -= 1;
+        return item;
+      });
+
+      expect(maxActive).toBeLessThanOrEqual(3);
+    });
+
+    it("handles an empty list without invoking the mapper", async () => {
+      const mapper = jest.fn(async (item: number) => item);
+      const results = await mapWithConcurrency([], 4, mapper);
+
+      expect(results).toEqual([]);
+      expect(mapper).not.toHaveBeenCalled();
+    });
+
+    it("clamps concurrency to at least one and to the item count", async () => {
+      const results = await mapWithConcurrency([1, 2, 3], 0, async (item) => item);
+      expect(results).toEqual([1, 2, 3]);
+    });
   });
 });

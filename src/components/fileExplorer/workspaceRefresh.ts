@@ -230,6 +230,39 @@ export const collectLoadedFolderPaths = (
   return paths;
 };
 
+export const DEFAULT_REFRESH_CONCURRENCY = 8;
+
+/**
+ * Maps `items` through `mapper` with at most `concurrency` calls in flight at
+ * once, instead of firing them all simultaneously like `Promise.all` would.
+ * A large workspace can have hundreds or thousands of already-loaded folders,
+ * and re-reading every one of them after each terminal command as one
+ * unbounded batch of native reads causes I/O spikes and UI latency.
+ */
+export const mapWithConcurrency = async <T, R>(
+  items: readonly T[],
+  concurrency: number,
+  mapper: (item: T, index: number) => Promise<R>,
+): Promise<R[]> => {
+  const results: R[] = new Array(items.length);
+  const limit = Math.max(1, Math.min(concurrency, items.length) || 1);
+  let nextIndex = 0;
+
+  const worker = async () => {
+    while (true) {
+      const index = nextIndex++;
+      if (index >= items.length) {
+        return;
+      }
+      results[index] = await mapper(items[index], index);
+    }
+  };
+
+  await Promise.all(Array.from({ length: limit }, () => worker()));
+
+  return results;
+};
+
 export const reconcileFolderChildren = (
   existingChildren: ExplorerNode[],
   refreshedChildren: ExplorerNode[],

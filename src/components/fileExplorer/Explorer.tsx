@@ -68,12 +68,14 @@ import {
   type OpenFileOptions,
   loadExpandedFoldersFromStorage,
   collectLoadedFolderPaths,
+  DEFAULT_REFRESH_CONCURRENCY,
   findClosestKnownFolderPath,
   findFolderByPath,
   getParentDirectoryPath,
   getDirectoryHandleForWorkspacePath,
   getOrCreateDirectoryHandle,
   getWorkspaceChildPath,
+  mapWithConcurrency,
   normalizePathForLookup,
   resolvePathWithinWorkspace,
   resolveRefreshPathForChange,
@@ -2261,11 +2263,17 @@ const Explorer = () => {
       return "missing";
     }
 
-    const loaded = await Promise.all(
-      folderPaths.map(async (folderPath) => ({
+    // Bounded concurrency: a large workspace can have hundreds or thousands
+    // of already-loaded folders, and firing a native read for every one of
+    // them at once after each terminal command causes I/O spikes and UI
+    // latency. Process them in limited-size batches instead.
+    const loaded = await mapWithConcurrency(
+      folderPaths,
+      DEFAULT_REFRESH_CONCURRENCY,
+      async (folderPath) => ({
         folderPath,
         result: await loadFolderChildren(folderPath),
-      })),
+      }),
     );
 
     const updates: Array<{ folderPath: string; children: ExplorerNode[] }> = [];
