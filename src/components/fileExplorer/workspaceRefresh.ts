@@ -283,6 +283,18 @@ export const coalesceWorkspaceRefreshRequests = (
         recursive:
           coalesced[matchingIndex].recursive || normalizedRequest.recursive,
       };
+      if (coalesced[matchingIndex].recursive) {
+        for (let index = coalesced.length - 1; index >= 0; index -= 1) {
+          const existingPath = coalesced[index].path;
+          if (
+            index !== matchingIndex &&
+            existingPath !== null &&
+            isPathAncestorOf(path, existingPath)
+          ) {
+            coalesced.splice(index, 1);
+          }
+        }
+      }
       continue;
     }
 

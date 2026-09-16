@@ -1511,6 +1511,8 @@ const Explorer = () => {
     eventBus.emit(Events.CHAT_CLEAR);
     refreshGenerationTrackerRef.current.invalidateWorkspace();
     updateWorkspace(null, null);
+    setIsLoading(false);
+    setLoadingMessage("");
     clearDesktopWorkspacePath();
     setDirectoryPath(null);
     setDirectoryHandle(null);
@@ -2484,11 +2486,6 @@ const Explorer = () => {
     return () => {
       unsubscribeWorkspaceChanges();
       unsubscribeFileSaves();
-      if (workspaceRefreshDebounceRef.current) {
-        window.clearTimeout(workspaceRefreshDebounceRef.current);
-        workspaceRefreshDebounceRef.current = null;
-      }
-      pendingWorkspaceRefreshesRef.current = [];
     };
   }, [
     directoryHandle,
@@ -2498,6 +2495,16 @@ const Explorer = () => {
     refreshFolderBranch,
     refreshLoadedSubtree,
   ]);
+
+  useEffect(() => {
+    return () => {
+      if (workspaceRefreshDebounceRef.current) {
+        window.clearTimeout(workspaceRefreshDebounceRef.current);
+        workspaceRefreshDebounceRef.current = null;
+      }
+      pendingWorkspaceRefreshesRef.current = [];
+    };
+  }, []);
 
   useEffect(() => {
     if (newFileParentPath && newFileInputRef.current) {

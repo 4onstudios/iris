@@ -572,7 +572,10 @@ describe("FileExplorer refresh bootstrap", () => {
   it("refreshes only the source and destination branches when moving a node", async () => {
     mockIsTauri.mockReturnValue(true);
     mockDialogOpen.mockResolvedValue("/workspace");
-    const renameMock = jest.fn().mockResolvedValue(undefined);
+    let moved = false;
+    const renameMock = jest.fn(async () => {
+      moved = true;
+    });
     mockTauriImport.mockImplementation((moduleName: unknown) => {
       if (moduleName === "@tauri-apps/plugin-fs") {
         return Promise.resolve({ rename: renameMock });
@@ -590,13 +593,15 @@ describe("FileExplorer refresh bootstrap", () => {
       const entriesFor = (dir: string) => {
         if (dir === "/workspace") {
           return [
-            {
-              name: "hello.ts",
-              path: "/workspace/hello.ts",
-              isDirectory: false,
-              isFile: true,
-              hasChildren: false,
-            },
+            ...(moved
+              ? []
+              : [{
+                  name: "hello.ts",
+                  path: "/workspace/hello.ts",
+                  isDirectory: false,
+                  isFile: true,
+                  hasChildren: false,
+                }]),
             {
               name: "src",
               path: "/workspace/src",
@@ -606,6 +611,15 @@ describe("FileExplorer refresh bootstrap", () => {
               children: [],
             },
           ];
+        }
+        if (dir === "/workspace/src" && moved) {
+          return [{
+            name: "hello.ts",
+            path: "/workspace/src/hello.ts",
+            isDirectory: false,
+            isFile: true,
+            hasChildren: false,
+          }];
         }
         return [];
       };
@@ -667,6 +681,25 @@ describe("FileExplorer refresh bootstrap", () => {
     expect(
       mockInvoke.mock.calls.filter(([command]) => command === "list_workspace_tree"),
     ).toHaveLength(0);
+
+    const findNode = (
+      node: { path?: string; children?: unknown[] } | null | undefined,
+      path: string,
+    ): unknown => {
+      if (!node) return null;
+      if (node.path === path) return node;
+      for (const child of node.children || []) {
+        const found = findNode(
+          child as { path?: string; children?: unknown[] },
+          path,
+        );
+        if (found) return found;
+      }
+      return null;
+    };
+    const treeAfterMove = mockExplorerTreeRender.mock.calls.at(-1)?.[0]?.rootNode;
+    expect(findNode(treeAfterMove, "/workspace/hello.ts")).toBeNull();
+    expect(findNode(treeAfterMove, "/workspace/src/hello.ts")).toBeTruthy();
   });
 
   it("keeps loaded descendants when a nested branch read fails", async () => {

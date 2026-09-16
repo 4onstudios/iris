@@ -104,6 +104,14 @@ describe("file explorer workspace refresh", () => {
       ])).toEqual([{ path: "/workspace/src", recursive: true }]);
     });
 
+    it("removes descendants when an existing target becomes recursive", () => {
+      expect(coalesceWorkspaceRefreshRequests([
+        { path: "/workspace/src/components", recursive: false },
+        { path: "/workspace/src", recursive: false },
+        { path: "/workspace/src", recursive: true },
+      ])).toEqual([{ path: "/workspace/src", recursive: true }]);
+    });
+
     it("uses one full refresh when a request has no refresh target", () => {
       expect(coalesceWorkspaceRefreshRequests([
         { path: "/workspace/src", recursive: true },
