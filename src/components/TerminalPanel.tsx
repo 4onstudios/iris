@@ -822,6 +822,26 @@ const TerminalPanel = forwardRef(
     }
   }, []);
 
+  const getOutputChunksForTerminalId = useCallback((terminalId?: string) => {
+    if (!terminalId) {
+      return [];
+    }
+
+    return terminalOutputChunksRef.current.filter(
+      (chunk) => chunk.terminalId === terminalId,
+    );
+  }, []);
+
+  const restoreTerminalBuffer = useCallback((term: Terminal, terminalId?: string) => {
+    const chunks = getOutputChunksForTerminalId(terminalId);
+    if (chunks.length === 0) {
+      return false;
+    }
+
+    term.write(chunks.map((chunk) => chunk.text).join(""));
+    return true;
+  }, [getOutputChunksForTerminalId]);
+
   const updateTerminalCwdFromOutput = useCallback((outputChunk: string) => {
     const result = parseCwdSignalFromTerminalOutput({
       cwdSignalBuffer: terminalCwdSignalBufferRef.current,
@@ -1301,16 +1321,19 @@ const TerminalPanel = forwardRef(
         const activeTerminalId = getActiveTerminalSession()?.terminalId as
           | string
           | undefined;
+        if (!activeTerminalId) {
+          return { output: "", chunkCount: 0 };
+        }
+
         const matchedChunks =
           typeof sinceChunkId === "number"
             ? terminalOutputChunksRef.current.filter(
                 (chunk) =>
                   chunk.id >= sinceChunkId &&
-                  (!activeTerminalId || chunk.terminalId === activeTerminalId),
+                  chunk.terminalId === activeTerminalId,
               )
             : terminalOutputChunksRef.current.filter(
-                (chunk) =>
-                  !activeTerminalId || chunk.terminalId === activeTerminalId,
+                (chunk) => chunk.terminalId === activeTerminalId,
               );
         const combined = sanitizeTerminalOutputForDisplay(
           matchedChunks.map((chunk) => chunk.text).join(""),
@@ -1337,16 +1360,18 @@ const TerminalPanel = forwardRef(
         const activeTerminalId = getActiveTerminalSession()?.terminalId as
           | string
           | undefined;
+        if (!activeTerminalId) {
+          return {
+            selectedText: selectedText || undefined,
+          };
+        }
+
         const lastCommand = activeTerminalId
           ? lastExecutedCommandByTerminalIdRef.current.get(activeTerminalId)
           : undefined;
         const lastCommandOutput = lastCommand
           ? (() => {
-              const chunks = activeTerminalId
-                ? terminalOutputChunksRef.current.filter(
-                    (chunk) => chunk.terminalId === activeTerminalId,
-                  )
-                : terminalOutputChunksRef.current;
+              const chunks = getOutputChunksForTerminalId(activeTerminalId);
               const combined = sanitizeTerminalOutputForDisplay(
                 chunks.map((chunk) => chunk.text).join(""),
               );
@@ -1383,6 +1408,7 @@ const TerminalPanel = forwardRef(
     [
       cleanupTrackedTasks,
       getActiveTerminalSession,
+      getOutputChunksForTerminalId,
       getScopedSessionKey,
       getWorkspaceSessionKey,
       isOpen,
@@ -1507,7 +1533,7 @@ const TerminalPanel = forwardRef(
           // This ensures the flag is cleared even if resume_terminal_output fails or is never called
           delete existingSession.reuseTerminalId;
 
-          term.writeln("✓ Terminal reconnected");
+          restoreTerminalBuffer(term, id);
         } else {
           // Create new terminal session via Tauri with workspace path
           id = await invoke<string>("create_terminal", {
@@ -1589,15 +1615,6 @@ const TerminalPanel = forwardRef(
                   `▶️ Resumed terminal output, flushed ${bufferedCount} buffered chunks`,
                 );
               }
-
-              // Reconnected terminals keep the backend PTY alive, but the old
-              // xterm screen buffer is gone after we dispose the previous
-              // frontend instance. Ask the shell to redraw its prompt so the
-              // current path and cursor become visible again.
-              await invoke("write_to_terminal", {
-                terminalId: id,
-                data: "\f",
-              });
             } catch (err) {
               console.warn("Failed to resume terminal output:", err);
             }
@@ -1701,6 +1718,7 @@ const TerminalPanel = forwardRef(
       getScopedSessionKey,
       getWorkspaceSessionKey,
       handleWorkspaceSignalForOutput,
+      restoreTerminalBuffer,
       updateTerminalCwdFromOutput,
     ],
   ); // workingDirRef.current is accessed directly, no need in deps
