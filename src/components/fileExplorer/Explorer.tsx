@@ -106,6 +106,9 @@ const Explorer = () => {
     Record<string, { isNew: boolean; isModified: boolean }>
   >({});
   const refreshGenerationTrackerRef = useRef(new RefreshGenerationTracker());
+  const pendingWorkspaceRefreshesRef = useRef<
+    Array<{ changedPath?: string; changedTool: string | null; isRecursive: boolean }>
+  >([]);
 
   //I added this for the inline new file and folder addition
   const [newFileParentPath, setNewFileParentPath] = useState<string | null>(null);
@@ -2374,60 +2377,77 @@ const Explorer = () => {
         return;
       }
 
+      pendingWorkspaceRefreshesRef.current.push({
+        changedPath:
+          typeof changedPath === "string" && changedPath.trim().length > 0
+            ? changedPath
+            : undefined,
+        changedTool,
+        isRecursive,
+      });
+
       if (workspaceRefreshDebounceRef.current) {
         window.clearTimeout(workspaceRefreshDebounceRef.current);
       }
 
       workspaceRefreshDebounceRef.current = window.setTimeout(() => {
         workspaceRefreshDebounceRef.current = null;
+        const pendingRefreshes = pendingWorkspaceRefreshesRef.current;
+        pendingWorkspaceRefreshesRef.current = [];
 
         void (async () => {
-          if (typeof changedPath !== "string" || changedPath.trim().length === 0) {
-            await refreshFileStructure();
-            return;
-          }
-
-          if (isRecursive) {
-            const subtreeRoot =
-              findClosestKnownFolderPath(
-                resolvePathWithinWorkspace({
-                  targetPath: changedPath,
-                  directoryPath,
-                  fileStructurePath: fileStructure?.path,
-                  desktopWorkspacePath: getDesktopWorkspacePath(),
-                }),
-                fileStructure,
-              ) || fileStructure?.path;
-
-            if (!subtreeRoot) {
+          for (const {
+            changedPath: pendingChangedPath,
+            changedTool: pendingChangedTool,
+            isRecursive: pendingIsRecursive,
+          } of pendingRefreshes) {
+            if (!pendingChangedPath) {
               await refreshFileStructure();
-              return;
+              continue;
             }
 
-            const subtreeResult = await refreshLoadedSubtree(subtreeRoot);
-            if (subtreeResult === "missing") {
+            if (pendingIsRecursive) {
+              const subtreeRoot =
+                findClosestKnownFolderPath(
+                  resolvePathWithinWorkspace({
+                    targetPath: pendingChangedPath,
+                    directoryPath,
+                    fileStructurePath: fileStructure?.path,
+                    desktopWorkspacePath: getDesktopWorkspacePath(),
+                  }),
+                  fileStructure,
+                ) || fileStructure?.path;
+
+              if (!subtreeRoot) {
+                await refreshFileStructure();
+                continue;
+              }
+
+              const subtreeResult = await refreshLoadedSubtree(subtreeRoot);
+              if (subtreeResult === "missing") {
+                await refreshFileStructure();
+              }
+              continue;
+            }
+
+            const refreshPath = resolveRefreshPathForChange({
+              changedPath: pendingChangedPath,
+              changedTool: pendingChangedTool,
+              directoryPath,
+              fileStructurePath: fileStructure?.path,
+              desktopWorkspacePath: getDesktopWorkspacePath(),
+              fileStructure,
+            });
+
+            if (!refreshPath) {
+              await refreshFileStructure();
+              continue;
+            }
+
+            const refreshResult = await refreshFolderBranch(refreshPath);
+            if (refreshResult === "missing") {
               await refreshFileStructure();
             }
-            return;
-          }
-
-          const refreshPath = resolveRefreshPathForChange({
-            changedPath,
-            changedTool,
-            directoryPath,
-            fileStructurePath: fileStructure?.path,
-            desktopWorkspacePath: getDesktopWorkspacePath(),
-            fileStructure,
-          });
-
-          if (!refreshPath) {
-            await refreshFileStructure();
-            return;
-          }
-
-          const refreshResult = await refreshFolderBranch(refreshPath);
-          if (refreshResult === "missing") {
-            await refreshFileStructure();
           }
         })();
       }, 300);
@@ -2449,6 +2469,7 @@ const Explorer = () => {
         window.clearTimeout(workspaceRefreshDebounceRef.current);
         workspaceRefreshDebounceRef.current = null;
       }
+      pendingWorkspaceRefreshesRef.current = [];
     };
   }, [
     directoryHandle,

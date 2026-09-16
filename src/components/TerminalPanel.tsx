@@ -1364,10 +1364,18 @@ const TerminalPanel = forwardRef(
             pendingWorkspaceSignalRef.current += submittedLineCount;
           }
           if (id) {
-            await invoke("write_to_terminal", {
-              terminalId: id,
-              data: data,
-            });
+            try {
+              await invoke("write_to_terminal", {
+                terminalId: id,
+                data: data,
+              });
+            } catch (writeError) {
+              pendingWorkspaceSignalRef.current = Math.max(
+                0,
+                pendingWorkspaceSignalRef.current - submittedLineCount,
+              );
+              throw writeError;
+            }
           }
         });
 
