@@ -355,6 +355,12 @@ describe("TerminalPanel workspace changes", () => {
     });
     await flushPromises();
 
+    act(() => {
+      terminalOutputListeners.get("terminal-output-terminal-1")?.({
+        payload: "late tab one output\r\n",
+      });
+    });
+
     expect(terminalRef.current.getOutput()).toMatchObject({
       output: "",
       chunkCount: 0,
@@ -417,6 +423,15 @@ describe("TerminalPanel workspace changes", () => {
       newTabButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     await flushPromises();
+
+    act(() => {
+      const tabTwoListener = terminalOutputListeners.get(
+        "terminal-output-terminal-2",
+      );
+      for (let index = 0; index < 1201; index += 1) {
+        tabTwoListener?.({ payload: `tab two noisy output ${index}\r\n` });
+      }
+    });
 
     const firstTab = container.querySelector('[role="tab"]');
     expect(firstTab).not.toBeNull();

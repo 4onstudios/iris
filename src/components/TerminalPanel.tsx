@@ -190,6 +190,14 @@ type SimulatedTerminalState = {
   historyIndex: number;
 };
 
+type TerminalOutputChunk = {
+  id: number;
+  text: string;
+  timestamp: number;
+  source: "terminal" | "synthetic";
+  terminalId?: string;
+};
+
 const createTerminalTab = (): TerminalTab => ({
   id: `terminal-tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 });
@@ -592,6 +600,19 @@ const TerminalPanel = forwardRef(
     terminalTabsRef.current = terminalTabs;
   }, [terminalTabs]);
 
+  useEffect(() => {
+    const tabWrapper = terminalTabWrapperRefs.current.get(activeTerminalTabId);
+    if (!tabWrapper) {
+      return;
+    }
+
+    window.requestAnimationFrame(() => {
+      if (typeof tabWrapper.scrollIntoView === "function") {
+        tabWrapper.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    });
+  }, [activeTerminalTabId, terminalTabs.length]);
+
   const activeTerminalTab = useMemo(
     () =>
       terminalTabs.find((tab) => tab.id === activeTerminalTabId) ??
@@ -682,16 +703,24 @@ const TerminalPanel = forwardRef(
   const terminalEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const terminalRef = useRef<HTMLDivElement | null>(null);
+  const terminalTabWrapperRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const xtermRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
-  const terminalOutputChunksRef = useRef<
-    Array<{ id: number; text: string; timestamp: number; source: "terminal" | "synthetic"; terminalId?: string }>
-  >([]);
+  const terminalOutputChunksRef = useRef<TerminalOutputChunk[]>([]);
   const nextTerminalOutputChunkIdRef = useRef(1);
   const lastExecutedCommandByTerminalIdRef = useRef<Map<string, string>>(new Map());
   const terminalCwdRef = useRef<string | null>(workingDir);
   const terminalCwdSignalBufferRef = useRef<string>("");
+  const terminalCwdByTerminalIdRef = useRef<Map<string, string>>(new Map());
+  const terminalCwdSignalBufferByTerminalIdRef = useRef<Map<string, string>>(new Map());
+  const activeSessionKeyRef = useRef<string>("");
   const terminalCommandTasksRef = useRef<Map<string, TerminalCommandTask>>(new Map());
+  activeSessionKeyRef.current = getScopedSessionKey(
+    getWorkspaceSessionKey(
+      workingDirRef.current || workingDir || "default",
+      activeTerminalTabId,
+    ),
+  );
   // Counts submitted commands not yet resolved by a completion signal.
   // Incremented when the user submits a line or an agent runs a command via
   // executeInTerminal, decremented once that command's completion is
@@ -710,6 +739,8 @@ const TerminalPanel = forwardRef(
     pendingWorkspaceSignalRef.current = 0;
     workspaceSignalCompletionBufferRef.current = "";
     shellIntegrationDetectedRef.current = false;
+    terminalCwdByTerminalIdRef.current.clear();
+    terminalCwdSignalBufferByTerminalIdRef.current.clear();
 
     if (workspaceSignalTimerRef.current !== null) {
       window.clearTimeout(workspaceSignalTimerRef.current);
@@ -803,6 +834,19 @@ const TerminalPanel = forwardRef(
     [cleanupTrackedTasks],
   );
 
+  const discardTerminalBuffer = useCallback((terminalId?: string | null) => {
+    if (!terminalId) {
+      return;
+    }
+
+    terminalOutputChunksRef.current = terminalOutputChunksRef.current.filter(
+      (chunk) => chunk.terminalId !== terminalId,
+    );
+    lastExecutedCommandByTerminalIdRef.current.delete(terminalId);
+    terminalCwdByTerminalIdRef.current.delete(terminalId);
+    terminalCwdSignalBufferByTerminalIdRef.current.delete(terminalId);
+  }, []);
+
   const appendTerminalOutputChunk = useCallback((
     text: string,
     source: "terminal" | "synthetic" = "terminal",
@@ -816,9 +860,24 @@ const TerminalPanel = forwardRef(
     const chunks = terminalOutputChunksRef.current;
     chunks.push({ id, text, timestamp: Date.now(), source, terminalId });
 
-    if (chunks.length > MAX_TERMINAL_OUTPUT_CHUNKS) {
-      const overflow = chunks.length - MAX_TERMINAL_OUTPUT_CHUNKS;
-      chunks.splice(0, overflow);
+    const retainedKey = terminalId ?? "";
+    let retainedForTerminal = 0;
+    const removeIndexes: number[] = [];
+
+    for (let index = chunks.length - 1; index >= 0; index--) {
+      const chunk = chunks[index];
+      if ((chunk.terminalId ?? "") !== retainedKey) {
+        continue;
+      }
+
+      retainedForTerminal += 1;
+      if (retainedForTerminal > MAX_TERMINAL_OUTPUT_CHUNKS) {
+        removeIndexes.push(index);
+      }
+    }
+
+    for (const index of removeIndexes) {
+      chunks.splice(index, 1);
     }
   }, []);
 
@@ -842,16 +901,50 @@ const TerminalPanel = forwardRef(
     return true;
   }, [getOutputChunksForTerminalId]);
 
-  const updateTerminalCwdFromOutput = useCallback((outputChunk: string) => {
+  const restoreTerminalCwd = useCallback((terminalId?: string) => {
+    const cwd =
+      (terminalId ? terminalCwdByTerminalIdRef.current.get(terminalId) : undefined) ??
+      workingDirRef.current;
+
+    if (!cwd) {
+      return;
+    }
+
+    terminalCwdRef.current = cwd;
+    setCurrentDir(cwd);
+  }, []);
+
+  const updateTerminalCwdFromOutput = useCallback((
+    outputChunk: string,
+    terminalId?: string,
+    sessionKey?: string,
+  ) => {
+    const previousBuffer = terminalId
+      ? terminalCwdSignalBufferByTerminalIdRef.current.get(terminalId) ?? ""
+      : terminalCwdSignalBufferRef.current;
     const result = parseCwdSignalFromTerminalOutput({
-      cwdSignalBuffer: terminalCwdSignalBufferRef.current,
+      cwdSignalBuffer: previousBuffer,
       terminalOutputChunk: outputChunk,
     });
-    terminalCwdSignalBufferRef.current = result.cwdSignalBuffer;
+    if (terminalId) {
+      terminalCwdSignalBufferByTerminalIdRef.current.set(
+        terminalId,
+        result.cwdSignalBuffer,
+      );
+    } else {
+      terminalCwdSignalBufferRef.current = result.cwdSignalBuffer;
+    }
 
     if (result.cwd) {
-      terminalCwdRef.current = result.cwd;
-      setCurrentDir(result.cwd);
+      if (terminalId) {
+        terminalCwdByTerminalIdRef.current.set(terminalId, result.cwd);
+      }
+
+      if (!sessionKey || sessionKey === activeSessionKeyRef.current) {
+        terminalCwdRef.current = result.cwd;
+        terminalCwdSignalBufferRef.current = result.cwdSignalBuffer;
+        setCurrentDir(result.cwd);
+      }
     }
   }, []);
 
@@ -1542,11 +1635,18 @@ const TerminalPanel = forwardRef(
           term.writeln("✓ Terminal ready");
         }
 
+        if (id) {
+          if (!terminalCwdByTerminalIdRef.current.has(id)) {
+            terminalCwdByTerminalIdRef.current.set(id, currentWorkingDir);
+          }
+          restoreTerminalCwd(id);
+        }
+
         setConnected(true);
 
         // Listen for terminal output from Rust
         unlisten = await listen<string>(`terminal-output-${id}`, (event) => {
-          updateTerminalCwdFromOutput(event.payload);
+          updateTerminalCwdFromOutput(event.payload, id ?? undefined, sessionKey);
           appendTerminalOutputChunk(event.payload, "terminal", id ?? undefined);
           term.write(event.payload);
           handleWorkspaceSignalForOutput(event.payload);
@@ -1718,6 +1818,7 @@ const TerminalPanel = forwardRef(
       getScopedSessionKey,
       getWorkspaceSessionKey,
       handleWorkspaceSignalForOutput,
+      restoreTerminalCwd,
       restoreTerminalBuffer,
       updateTerminalCwdFromOutput,
     ],
@@ -1762,6 +1863,8 @@ const TerminalPanel = forwardRef(
         }
       }
 
+      discardTerminalBuffer(session.terminalId);
+
       // Remove session from map after backend cleanup completes
       globalTerminalSessions.delete(sessionKey);
       console.log("🧹 Cleaned up terminal session:", {
@@ -1769,7 +1872,7 @@ const TerminalPanel = forwardRef(
         workspaceSessionKey,
       });
     }
-  }, [getScopedSessionKey, terminalInstanceKey]);
+  }, [discardTerminalBuffer, getScopedSessionKey, terminalInstanceKey]);
 
   const detachTerminalSession = useCallback(
     (workspaceSessionKey: string) => {
@@ -2742,7 +2845,17 @@ const TerminalPanel = forwardRef(
             const tabName = `Terminal ${index + 1}`;
 
             return (
-              <div className="terminal-tab-wrapper" key={tab.id}>
+              <div
+                className="terminal-tab-wrapper"
+                key={tab.id}
+                ref={(element) => {
+                  if (element) {
+                    terminalTabWrapperRefs.current.set(tab.id, element);
+                  } else {
+                    terminalTabWrapperRefs.current.delete(tab.id);
+                  }
+                }}
+              >
                 <div
                   className={`terminal-tab tab-base-item${isActive ? " active" : ""}`}
                   onClick={() => setActiveTerminalTabId(tab.id)}

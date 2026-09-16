@@ -124,7 +124,7 @@
   background: var(--tab-surface-hover);
 }
 
-.terminal-tab-close:hover {
+.terminal-tab-wrapper .terminal-tab-close:hover {
   background: var(--terminal-control-hover-bg);
   color: var(--terminal-text);
 }
