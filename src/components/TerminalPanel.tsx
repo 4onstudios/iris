@@ -343,7 +343,11 @@ export const getCommandTaskStatusForCompletion = (
   return "completed";
 };
 
-export type WorkspaceSignalAction = "none" | "emit" | "scheduleFallback";
+export type WorkspaceSignalAction =
+  | "none"
+  | "emit"
+  | "scheduleFallback"
+  | "cancelFallback";
 
 export type WorkspaceSignalDecision = {
   action: WorkspaceSignalAction;
@@ -372,14 +376,20 @@ export const decideWorkspaceSignalForOutput = ({
   pending: boolean;
   shellIntegrationDetected: boolean;
 }): WorkspaceSignalDecision => {
-  const nextShellIntegrationDetected =
-    shellIntegrationDetected ||
-    terminalOutputChunk.includes(SHELL_INTEGRATION_SEQUENCE_PREFIX);
-
   const completionResult = parseCompletionSignalFromTerminalOutput({
     completionSignalBuffer,
     terminalOutputChunk,
   });
+
+  // Inspect the accumulated buffer, not just this chunk: the PTY can split
+  // `\u001b]633;` across transport chunks, and a parsed completion is itself
+  // proof that integration is active.
+  const nextShellIntegrationDetected =
+    shellIntegrationDetected ||
+    completionResult.completed ||
+    completionResult.completionSignalBuffer.includes(
+      SHELL_INTEGRATION_SEQUENCE_PREFIX,
+    );
 
   if (!pending) {
     return {
@@ -400,9 +410,11 @@ export const decideWorkspaceSignalForOutput = ({
   }
 
   if (nextShellIntegrationDetected) {
-    // Wait for the authoritative completion signal instead of guessing.
+    // Wait for the authoritative completion signal instead of guessing, and
+    // cancel any fallback armed before we knew integration was available. A
+    // split OSC 633 prefix can arm one chunk before detection succeeds.
     return {
-      action: "none",
+      action: "cancelFallback",
       completionSignalBuffer: completionResult.completionSignalBuffer,
       shellIntegrationDetected: nextShellIntegrationDetected,
       pending,
@@ -656,16 +668,25 @@ const TerminalPanel = forwardRef(
    * Terminal commands mutate the workspace without going through the agent
    * tool pipeline, so the file tree has no other way to learn about `rm`,
    * `mv`, `mkdir`, `git checkout`, etc. We cannot know which paths changed,
-   * so we signal the terminal's working directory for a recursive re-scan.
+   * so we signal a recursive re-scan.
+   *
+   * This deliberately signals the workspace root rather than the terminal's
+   * live CWD. The shell hooks print the OSC 633;D completion sequence before
+   * the `P;Cwd=` update, and the two can arrive in separate PTY chunks, so at
+   * completion time `terminalCwdRef` may still hold the pre-`cd` directory.
+   * For `cd ../other && touch new.ts` that would refresh the wrong subtree.
+   * The signal is recursive and the explorer only re-reads already-loaded
+   * folders, so rooting it at the workspace covers every CWD a command may
+   * have ended in without depending on chunk ordering.
    */
   const emitWorkspaceChangeSignal = useCallback(() => {
-    const cwd = terminalCwdRef.current || workingDirRef.current;
-    if (!cwd) {
+    const workspaceRoot = workingDirRef.current || terminalCwdRef.current;
+    if (!workspaceRoot) {
       return;
     }
 
     eventBus.emit(Events.WORKSPACE_FILES_CHANGED, {
-      path: cwd,
+      path: workspaceRoot,
       tool: "terminalCommand",
       recursive: true,
     });
@@ -705,6 +726,11 @@ const TerminalPanel = forwardRef(
 
     if (decision.action === "emit") {
       emitWorkspaceChangeSignal();
+      return;
+    }
+
+    if (decision.action === "cancelFallback") {
+      // Timer already cleared above; integration will report completion.
       return;
     }
 

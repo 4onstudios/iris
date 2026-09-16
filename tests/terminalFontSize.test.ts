@@ -297,7 +297,7 @@ describe("decideWorkspaceSignalForOutput", () => {
       "\u001b]633;A\u0007sleep 1; touch new.ts\r\n",
       "",
     ]);
-    expect(actions).toEqual(["none", "none"]);
+    expect(actions).toEqual(["cancelFallback", "cancelFallback"]);
     expect(state.pending).toBe(true);
     expect(state.shellIntegrationDetected).toBe(true);
   });
@@ -307,7 +307,7 @@ describe("decideWorkspaceSignalForOutput", () => {
       "\u001b]633;A\u0007sleep 1; touch new.ts\r\n",
       COMPLETION,
     ]);
-    expect(actions).toEqual(["none", "emit"]);
+    expect(actions).toEqual(["cancelFallback", "emit"]);
     expect(state.pending).toBe(false);
   });
 
@@ -324,6 +324,40 @@ describe("decideWorkspaceSignalForOutput", () => {
 
   it("detects shell integration from any OSC 633 sequence", () => {
     const { state } = run(["\u001b]633;P;Cwd=/workspace\u0007"]);
+    expect(state.shellIntegrationDetected).toBe(true);
+  });
+
+  it("detects shell integration when the PTY splits the OSC 633 prefix", () => {
+    // The PTY can break a chunk anywhere, including mid-escape-sequence. If we
+    // only inspected the current chunk the prefix would never match and the
+    // next quiet command would fall back to the idle guess.
+    const { state } = run(["\u001b]6", "33;P;Cwd=/workspace\u0007"]);
+    expect(state.shellIntegrationDetected).toBe(true);
+  });
+
+  it("cancels an armed fallback once a split-prefix sequence is reassembled", () => {
+    // Regression: the first chunk arms the idle fallback because the prefix is
+    // still incomplete. Once the rest arrives we must explicitly cancel that
+    // timer, otherwise it fires mid-command and refreshes too early.
+    const { actions, state } = run([
+      "\u001b]6",
+      "33;A\u0007sleep 1; touch new.ts\r\n",
+      "",
+    ]);
+    expect(actions).toEqual([
+      "scheduleFallback",
+      "cancelFallback",
+      "cancelFallback",
+    ]);
+    expect(state.pending).toBe(true);
+    expect(state.shellIntegrationDetected).toBe(true);
+  });
+
+  it("treats a parsed completion as proof of shell integration", () => {
+    // Even if the prefix was truncated out of the buffer, successfully parsing
+    // a completion means the shell is emitting integration sequences.
+    const { actions, state } = run([`${COMPLETION}`]);
+    expect(actions).toEqual(["emit"]);
     expect(state.shellIntegrationDetected).toBe(true);
   });
 });
