@@ -259,6 +259,10 @@ export const sanitizeTerminalOutputForDisplay = (value: string): string => {
   return sanitizeTerminalOutput(value);
 };
 
+export const countSubmittedTerminalLines = (data: string): number => {
+  return (data.match(/\r\n|\r|\n/g) || []).length;
+};
+
 type CompletionSignalParseResult = {
   completionSignalBuffer: string;
   completed: boolean;
@@ -951,33 +955,22 @@ const TerminalPanel = forwardRef(
           lastExecutedCommandRef.current = command;
           taskId = `cmd-task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
           taskStartedAt = Date.now();
-          // Writes here bypass term.onData, which is what normally increments
-          // pendingWorkspaceSignalRef for user-typed commands. Without this,
-          // this command's own OSC 633;D completion would be observed with
-          // no pending command, get silently consumed, and never refresh the
-          // file tree - including after waitForCommandOutput times out and
-          // stops watching for it itself.
-          //
-          // Increment *before* awaiting the write, not after: the backend
-          // writes to (and can flush) the PTY before its invoke() promise
-          // resolves, so for fast commands the OSC 633;D completion can reach
-          // the terminal-output listener while this call is still awaiting.
-          // Incrementing afterward would let that completion be observed with
-          // pendingCount still at zero, be consumed as stale, and never
-          // refresh the explorer for this command. Roll the increment back if
-          // the write itself rejects, so a failed send doesn't leave the
-          // counter inflated waiting for a completion that will never arrive.
-          pendingWorkspaceSignalRef.current += 1;
+          const terminalInput = `${command}\n`;
+          const submittedLineCount = countSubmittedTerminalLines(terminalInput);
+          // Increment before awaiting the write because the PTY can flush a
+          // completion before invoke() resolves. Count each submission so a
+          // multi-line command reserves one slot per completion.
+          pendingWorkspaceSignalRef.current += submittedLineCount;
           try {
             // Write the command to the terminal with newline to execute it
             await invoke("write_to_terminal", {
               terminalId,
-              data: `${command}\n`,
+              data: terminalInput,
             });
           } catch (writeError) {
             pendingWorkspaceSignalRef.current = Math.max(
               0,
-              pendingWorkspaceSignalRef.current - 1,
+              pendingWorkspaceSignalRef.current - submittedLineCount,
             );
             throw writeError;
           }
@@ -1358,7 +1351,7 @@ const TerminalPanel = forwardRef(
           // multiple lines in one event, and each submitted line needs its
           // own slot in pendingWorkspaceSignalRef so its eventual completion
           // signal isn't swallowed by an earlier command's completion.
-          const submittedLineCount = (data.match(/\r\n|\r|\n/g) || []).length;
+          const submittedLineCount = countSubmittedTerminalLines(data);
           if (submittedLineCount > 0) {
             pendingWorkspaceSignalRef.current += submittedLineCount;
           }

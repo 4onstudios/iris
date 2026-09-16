@@ -61,6 +61,7 @@ Object.defineProperty(window, "getComputedStyle", {
 
 import {
   getTerminalFontSize,
+  countSubmittedTerminalLines,
   getCommandTaskStatusForCompletion,
   decideWorkspaceSignalForOutput,
   mergeCommandTask,
@@ -96,6 +97,7 @@ describe("getTerminalFontSize", () => {
   });
 });
 
+
 describe("sanitizeTerminalOutputForDisplay", () => {
   it("normalizes line endings and strips control characters", () => {
     const output = "line1\r\nline2\rline3\u0000\u0008\u000B\u000C";
@@ -113,6 +115,13 @@ describe("sanitizeTerminalOutputForDisplay", () => {
     const output = "build output\n\u001b]633;D;0\u0007\nnext line";
 
     expect(sanitizeTerminalOutputForDisplay(output)).toBe("build output\n\nnext line");
+  });
+});
+
+describe("countSubmittedTerminalLines", () => {
+  it("counts every line submission while treating CRLF as one submission", () => {
+    expect(countSubmittedTerminalLines("touch a\nsleep 1; touch b\n")).toBe(2);
+    expect(countSubmittedTerminalLines("touch a\r\nsleep 1\r")).toBe(2);
   });
 });
 
@@ -393,4 +402,3 @@ describe("decideWorkspaceSignalForOutput", () => {
     expect(state.pendingCount).toBe(0);
   });
 });
-
