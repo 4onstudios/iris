@@ -253,6 +253,65 @@ const pathsOverlap = (firstPath: string, secondPath: string): boolean =>
   firstPath.startsWith(`${secondPath}/`) ||
   secondPath.startsWith(`${firstPath}/`);
 
+const isPathAncestorOf = (parentPath: string, childPath: string): boolean =>
+  childPath.startsWith(`${parentPath}/`);
+
+export type WorkspaceRefreshRequest = {
+  path: string | null;
+  recursive: boolean;
+};
+
+export const coalesceWorkspaceRefreshRequests = (
+  requests: WorkspaceRefreshRequest[],
+): WorkspaceRefreshRequest[] => {
+  const coalesced: WorkspaceRefreshRequest[] = [];
+
+  for (const request of requests) {
+    if (!request.path) {
+      return [{ path: null, recursive: true }];
+    }
+
+    const path = normalizePathForLookup(request.path).replace(/\/+$/, "");
+    const normalizedRequest = { ...request, path };
+    const matchingIndex = coalesced.findIndex(
+      (existing) => existing.path === path,
+    );
+
+    if (matchingIndex >= 0) {
+      coalesced[matchingIndex] = {
+        ...coalesced[matchingIndex],
+        recursive:
+          coalesced[matchingIndex].recursive || normalizedRequest.recursive,
+      };
+      continue;
+    }
+
+    if (
+      coalesced.some(
+        (existing) =>
+          existing.recursive &&
+          existing.path !== null &&
+          isPathAncestorOf(existing.path, path),
+      )
+    ) {
+      continue;
+    }
+
+    if (normalizedRequest.recursive) {
+      for (let index = coalesced.length - 1; index >= 0; index -= 1) {
+        const existingPath = coalesced[index].path;
+        if (existingPath !== null && isPathAncestorOf(path, existingPath)) {
+          coalesced.splice(index, 1);
+        }
+      }
+    }
+
+    coalesced.push(normalizedRequest);
+  }
+
+  return coalesced;
+};
+
 /**
  * Tracks in-flight refreshes by their subtree root. A newer refresh only
  * invalidates a request for the same subtree or one of its ancestors or
@@ -277,9 +336,14 @@ export class RefreshGenerationTracker {
     return { path, generation, workspaceEpoch: this.workspaceEpoch };
   }
 
-  invalidateWorkspace(): void {
+  invalidateWorkspace(): number {
     this.workspaceEpoch += 1;
     this.latestByPath.clear();
+    return this.workspaceEpoch;
+  }
+
+  isWorkspaceCurrent(workspaceEpoch: number): boolean {
+    return workspaceEpoch === this.workspaceEpoch;
   }
 
   isCurrent(refresh: RefreshGeneration): boolean {

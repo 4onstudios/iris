@@ -70,6 +70,7 @@ import {
   applyFolderChildrenUpdates,
   collectLoadedFolderPaths,
   DEFAULT_REFRESH_CONCURRENCY,
+  coalesceWorkspaceRefreshRequests,
   findClosestKnownFolderPath,
   findFolderByPath,
   getParentDirectoryPath,
@@ -631,6 +632,8 @@ const Explorer = () => {
     // console.log("🎯 Target path:", folderPath);
 
     try {
+      const workspaceEpoch =
+        refreshGenerationTrackerRef.current.invalidateWorkspace();
       setIsLoading(true);
       setLoadingMessage(`Scanning "${folderPath}"...`);
       setDirectoryPath(folderPath);
@@ -674,6 +677,10 @@ const Explorer = () => {
 
         const scanTime = ((Date.now() - startTime) / 1000).toFixed(1);
         const folderName = folderPath.split(/[/\\]/).pop() || folderPath;
+
+        if (!refreshGenerationTrackerRef.current.isWorkspaceCurrent(workspaceEpoch)) {
+          return;
+        }
 
         updateWorkspace(folderPath, folderName);
         window.workspaceRoot = folderPath;
@@ -808,6 +815,10 @@ const Explorer = () => {
       console.log(`📊 ${folderCount} folders, ${fileCount} files`);
 
       const folderName = folderPath.split(/[/\\]/).pop() || folderPath;
+
+      if (!refreshGenerationTrackerRef.current.isWorkspaceCurrent(workspaceEpoch)) {
+        return;
+      }
 
       updateWorkspace(folderPath, folderName);
       window.workspaceRoot = folderPath;
@@ -1498,6 +1509,7 @@ const Explorer = () => {
       closeAllTabs();
     }
     eventBus.emit(Events.CHAT_CLEAR);
+    refreshGenerationTrackerRef.current.invalidateWorkspace();
     updateWorkspace(null, null);
     clearDesktopWorkspacePath();
     setDirectoryPath(null);
@@ -1656,6 +1668,7 @@ const Explorer = () => {
         await clearPersistedData();
         localStorage.removeItem("openTabs");
         localStorage.removeItem("activeTab");
+        refreshGenerationTrackerRef.current.invalidateWorkspace();
         window.workspaceStructure = null;
         window.directoryHandle = null;
         setFileStructure(null);
@@ -1738,6 +1751,8 @@ const Explorer = () => {
   const loadFolderFromHandle = async (dirHandle: FileSystemDirectoryHandle) => {
     let fileCount = 0;
     let folderCount = 0;
+    const workspaceEpoch =
+      refreshGenerationTrackerRef.current.invalidateWorkspace();
 
     setIsLoading(true);
     setLoadingMessage(`Scanning "${dirHandle.name}"...`);
@@ -1812,6 +1827,10 @@ const Explorer = () => {
       type: "folder" as const,
       children: rootItems,
     };
+
+    if (!refreshGenerationTrackerRef.current.isWorkspaceCurrent(workspaceEpoch)) {
+      return;
+    }
 
     window.workspaceStructure = rootStructure;
     window.directoryHandle = dirHandle;
@@ -2395,56 +2414,56 @@ const Explorer = () => {
         const pendingRefreshes = pendingWorkspaceRefreshesRef.current;
         pendingWorkspaceRefreshesRef.current = [];
 
-        void (async () => {
-          for (const {
+        const refreshRequests = coalesceWorkspaceRefreshRequests(
+          pendingRefreshes.map(({
             changedPath: pendingChangedPath,
             changedTool: pendingChangedTool,
             isRecursive: pendingIsRecursive,
-          } of pendingRefreshes) {
+          }) => {
             if (!pendingChangedPath) {
-              await refreshFileStructure();
-              continue;
+              return { path: null, recursive: true };
             }
 
             if (pendingIsRecursive) {
-              const subtreeRoot =
-                findClosestKnownFolderPath(
-                  resolvePathWithinWorkspace({
-                    targetPath: pendingChangedPath,
-                    directoryPath,
-                    fileStructurePath: fileStructure?.path,
-                    desktopWorkspacePath: getDesktopWorkspacePath(),
-                  }),
-                  fileStructure,
-                ) || fileStructure?.path;
-
-              if (!subtreeRoot) {
-                await refreshFileStructure();
-                continue;
-              }
-
-              const subtreeResult = await refreshLoadedSubtree(subtreeRoot);
-              if (subtreeResult === "missing") {
-                await refreshFileStructure();
-              }
-              continue;
+              return {
+                path:
+                  findClosestKnownFolderPath(
+                    resolvePathWithinWorkspace({
+                      targetPath: pendingChangedPath,
+                      directoryPath,
+                      fileStructurePath: fileStructure?.path,
+                      desktopWorkspacePath: getDesktopWorkspacePath(),
+                    }),
+                    fileStructure,
+                  ) || fileStructure?.path || null,
+                recursive: true,
+              };
             }
 
-            const refreshPath = resolveRefreshPathForChange({
-              changedPath: pendingChangedPath,
-              changedTool: pendingChangedTool,
-              directoryPath,
-              fileStructurePath: fileStructure?.path,
-              desktopWorkspacePath: getDesktopWorkspacePath(),
-              fileStructure,
-            });
+            return {
+              path: resolveRefreshPathForChange({
+                changedPath: pendingChangedPath,
+                changedTool: pendingChangedTool,
+                directoryPath,
+                fileStructurePath: fileStructure?.path,
+                desktopWorkspacePath: getDesktopWorkspacePath(),
+                fileStructure,
+              }),
+              recursive: false,
+            };
+          }),
+        );
 
-            if (!refreshPath) {
+        void (async () => {
+          for (const request of refreshRequests) {
+            if (!request.path) {
               await refreshFileStructure();
               continue;
             }
 
-            const refreshResult = await refreshFolderBranch(refreshPath);
+            const refreshResult = request.recursive
+              ? await refreshLoadedSubtree(request.path)
+              : await refreshFolderBranch(request.path);
             if (refreshResult === "missing") {
               await refreshFileStructure();
             }

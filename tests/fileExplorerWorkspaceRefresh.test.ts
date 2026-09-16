@@ -1,6 +1,7 @@
 import {
   applyFolderChildrenUpdates,
   collectLoadedFolderPaths,
+  coalesceWorkspaceRefreshRequests,
   findClosestKnownFolderPath,
   findFolderByPath,
   getDirectoryHandleForWorkspacePath,
@@ -65,6 +66,49 @@ describe("file explorer workspace refresh", () => {
       tracker.invalidateWorkspace();
 
       expect(tracker.isCurrent(refresh)).toBe(false);
+    });
+
+    it("identifies the current workspace epoch", () => {
+      const tracker = new RefreshGenerationTracker();
+      const workspaceEpoch = tracker.invalidateWorkspace();
+
+      expect(tracker.isWorkspaceCurrent(workspaceEpoch)).toBe(true);
+      tracker.invalidateWorkspace();
+      expect(tracker.isWorkspaceCurrent(workspaceEpoch)).toBe(false);
+    });
+  });
+
+  describe("coalesceWorkspaceRefreshRequests", () => {
+    it("keeps distinct branch refreshes while removing duplicate paths", () => {
+      expect(coalesceWorkspaceRefreshRequests([
+        { path: "/workspace/a", recursive: false },
+        { path: "/workspace/a", recursive: false },
+        { path: "/workspace/b", recursive: false },
+      ])).toEqual([
+        { path: "/workspace/a", recursive: false },
+        { path: "/workspace/b", recursive: false },
+      ]);
+    });
+
+    it("uses a recursive ancestor refresh instead of descendant refreshes", () => {
+      expect(coalesceWorkspaceRefreshRequests([
+        { path: "/workspace/src/components", recursive: false },
+        { path: "/workspace/src", recursive: true },
+      ])).toEqual([{ path: "/workspace/src", recursive: true }]);
+    });
+
+    it("ignores a descendant queued after its recursive ancestor", () => {
+      expect(coalesceWorkspaceRefreshRequests([
+        { path: "/workspace/src", recursive: true },
+        { path: "/workspace/src/components", recursive: false },
+      ])).toEqual([{ path: "/workspace/src", recursive: true }]);
+    });
+
+    it("uses one full refresh when a request has no refresh target", () => {
+      expect(coalesceWorkspaceRefreshRequests([
+        { path: "/workspace/src", recursive: true },
+        { path: null, recursive: true },
+      ])).toEqual([{ path: null, recursive: true }]);
     });
   });
 
