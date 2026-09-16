@@ -128,6 +128,7 @@ jest.mock("../src/library/eventBus", () => ({
     CLOSE_WORKSPACE: "CLOSE_WORKSPACE",
     REFRESH_WORKSPACE: "REFRESH_WORKSPACE",
     WORKSPACE_FILES_CHANGED: "WORKSPACE_FILES_CHANGED",
+    OPEN_WORKSPACE_PATH: "OPEN_WORKSPACE_PATH",
     OPEN_SEARCH_PANEL: "OPEN_SEARCH_PANEL",
     NAVIGATE_BACK: "NAVIGATE_BACK",
     NAVIGATE_FORWARD: "NAVIGATE_FORWARD",
@@ -700,6 +701,77 @@ describe("FileExplorer refresh bootstrap", () => {
     const treeAfterMove = mockExplorerTreeRender.mock.calls.at(-1)?.[0]?.rootNode;
     expect(findNode(treeAfterMove, "/workspace/hello.ts")).toBeNull();
     expect(findNode(treeAfterMove, "/workspace/src/hello.ts")).toBeTruthy();
+  });
+
+  it("discards a queued pathless refresh when the workspace changes", async () => {
+    mockIsTauri.mockReturnValue(true);
+    const eventHandlers = new Map<string, (payload?: unknown) => void>();
+    mockEventBusSubscribe.mockImplementation((eventName: unknown, handler: unknown) => {
+      eventHandlers.set(
+        String(eventName),
+        handler as (payload?: unknown) => void,
+      );
+      return jest.fn();
+    });
+    mockDialogOpen.mockResolvedValue("/workspace/one");
+    mockInvoke.mockImplementation((command: string, args?: Record<string, unknown>) => {
+      if (command === "list_workspace_tree") {
+        const cwd = String(args?.cwd);
+        return Promise.resolve([{
+          name: cwd.endsWith("/two") ? "two.ts" : "one.ts",
+          path: `${cwd}/${cwd.endsWith("/two") ? "two.ts" : "one.ts"}`,
+          isDirectory: false,
+          isFile: true,
+          hasChildren: false,
+        }]);
+      }
+      if (command === "get_git_status") {
+        return Promise.resolve({ files: [] });
+      }
+      return Promise.resolve([]);
+    });
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(
+          FileContext.Provider,
+          { value: { openFile: jest.fn(), closeAllTabs: jest.fn() } },
+          React.createElement(FileExplorer),
+        ),
+        container,
+      );
+    });
+
+    await act(async () => {
+      (container.querySelector(".open-folder-btn") as HTMLButtonElement)?.click();
+    });
+    await flushPromises();
+
+    act(() => {
+      eventHandlers.get("WORKSPACE_FILES_CHANGED")?.({});
+    });
+    await act(async () => {
+      eventHandlers.get("OPEN_WORKSPACE_PATH")?.({ path: "/workspace/two" });
+    });
+    await flushPromises();
+
+    act(() => {
+      jest.advanceTimersByTime(300);
+    });
+    await flushPromises();
+
+    const tree = mockExplorerTreeRender.mock.calls.at(-1)?.[0]?.rootNode;
+    expect(tree.path).toBe("/workspace/two");
+    expect(tree.children?.map((child: { name: string }) => child.name)).toEqual([
+      "two.ts",
+    ]);
+    expect(
+      mockInvoke.mock.calls.filter(
+        ([command, args]) =>
+          command === "list_workspace_tree" &&
+          (args as { cwd?: string } | undefined)?.cwd === "/workspace/one",
+      ),
+    ).toHaveLength(1);
   });
 
   it("keeps loaded descendants when a nested branch read fails", async () => {

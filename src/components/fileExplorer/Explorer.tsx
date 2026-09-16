@@ -175,6 +175,14 @@ const Explorer = () => {
   const fileMenuRef = useRef<HTMLDivElement | null>(null);
   const workspaceRefreshDebounceRef = useRef<number | null>(null);
   const fileOpenRequestRef = useRef(0);
+  const invalidateWorkspaceRefreshes = useCallback((): number => {
+    if (workspaceRefreshDebounceRef.current !== null) {
+      window.clearTimeout(workspaceRefreshDebounceRef.current);
+      workspaceRefreshDebounceRef.current = null;
+    }
+    pendingWorkspaceRefreshesRef.current = [];
+    return refreshGenerationTrackerRef.current.invalidateWorkspace();
+  }, []);
 
   useLayoutEffect(() => {
     if (!contextMenu) {
@@ -632,8 +640,7 @@ const Explorer = () => {
     // console.log("🎯 Target path:", folderPath);
 
     try {
-      const workspaceEpoch =
-        refreshGenerationTrackerRef.current.invalidateWorkspace();
+      const workspaceEpoch = invalidateWorkspaceRefreshes();
       setIsLoading(true);
       setLoadingMessage(`Scanning "${folderPath}"...`);
       setDirectoryPath(folderPath);
@@ -1509,7 +1516,7 @@ const Explorer = () => {
       closeAllTabs();
     }
     eventBus.emit(Events.CHAT_CLEAR);
-    refreshGenerationTrackerRef.current.invalidateWorkspace();
+    invalidateWorkspaceRefreshes();
     updateWorkspace(null, null);
     setIsLoading(false);
     setLoadingMessage("");
@@ -1528,7 +1535,7 @@ const Explorer = () => {
         detail: { path: null },
       }),
     );
-  }, [isTauriApp, closeAllTabs, updateWorkspace]);
+  }, [isTauriApp, closeAllTabs, invalidateWorkspaceRefreshes, updateWorkspace]);
 
   useEffect(() => {
     const unsubscribeOpenWorkspacePath = eventBus.subscribe(
@@ -1670,7 +1677,7 @@ const Explorer = () => {
         await clearPersistedData();
         localStorage.removeItem("openTabs");
         localStorage.removeItem("activeTab");
-        refreshGenerationTrackerRef.current.invalidateWorkspace();
+        invalidateWorkspaceRefreshes();
         window.workspaceStructure = null;
         window.directoryHandle = null;
         setFileStructure(null);
@@ -1753,8 +1760,7 @@ const Explorer = () => {
   const loadFolderFromHandle = async (dirHandle: FileSystemDirectoryHandle) => {
     let fileCount = 0;
     let folderCount = 0;
-    const workspaceEpoch =
-      refreshGenerationTrackerRef.current.invalidateWorkspace();
+    const workspaceEpoch = invalidateWorkspaceRefreshes();
 
     setIsLoading(true);
     setLoadingMessage(`Scanning "${dirHandle.name}"...`);
@@ -2141,7 +2147,7 @@ const Explorer = () => {
   }, [handleFolderSelect]);
 
   const refreshFileStructure = useCallback(async () => {
-    refreshGenerationTrackerRef.current.invalidateWorkspace();
+    invalidateWorkspaceRefreshes();
 
     if (isTauriApp && directoryPath) {
       await loadTauriFolder(directoryPath);
@@ -2151,7 +2157,12 @@ const Explorer = () => {
     if (directoryHandle) {
       await loadFolderFromHandle(directoryHandle);
     }
-  }, [directoryHandle, directoryPath, isTauriApp]);
+  }, [
+    directoryHandle,
+    directoryPath,
+    invalidateWorkspaceRefreshes,
+    isTauriApp,
+  ]);
 
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(Events.REFRESH_WORKSPACE, () => {
@@ -2371,12 +2382,34 @@ const Explorer = () => {
     return "updated";
   }, [fileStructure, isTauriApp, loadFolderChildren]);
 
+  const workspaceRefreshContextRef = useRef({
+    directoryHandle,
+    directoryPath,
+    fileStructure,
+    refreshFileStructure,
+    refreshFolderBranch,
+    refreshLoadedSubtree,
+  });
+  workspaceRefreshContextRef.current = {
+    directoryHandle,
+    directoryPath,
+    fileStructure,
+    refreshFileStructure,
+    refreshFolderBranch,
+    refreshLoadedSubtree,
+  };
+
   useEffect(() => {
     const scheduleWorkspaceRefresh = (
       payload: unknown,
       fallbackTool: string | null = null,
     ) => {
-      if (!fileStructure && !directoryPath && !directoryHandle) {
+      const currentContext = workspaceRefreshContextRef.current;
+      if (
+        !currentContext.fileStructure &&
+        !currentContext.directoryPath &&
+        !currentContext.directoryHandle
+      ) {
         return;
       }
 
@@ -2393,7 +2426,8 @@ const Explorer = () => {
       if (
         typeof changedPath === "string" &&
         changedPath.trim().length > 0 &&
-        !isWithinActiveWorkspace(changedPath)
+        currentContext.directoryPath &&
+        !isPathWithinRoot(changedPath, currentContext.directoryPath)
       ) {
         return;
       }
@@ -2415,6 +2449,7 @@ const Explorer = () => {
         workspaceRefreshDebounceRef.current = null;
         const pendingRefreshes = pendingWorkspaceRefreshesRef.current;
         pendingWorkspaceRefreshesRef.current = [];
+        const latestContext = workspaceRefreshContextRef.current;
 
         const refreshRequests = coalesceWorkspaceRefreshRequests(
           pendingRefreshes.map(({
@@ -2432,12 +2467,12 @@ const Explorer = () => {
                   findClosestKnownFolderPath(
                     resolvePathWithinWorkspace({
                       targetPath: pendingChangedPath,
-                      directoryPath,
-                      fileStructurePath: fileStructure?.path,
+                      directoryPath: latestContext.directoryPath,
+                      fileStructurePath: latestContext.fileStructure?.path,
                       desktopWorkspacePath: getDesktopWorkspacePath(),
                     }),
-                    fileStructure,
-                  ) || fileStructure?.path || null,
+                    latestContext.fileStructure,
+                  ) || latestContext.fileStructure?.path || null,
                 recursive: true,
               };
             }
@@ -2446,10 +2481,10 @@ const Explorer = () => {
               path: resolveRefreshPathForChange({
                 changedPath: pendingChangedPath,
                 changedTool: pendingChangedTool,
-                directoryPath,
-                fileStructurePath: fileStructure?.path,
+                directoryPath: latestContext.directoryPath,
+                fileStructurePath: latestContext.fileStructure?.path,
                 desktopWorkspacePath: getDesktopWorkspacePath(),
-                fileStructure,
+                fileStructure: latestContext.fileStructure,
               }),
               recursive: false,
             };
@@ -2459,15 +2494,15 @@ const Explorer = () => {
         void (async () => {
           for (const request of refreshRequests) {
             if (!request.path) {
-              await refreshFileStructure();
+              await latestContext.refreshFileStructure();
               continue;
             }
 
             const refreshResult = request.recursive
-              ? await refreshLoadedSubtree(request.path)
-              : await refreshFolderBranch(request.path);
+              ? await latestContext.refreshLoadedSubtree(request.path)
+              : await latestContext.refreshFolderBranch(request.path);
             if (refreshResult === "missing") {
-              await refreshFileStructure();
+              await latestContext.refreshFileStructure();
             }
           }
         })();
@@ -2486,18 +2521,6 @@ const Explorer = () => {
     return () => {
       unsubscribeWorkspaceChanges();
       unsubscribeFileSaves();
-    };
-  }, [
-    directoryHandle,
-    directoryPath,
-    fileStructure,
-    refreshFileStructure,
-    refreshFolderBranch,
-    refreshLoadedSubtree,
-  ]);
-
-  useEffect(() => {
-    return () => {
       if (workspaceRefreshDebounceRef.current) {
         window.clearTimeout(workspaceRefreshDebounceRef.current);
         workspaceRefreshDebounceRef.current = null;
