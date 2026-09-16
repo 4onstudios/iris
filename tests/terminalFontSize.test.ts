@@ -360,4 +360,23 @@ describe("decideWorkspaceSignalForOutput", () => {
     expect(actions).toEqual(["emit"]);
     expect(state.shellIntegrationDetected).toBe(true);
   });
+
+  it("consumes a completion observed while no command is pending", () => {
+    // executeInTerminal writes bypass term.onData, so their completion is
+    // observed here with pending === false. If the stale sequence stayed in
+    // the buffer, the next manual command's first chunk would immediately
+    // re-match it and emit before the new command actually finishes.
+    const { actions, state } = run([COMPLETION], { pending: false });
+    expect(actions).toEqual(["none"]);
+    expect(state.completionSignalBuffer).toBe("");
+
+    const next = decideWorkspaceSignalForOutput({
+      completionSignalBuffer: state.completionSignalBuffer,
+      terminalOutputChunk: "echo hi\r\n",
+      pending: true,
+      shellIntegrationDetected: state.shellIntegrationDetected,
+    });
+    expect(next.action).not.toBe("emit");
+    expect(next.pending).toBe(true);
+  });
 });

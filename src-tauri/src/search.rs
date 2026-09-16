@@ -113,12 +113,14 @@ fn read_directory_entries(
 
     let mut items: Vec<WorkspaceTreeEntry> = Vec::new();
 
-    for entry in read_dir.flatten() {
+    for entry in read_dir {
+        // Propagate iteration and metadata errors instead of silently
+        // dropping the affected entry: a partial listing here would look
+        // identical to a complete one, and the frontend treats a successful
+        // listing as authoritative, removing any entries it doesn't see.
+        let entry = entry?;
         let entry_path = entry.path();
-        let metadata = match entry.metadata() {
-            Ok(metadata) => metadata,
-            Err(_) => continue,
-        };
+        let metadata = entry.metadata()?;
 
         if metadata.is_dir() && should_skip_dir(&entry_path) {
             continue;

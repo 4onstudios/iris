@@ -392,9 +392,18 @@ export const decideWorkspaceSignalForOutput = ({
     );
 
   if (!pending) {
+    // Commands sent through executeInTerminal bypass term.onData, so their
+    // completion is observed here with no pending command. If we kept the
+    // buffer as-is, that stale completion would still be sitting in it, and
+    // the next manual command's first output chunk would immediately
+    // re-match it, emitting a refresh and clearing `pending` before the new
+    // command actually finishes. Consume it so only genuinely new signals
+    // can complete a future command.
     return {
       action: "none",
-      completionSignalBuffer: completionResult.completionSignalBuffer,
+      completionSignalBuffer: completionResult.completed
+        ? ""
+        : completionResult.completionSignalBuffer,
       shellIntegrationDetected: nextShellIntegrationDetected,
       pending,
     };
