@@ -707,6 +707,7 @@ const TerminalPanel = forwardRef(
   const xtermRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
   const terminalOutputChunksRef = useRef<TerminalOutputChunk[]>([]);
+  const terminalOutputChunkCountsRef = useRef<Map<string, number>>(new Map());
   const nextTerminalOutputChunkIdRef = useRef(1);
   const lastExecutedCommandByTerminalIdRef = useRef<Map<string, string>>(new Map());
   const terminalCwdRef = useRef<string | null>(workingDir);
@@ -842,6 +843,7 @@ const TerminalPanel = forwardRef(
     terminalOutputChunksRef.current = terminalOutputChunksRef.current.filter(
       (chunk) => chunk.terminalId !== terminalId,
     );
+    terminalOutputChunkCountsRef.current.delete(terminalId);
     lastExecutedCommandByTerminalIdRef.current.delete(terminalId);
     terminalCwdByTerminalIdRef.current.delete(terminalId);
     terminalCwdSignalBufferByTerminalIdRef.current.delete(terminalId);
@@ -860,25 +862,29 @@ const TerminalPanel = forwardRef(
     const chunks = terminalOutputChunksRef.current;
     chunks.push({ id, text, timestamp: Date.now(), source, terminalId });
 
+    // Track each terminal's retained chunk count so we only touch the
+    // shared buffer when this terminal is actually over its limit, instead
+    // of rescanning the whole (potentially multi-terminal) array on every
+    // single output event — that unconditional scan can add up to a
+    // noticeable main-thread stall under heavy output across several tabs.
     const retainedKey = terminalId ?? "";
-    let retainedForTerminal = 0;
-    const removeIndexes: number[] = [];
+    const counts = terminalOutputChunkCountsRef.current;
+    const newCount = (counts.get(retainedKey) ?? 0) + 1;
 
-    for (let index = chunks.length - 1; index >= 0; index--) {
-      const chunk = chunks[index];
-      if ((chunk.terminalId ?? "") !== retainedKey) {
-        continue;
-      }
-
-      retainedForTerminal += 1;
-      if (retainedForTerminal > MAX_TERMINAL_OUTPUT_CHUNKS) {
-        removeIndexes.push(index);
-      }
+    if (newCount <= MAX_TERMINAL_OUTPUT_CHUNKS) {
+      counts.set(retainedKey, newCount);
+      return;
     }
 
-    for (const index of removeIndexes) {
-      chunks.splice(index, 1);
+    // Over the limit by exactly one (the invariant is restored after every
+    // call), so evict only the single oldest chunk for this terminal.
+    for (let index = 0; index < chunks.length; index++) {
+      if ((chunks[index].terminalId ?? "") === retainedKey) {
+        chunks.splice(index, 1);
+        break;
+      }
     }
+    counts.set(retainedKey, MAX_TERMINAL_OUTPUT_CHUNKS);
   }, []);
 
   const getOutputChunksForTerminalId = useCallback((terminalId?: string) => {
