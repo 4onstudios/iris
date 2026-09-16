@@ -28,7 +28,10 @@ export const getWorkspaceRelativeFolderPath = (
     return "";
   }
 
-  if (normalizedFolderPath.startsWith(`${normalizedRootPath}/`)) {
+  if (
+    isAbsoluteWorkspacePath(normalizedRootPath) &&
+    normalizedFolderPath.startsWith(`${normalizedRootPath}/`)
+  ) {
     return normalizedFolderPath.slice(normalizedRootPath.length + 1);
   }
 

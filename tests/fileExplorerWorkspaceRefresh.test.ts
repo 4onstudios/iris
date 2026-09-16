@@ -54,6 +54,9 @@ describe("file explorer workspace refresh", () => {
 
   it("keeps browser workspace paths root-relative during refresh and creation", () => {
     expect(getWorkspaceRelativeFolderPath("project", "project")).toBe("");
+    expect(
+      getWorkspaceRelativeFolderPath("project/components", "project"),
+    ).toBe("project/components");
     expect(getWorkspaceRelativeFolderPath("src/components", "project")).toBe(
       "src/components",
     );
@@ -61,6 +64,15 @@ describe("file explorer workspace refresh", () => {
     expect(getWorkspaceChildPath("src", "project", "index.ts")).toBe(
       "src/index.ts",
     );
+  });
+
+  it("strips an absolute workspace root from desktop folder paths", () => {
+    expect(
+      getWorkspaceRelativeFolderPath(
+        "/Users/example/project/components",
+        "/Users/example/project",
+      ),
+    ).toBe("components");
   });
 
   it("resolves browser directory handles using root-relative paths", async () => {
