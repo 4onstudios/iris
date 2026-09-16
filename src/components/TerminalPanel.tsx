@@ -176,8 +176,29 @@ type TerminalTab = {
   id: string;
 };
 
+type TerminalHistoryEntry = {
+  id: number;
+  content: string;
+  type: string;
+  timestamp: Date;
+};
+
+type SimulatedTerminalState = {
+  history: TerminalHistoryEntry[];
+  currentInput: string;
+  commandHistory: string[];
+  historyIndex: number;
+};
+
 const createTerminalTab = (): TerminalTab => ({
   id: `terminal-tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+});
+
+const createSimulatedTerminalState = (): SimulatedTerminalState => ({
+  history: [],
+  currentInput: "",
+  commandHistory: [],
+  historyIndex: -1,
 });
 
 const normalizeWorkspacePath = (path: string): string => {
@@ -524,10 +545,6 @@ const TerminalPanel = forwardRef(
     ref: any,
   ) => {
   const { mode: themeMode } = useTheme();
-  const [history, setHistory] = useState<{ id: number; content: string; type: string; timestamp: Date }[]>([]);
-  const [currentInput, setCurrentInput] = useState("");
-  const [commandHistory, setCommandHistory] = useState<string[]>([]);
-  const [historyIndex, setHistoryIndex] = useState(-1);
   const [currentDir, setCurrentDir] = useState("");
   const [connected, setConnected] = useState(false);
   const [useRealTerminal, setUseRealTerminal] = useState(() => isTauri());
@@ -542,6 +559,11 @@ const TerminalPanel = forwardRef(
   ]);
   const terminalTabsRef = useRef<TerminalTab[]>(terminalTabs);
   const [activeTerminalTabId, setActiveTerminalTabId] = useState("terminal-tab-initial");
+  const [simulatedTerminalStates, setSimulatedTerminalStates] = useState<
+    Record<string, SimulatedTerminalState>
+  >(() => ({
+    "terminal-tab-initial": createSimulatedTerminalState(),
+  }));
   const workspacePathRequestIdRef = useRef(0);
   const [securityWarningDismissed, setSecurityWarningDismissed] = useState(
     () => {
@@ -576,6 +598,83 @@ const TerminalPanel = forwardRef(
       terminalTabs[0],
     [activeTerminalTabId, terminalTabs],
   );
+  const activeSimulatedTerminalState =
+    simulatedTerminalStates[activeTerminalTabId] ??
+    createSimulatedTerminalState();
+  const history = activeSimulatedTerminalState.history;
+  const currentInput = activeSimulatedTerminalState.currentInput;
+  const commandHistory = activeSimulatedTerminalState.commandHistory;
+  const historyIndex = activeSimulatedTerminalState.historyIndex;
+
+  const updateActiveSimulatedTerminalState = useCallback(
+    (
+      updater: (
+        current: SimulatedTerminalState,
+      ) => SimulatedTerminalState,
+    ) => {
+      setSimulatedTerminalStates((prev) => {
+        const current =
+          prev[activeTerminalTabId] ?? createSimulatedTerminalState();
+        return {
+          ...prev,
+          [activeTerminalTabId]: updater(current),
+        };
+      });
+    },
+    [activeTerminalTabId],
+  );
+
+  const setHistory = useCallback(
+    (value: React.SetStateAction<TerminalHistoryEntry[]>) => {
+      updateActiveSimulatedTerminalState((current) => ({
+        ...current,
+        history:
+          typeof value === "function"
+            ? value(current.history)
+            : value,
+      }));
+    },
+    [updateActiveSimulatedTerminalState],
+  );
+
+  const setCurrentInput = useCallback(
+    (value: React.SetStateAction<string>) => {
+      updateActiveSimulatedTerminalState((current) => ({
+        ...current,
+        currentInput:
+          typeof value === "function"
+            ? value(current.currentInput)
+            : value,
+      }));
+    },
+    [updateActiveSimulatedTerminalState],
+  );
+
+  const setCommandHistory = useCallback(
+    (value: React.SetStateAction<string[]>) => {
+      updateActiveSimulatedTerminalState((current) => ({
+        ...current,
+        commandHistory:
+          typeof value === "function"
+            ? value(current.commandHistory)
+            : value,
+      }));
+    },
+    [updateActiveSimulatedTerminalState],
+  );
+
+  const setHistoryIndex = useCallback(
+    (value: React.SetStateAction<number>) => {
+      updateActiveSimulatedTerminalState((current) => ({
+        ...current,
+        historyIndex:
+          typeof value === "function"
+            ? value(current.historyIndex)
+            : value,
+      }));
+    },
+    [updateActiveSimulatedTerminalState],
+  );
 
   const isOpenRef = useRef(isOpen);
   isOpenRef.current = isOpen;
@@ -589,7 +688,7 @@ const TerminalPanel = forwardRef(
     Array<{ id: number; text: string; timestamp: number; source: "terminal" | "synthetic"; terminalId?: string }>
   >([]);
   const nextTerminalOutputChunkIdRef = useRef(1);
-  const lastExecutedCommandRef = useRef<string | null>(null);
+  const lastExecutedCommandByTerminalIdRef = useRef<Map<string, string>>(new Map());
   const terminalCwdRef = useRef<string | null>(workingDir);
   const terminalCwdSignalBufferRef = useRef<string>("");
   const terminalCommandTasksRef = useRef<Map<string, TerminalCommandTask>>(new Map());
@@ -868,7 +967,7 @@ const TerminalPanel = forwardRef(
         timestamp: new Date(),
       },
     ]);
-  }, []);
+  }, [setHistory]);
 
 
 
@@ -957,6 +1056,15 @@ const TerminalPanel = forwardRef(
     localStorage.setItem("terminalSecurityWarningDismissed", "true");
   }, []);
 
+  const getActiveTerminalSession = useCallback(() => {
+    const workspaceSessionKey = getWorkspaceSessionKey(
+      workingDirRef.current || workingDir || "default",
+      activeTerminalTabId,
+    );
+    const sessionKey = getScopedSessionKey(workspaceSessionKey);
+    return globalTerminalSessions.get(sessionKey);
+  }, [activeTerminalTabId, getScopedSessionKey, getWorkspaceSessionKey, workingDir]);
+
   // Expose method to execute commands in terminal via ref
   useImperativeHandle(
     ref,
@@ -970,10 +1078,7 @@ const TerminalPanel = forwardRef(
           return { success: false, error: "Terminal not available" };
         }
 
-        const workspaceSessionKey = getWorkspaceSessionKey(workingDir || "default");
-        const sessionKey = getScopedSessionKey(workspaceSessionKey);
-        console.log("📡 Looking for session with key:", sessionKey);
-        const session = globalTerminalSessions.get(sessionKey);
+        const session = getActiveTerminalSession();
         console.log(
           "📡 Session found:",
           !!session,
@@ -1001,7 +1106,7 @@ const TerminalPanel = forwardRef(
           // exclude it from the captured output.
           commandMarkerId = nextTerminalOutputChunkIdRef.current;
           appendTerminalOutputChunk(`${command}\n`, "synthetic", terminalId);
-          lastExecutedCommandRef.current = command;
+          lastExecutedCommandByTerminalIdRef.current.set(terminalId, command);
           taskId = `cmd-task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
           taskStartedAt = Date.now();
           const terminalInput = `${command}\n`;
@@ -1193,12 +1298,20 @@ const TerminalPanel = forwardRef(
         sinceChunkId,
         maxChars = MAX_TERMINAL_CAPTURE_CHARS,
       }: GetTerminalOutputParams = {}): GetTerminalOutputResult => {
+        const activeTerminalId = getActiveTerminalSession()?.terminalId as
+          | string
+          | undefined;
         const matchedChunks =
           typeof sinceChunkId === "number"
             ? terminalOutputChunksRef.current.filter(
-                (chunk) => chunk.id >= sinceChunkId,
+                (chunk) =>
+                  chunk.id >= sinceChunkId &&
+                  (!activeTerminalId || chunk.terminalId === activeTerminalId),
               )
-            : terminalOutputChunksRef.current.slice();
+            : terminalOutputChunksRef.current.filter(
+                (chunk) =>
+                  !activeTerminalId || chunk.terminalId === activeTerminalId,
+              );
         const combined = sanitizeTerminalOutputForDisplay(
           matchedChunks.map((chunk) => chunk.text).join(""),
         );
@@ -1221,11 +1334,21 @@ const TerminalPanel = forwardRef(
           }
         }
 
-        const lastCommand = lastExecutedCommandRef.current || undefined;
+        const activeTerminalId = getActiveTerminalSession()?.terminalId as
+          | string
+          | undefined;
+        const lastCommand = activeTerminalId
+          ? lastExecutedCommandByTerminalIdRef.current.get(activeTerminalId)
+          : undefined;
         const lastCommandOutput = lastCommand
           ? (() => {
+              const chunks = activeTerminalId
+                ? terminalOutputChunksRef.current.filter(
+                    (chunk) => chunk.terminalId === activeTerminalId,
+                  )
+                : terminalOutputChunksRef.current;
               const combined = sanitizeTerminalOutputForDisplay(
-                terminalOutputChunksRef.current.map((chunk) => chunk.text).join(""),
+                chunks.map((chunk) => chunk.text).join(""),
               );
               const trimmed = combined.trim();
               if (trimmed.length === 0) {
@@ -1244,15 +1367,12 @@ const TerminalPanel = forwardRef(
         };
       },
       isTerminalReady: () => {
-        const workspaceSessionKey = getWorkspaceSessionKey(workingDir || "default");
-        const sessionKey = getScopedSessionKey(workspaceSessionKey);
-        const session = globalTerminalSessions.get(sessionKey);
+        const session = getActiveTerminalSession();
         const isReady =
           useRealTerminal && isOpen && session && session.terminalId;
         console.log("🔍 isTerminalReady check:", {
           useRealTerminal,
           isOpen,
-          sessionKey,
           hasSession: !!session,
           terminalId: session?.terminalId,
           isReady,
@@ -1262,6 +1382,7 @@ const TerminalPanel = forwardRef(
     }),
     [
       cleanupTrackedTasks,
+      getActiveTerminalSession,
       getScopedSessionKey,
       getWorkspaceSessionKey,
       isOpen,
@@ -1576,7 +1697,9 @@ const TerminalPanel = forwardRef(
     [
       addOutput,
       appendTerminalOutputChunk,
+      activeTerminalTabId,
       getScopedSessionKey,
+      getWorkspaceSessionKey,
       handleWorkspaceSignalForOutput,
       updateTerminalCwdFromOutput,
     ],
@@ -2237,6 +2360,19 @@ const TerminalPanel = forwardRef(
     detachTerminalSession,
   ]);
 
+  useEffect(() => {
+    return () => {
+      const workspaceRootSessionKey = workingDirRef.current || "default";
+      Promise.all(
+        terminalTabsRef.current.map((tab) =>
+          cleanupTerminalSession(`${workspaceRootSessionKey}::${tab.id}`),
+        ),
+      ).catch((err) =>
+        console.error("Cleanup error while unmounting terminal panel:", err),
+      );
+    };
+  }, [cleanupTerminalSession]);
+
   // Update working dir when workspace changes
   useEffect(() => {
     const handleWorkspaceChange = (event?: Event) => {
@@ -2536,6 +2672,10 @@ const TerminalPanel = forwardRef(
   const handleNewTerminalTab = () => {
     const nextTab = createTerminalTab();
     setTerminalTabs((prev) => [...prev, nextTab]);
+    setSimulatedTerminalStates((prev) => ({
+      ...prev,
+      [nextTab.id]: createSimulatedTerminalState(),
+    }));
     setActiveTerminalTabId(nextTab.id);
   };
 
@@ -2555,6 +2695,11 @@ const TerminalPanel = forwardRef(
     );
 
     setTerminalTabs((prev) => prev.filter((tab) => tab.id !== tabId));
+    setSimulatedTerminalStates((prev) => {
+      const next = { ...prev };
+      delete next[tabId];
+      return next;
+    });
 
     if (tabId === activeTerminalTabId) {
       const fallbackTab =
@@ -2579,45 +2724,35 @@ const TerminalPanel = forwardRef(
             const tabName = `Terminal ${index + 1}`;
 
             return (
-              <div
-                key={tab.id}
-                className={`terminal-tab tab-base-item${isActive ? " active" : ""}`}
-                onClick={() => setActiveTerminalTabId(tab.id)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    setActiveTerminalTabId(tab.id);
-                  }
-                }}
-                aria-selected={isActive}
-                role="tab"
-                tabIndex={0}
-              >
-                <span className="terminal-icon">$</span>
-                <span className="terminal-tab-name">
-                  {useRealTerminal ? tabName : `${tabName} (Simulated)`}
-                </span>
+              <div className="terminal-tab-wrapper" key={tab.id}>
+                <div
+                  className={`terminal-tab tab-base-item${isActive ? " active" : ""}`}
+                  onClick={() => setActiveTerminalTabId(tab.id)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      setActiveTerminalTabId(tab.id);
+                    }
+                  }}
+                  aria-selected={isActive}
+                  role="tab"
+                  tabIndex={0}
+                >
+                  <span className="terminal-icon">$</span>
+                  <span className="terminal-tab-name">
+                    {useRealTerminal ? tabName : `${tabName} (Simulated)`}
+                  </span>
+                </div>
                 {terminalTabs.length > 1 && (
-                  <span
+                  <button
+                    type="button"
                     className="terminal-tab-close"
-                    role="button"
-                    tabIndex={0}
                     title={`Close ${tabName}`}
                     aria-label={`Close ${tabName}`}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      handleCloseTerminalTab(tab.id);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        handleCloseTerminalTab(tab.id);
-                      }
-                    }}
+                    onClick={() => handleCloseTerminalTab(tab.id)}
                   >
                     <Close width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-                  </span>
+                  </button>
                 )}
               </div>
             );

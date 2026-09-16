@@ -86,6 +86,7 @@ jest.mock("../src/components/icons", () => ({
   Refresh: "span",
   Close: "span",
   Minimize: "span",
+  PlusCircle: "span",
 }));
 
 const cssVars: Record<string, string> = {
