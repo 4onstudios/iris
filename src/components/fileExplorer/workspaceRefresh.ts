@@ -106,8 +106,15 @@ export const resolvePathWithinWorkspace = ({
     desktopWorkspacePath ||
     "";
 
-  if (!workspaceRootCandidate) {
-    return normalizedTarget;
+  // A browser (File System Access API) workspace's root node path is a
+  // virtual name (e.g. the picked directory's handle name), not a real
+  // filesystem path, and every other node in that tree is already stored
+  // root-relative (it does not carry that name as a prefix). Prepending it
+  // here would turn "src/file.ts" into "root/src/file.ts", which only
+  // matches the tree's root node instead of the already-loaded "src" folder,
+  // so keep browser-mode paths in that root-relative namespace as-is.
+  if (!workspaceRootCandidate || !isAbsoluteWorkspacePath(workspaceRootCandidate)) {
+    return normalizedTarget.replace(/^\.\//, "");
   }
 
   const normalizedRoot = normalizePathForLookup(workspaceRootCandidate).replace(/\/$/, "");
@@ -295,6 +302,43 @@ export const reconcileFolderChildren = (
   });
 };
 
+/**
+ * Merges a fresh directory listing into `node`'s children, preserving each
+ * still-loaded descendant folder's own children array and expansion state.
+ * Shared by `updateFolderChildren` (single-folder updates) and
+ * `applyFolderChildrenUpdates` (many-folder updates in one traversal) so both
+ * apply a refreshed listing identically.
+ */
+const mergeRefreshedChildrenIntoNode = (
+  node: ExplorerNode,
+  refreshedChildren: ExplorerNode[],
+  newlyCreatedEmptyChildPath?: string,
+): ExplorerNode => {
+  const normalizedNewChildPath = newlyCreatedEmptyChildPath
+    ? normalizePathForLookup(newlyCreatedEmptyChildPath).replace(/\/+$/, "")
+    : null;
+  const children = normalizedNewChildPath
+    ? refreshedChildren.map((child) => {
+        const normalizedChildPath = normalizePathForLookup(child.path).replace(/\/+$/, "");
+        if (child.type !== "folder" || normalizedChildPath !== normalizedNewChildPath) {
+          return child;
+        }
+
+        return {
+          ...child,
+          children: [],
+          _needsLoad: false,
+        };
+      })
+    : refreshedChildren;
+
+  return {
+    ...node,
+    children: reconcileFolderChildren(node.children || [], children),
+    _needsLoad: false,
+  };
+};
+
 export const updateFolderChildren = (
   fileStructure: ExplorerNode,
   folderPath: string,
@@ -305,29 +349,11 @@ export const updateFolderChildren = (
   const normalizedNodePath = normalizePathForLookup(fileStructure.path).replace(/\/+$/, "");
 
   if (fileStructure.type === "folder" && normalizedNodePath === normalizedFolderPath) {
-    const normalizedNewChildPath = newlyCreatedEmptyChildPath
-      ? normalizePathForLookup(newlyCreatedEmptyChildPath).replace(/\/+$/, "")
-      : null;
-    const children = normalizedNewChildPath
-      ? refreshedChildren.map((child) => {
-          const normalizedChildPath = normalizePathForLookup(child.path).replace(/\/+$/, "");
-          if (child.type !== "folder" || normalizedChildPath !== normalizedNewChildPath) {
-            return child;
-          }
-
-          return {
-            ...child,
-            children: [],
-            _needsLoad: false,
-          };
-        })
-      : refreshedChildren;
-
-    return {
-      ...fileStructure,
-      children: reconcileFolderChildren(fileStructure.children || [], children),
-      _needsLoad: false,
-    };
+    return mergeRefreshedChildrenIntoNode(
+      fileStructure,
+      refreshedChildren,
+      newlyCreatedEmptyChildPath,
+    );
   }
 
   if (!fileStructure.children) {
@@ -347,6 +373,63 @@ export const updateFolderChildren = (
   });
 
   return changed ? { ...fileStructure, children } : fileStructure;
+};
+
+export type FolderChildrenUpdate = {
+  children: ExplorerNode[];
+  newlyCreatedEmptyChildPath?: string;
+};
+
+/**
+ * Applies many folder-children updates (e.g. from `refreshLoadedSubtree`) in
+ * a single tree traversal, keyed by normalized folder path.
+ *
+ * Calling `updateFolderChildren` once per folder instead re-walks the entire
+ * tree from the root for every update, making that loop O(updated folders x
+ * total nodes). `refreshLoadedSubtree` is explicitly meant for workspaces
+ * with hundreds or thousands of loaded folders, so that quadratic cost can
+ * dominate the (now-bounded) I/O work and stall the UI. This walks the tree
+ * once, applying each folder's update as it is visited.
+ */
+export const applyFolderChildrenUpdates = (
+  fileStructure: ExplorerNode,
+  updatesByPath: Map<string, FolderChildrenUpdate>,
+): ExplorerNode => {
+  if (updatesByPath.size === 0) {
+    return fileStructure;
+  }
+
+  const visit = (node: ExplorerNode): ExplorerNode => {
+    const normalizedPath = normalizePathForLookup(node.path).replace(/\/+$/, "");
+    const ownUpdate =
+      node.type === "folder" ? updatesByPath.get(normalizedPath) : undefined;
+
+    // Merge this folder's own refreshed listing first, using its pre-visit
+    // children so descendant folders that also have an update still supply
+    // their own current state (not yet touched) when we recurse into them.
+    const mergedNode = ownUpdate
+      ? mergeRefreshedChildrenIntoNode(node, ownUpdate.children, ownUpdate.newlyCreatedEmptyChildPath)
+      : node;
+
+    if (!mergedNode.children) {
+      return mergedNode;
+    }
+
+    let childrenChanged = mergedNode !== node;
+    const nextChildren = mergedNode.children.map((child) => {
+      const updatedChild = visit(child);
+      childrenChanged ||= updatedChild !== child;
+      return updatedChild;
+    });
+
+    if (!childrenChanged) {
+      return node;
+    }
+
+    return { ...mergedNode, children: nextChildren };
+  };
+
+  return visit(fileStructure);
 };
 
 export const resolveRefreshPathForChange = ({

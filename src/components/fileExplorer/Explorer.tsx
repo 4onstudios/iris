@@ -67,6 +67,7 @@ import {
   type ExplorerNode,
   type OpenFileOptions,
   loadExpandedFoldersFromStorage,
+  applyFolderChildrenUpdates,
   collectLoadedFolderPaths,
   DEFAULT_REFRESH_CONCURRENCY,
   findClosestKnownFolderPath,
@@ -2298,10 +2299,18 @@ const Explorer = () => {
         return prev;
       }
 
-      let next = prev;
-      for (const { folderPath, children } of updates) {
-        next = updateFolderChildren(next, folderPath, children);
-      }
+      // Apply every folder's refreshed listing in a single tree traversal
+      // instead of once per folder: `refreshLoadedSubtree` is meant for
+      // workspaces with hundreds/thousands of loaded folders, and re-walking
+      // the whole tree per folder would make this O(loaded folders x total
+      // nodes) and stall the UI.
+      const updatesByPath = new Map(
+        updates.map(({ folderPath, children }) => [
+          normalizePathForLookup(folderPath).replace(/\/+$/, ""),
+          { children },
+        ]),
+      );
+      const next = applyFolderChildrenUpdates(prev, updatesByPath);
 
       if (next !== prev) {
         window.workspaceStructure = next;

@@ -1,5 +1,7 @@
 import {
+  applyFolderChildrenUpdates,
   collectLoadedFolderPaths,
+  findClosestKnownFolderPath,
   findFolderByPath,
   getDirectoryHandleForWorkspacePath,
   getOrCreateDirectoryHandle,
@@ -7,6 +9,8 @@ import {
   getWorkspaceRelativeFolderPath,
   mapWithConcurrency,
   reconcileFolderChildren,
+  resolvePathWithinWorkspace,
+  resolveRefreshPathForChange,
   updateFolderChildren,
 } from "../src/components/fileExplorer/workspaceRefresh";
 import { type ExplorerNode } from "../src/components/fileExplorer/types";
@@ -358,6 +362,211 @@ describe("file explorer workspace refresh", () => {
     it("clamps concurrency to at least one and to the item count", async () => {
       const results = await mapWithConcurrency([1, 2, 3], 0, async (item) => item);
       expect(results).toEqual([1, 2, 3]);
+    });
+  });
+
+  describe("applyFolderChildrenUpdates", () => {
+    const buildTree = (): ExplorerNode => ({
+      name: "workspace",
+      path: "/workspace",
+      type: "folder",
+      children: [
+        {
+          name: "src",
+          path: "/workspace/src",
+          type: "folder",
+          _needsLoad: false,
+          children: [
+            {
+              name: "components",
+              path: "/workspace/src/components",
+              type: "folder",
+              _needsLoad: false,
+              children: [
+                { name: "App.tsx", path: "/workspace/src/components/App.tsx", type: "file" },
+              ],
+            },
+          ],
+        },
+        {
+          name: "docs",
+          path: "/workspace/docs",
+          type: "folder",
+          _needsLoad: false,
+          children: [
+            { name: "README.md", path: "/workspace/docs/README.md", type: "file" },
+          ],
+        },
+      ],
+    });
+
+    it("returns the same tree reference when there are no updates", () => {
+      const tree = buildTree();
+      expect(applyFolderChildrenUpdates(tree, new Map())).toBe(tree);
+    });
+
+    it("applies updates for multiple folders at different depths in one pass", () => {
+      const tree = buildTree();
+      const updates = new Map([
+        [
+          "/workspace/src/components",
+          {
+            children: [
+              { name: "App.tsx", path: "/workspace/src/components/App.tsx", type: "file" as const },
+              { name: "Button.tsx", path: "/workspace/src/components/Button.tsx", type: "file" as const },
+            ],
+          },
+        ],
+        [
+          "/workspace/docs",
+          { children: [] },
+        ],
+      ]);
+
+      const updated = applyFolderChildrenUpdates(tree, updates);
+
+      const components = updated.children?.[0].children?.[0];
+      expect(components?.children).toHaveLength(2);
+      expect(components?.children?.map((c) => c.name)).toEqual(["App.tsx", "Button.tsx"]);
+      expect(updated.children?.[1].children).toEqual([]);
+      // Untouched sibling stays referentially unchanged.
+      expect(updated.children?.[0]).not.toBe(tree.children?.[0]);
+      expect(updated.children?.[0].path).toBe(tree.children?.[0].path);
+    });
+
+    it("matches the behavior of applying updateFolderChildren once per folder sequentially", () => {
+      const treeA = buildTree();
+      const treeB = buildTree();
+
+      const perFolderUpdates: Array<{ folderPath: string; children: ExplorerNode[] }> = [
+        {
+          folderPath: "/workspace/src",
+          children: [
+            {
+              name: "components",
+              path: "/workspace/src/components",
+              type: "folder",
+              children: [],
+              _needsLoad: true,
+            },
+            { name: "index.ts", path: "/workspace/src/index.ts", type: "file" },
+          ],
+        },
+        {
+          folderPath: "/workspace/docs",
+          children: [
+            { name: "README.md", path: "/workspace/docs/README.md", type: "file" },
+            { name: "CHANGELOG.md", path: "/workspace/docs/CHANGELOG.md", type: "file" },
+          ],
+        },
+      ];
+
+      let sequential = treeA;
+      for (const { folderPath, children } of perFolderUpdates) {
+        sequential = updateFolderChildren(sequential, folderPath, children);
+      }
+
+      const batched = applyFolderChildrenUpdates(
+        treeB,
+        new Map(perFolderUpdates.map(({ folderPath, children }) => [folderPath, { children }])),
+      );
+
+      expect(batched).toEqual(sequential);
+    });
+
+    it("preserves a descendant's own already-loaded children when only an ancestor is updated", () => {
+      const tree = buildTree();
+      const updates = new Map([
+        [
+          "/workspace/src",
+          {
+            children: [
+              {
+                name: "components",
+                path: "/workspace/src/components",
+                type: "folder" as const,
+                children: [],
+                _needsLoad: true,
+              },
+            ],
+          },
+        ],
+      ]);
+
+      const updated = applyFolderChildrenUpdates(tree, updates);
+      const components = updated.children?.[0].children?.[0];
+
+      // The fresh listing marks "components" as unloaded again, but its
+      // existing loaded children must be preserved (matches reconcileFolderChildren).
+      expect(components?._needsLoad).toBe(false);
+      expect(components?.children).toEqual(
+        tree.children?.[0].children?.[0].children,
+      );
+    });
+  });
+
+  describe("resolvePathWithinWorkspace / findClosestKnownFolderPath for browser workspaces", () => {
+    const browserTree: ExplorerNode = {
+      name: "project",
+      path: "project",
+      type: "folder",
+      children: [
+        {
+          name: "src",
+          path: "src",
+          type: "folder",
+          _needsLoad: false,
+          children: [
+            { name: "file.ts", path: "src/file.ts", type: "file" },
+          ],
+        },
+      ],
+    };
+
+    it("keeps a relative browser-workspace path root-relative instead of prefixing the root name", () => {
+      const resolved = resolvePathWithinWorkspace({
+        targetPath: "src/file.ts",
+        directoryPath: null,
+        fileStructurePath: "project",
+        desktopWorkspacePath: null,
+      });
+
+      expect(resolved).toBe("src/file.ts");
+    });
+
+    it("still prefixes a real absolute filesystem root (desktop/Tauri workspaces)", () => {
+      const resolved = resolvePathWithinWorkspace({
+        targetPath: "src/file.ts",
+        directoryPath: "/workspace",
+        fileStructurePath: "/workspace",
+        desktopWorkspacePath: null,
+      });
+
+      expect(resolved).toBe("/workspace/src/file.ts");
+    });
+
+    it("resolves a nested browser-workspace save to its already-loaded folder, not the root", () => {
+      const resolvedPath = resolvePathWithinWorkspace({
+        targetPath: "src/file.ts",
+        directoryPath: null,
+        fileStructurePath: "project",
+        desktopWorkspacePath: null,
+      });
+
+      expect(findClosestKnownFolderPath(resolvedPath, browserTree)).toBe("src");
+    });
+
+    it("resolveRefreshPathForChange targets the loaded nested folder for a browser workspace file save", () => {
+      const refreshPath = resolveRefreshPathForChange({
+        changedPath: "src/file.ts",
+        changedTool: "saveFile",
+        directoryPath: null,
+        fileStructurePath: "project",
+        desktopWorkspacePath: null,
+        fileStructure: browserTree,
+      });
+
+      expect(refreshPath).toBe("src");
     });
   });
 });
