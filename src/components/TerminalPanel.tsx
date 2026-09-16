@@ -1639,7 +1639,13 @@ const TerminalPanel = forwardRef(
           if (!terminalCwdByTerminalIdRef.current.has(id)) {
             terminalCwdByTerminalIdRef.current.set(id, currentWorkingDir);
           }
-          restoreTerminalCwd(id);
+          // A tab can be switched away from while create_terminal is
+          // pending; only restore the global cwd/currentDir if this
+          // initialization is still for the active tab, otherwise we'd
+          // overwrite them with a now-inactive session's directory.
+          if (sessionKey === activeSessionKeyRef.current) {
+            restoreTerminalCwd(id);
+          }
         }
 
         setConnected(true);
@@ -1982,7 +1988,24 @@ const TerminalPanel = forwardRef(
         fitAddonRef.current = fitAddon;
         safeFit();
         setConnected(true);
-        return;
+
+        // Cleanup — mirrors the full-init cleanup below so that a later tab
+        // switch still detaches this xterm instance instead of leaving it
+        // (and its listeners) attached while another tab opens a new xterm
+        // in the same container.
+        return () => {
+          isMounted = false;
+
+          if (isOpenRef.current) {
+            if ((workingDirRef.current || "default") !== workspaceRootSessionKey) {
+              cleanupTerminalSessionsForWorkspace(workspaceRootSessionKey).catch((err) =>
+                console.error("Cleanup error during workspace change:", err),
+              );
+            } else {
+              detachTerminalSession(workspaceSessionKey);
+            }
+          }
+        };
       }
 
       const { term, onDataDisposable, terminalId } = existingSession;
