@@ -160,8 +160,14 @@ const MAX_TERMINAL_CAPTURE_CHARS = 12000;
 const TERMINAL_CURSOR_BLINK_ENABLED = true;
 const MAX_TRACKED_COMMAND_TASKS = 200;
 const COMPLETION_SIGNAL_BUFFER_MAX_CHARS = 4096;
-const COMPLETION_SIGNAL_REGEX = /\u001b\]633;D;(-?\d+)(?:\u0007|\u001b\\)/;
+const COMPLETION_SIGNAL_REGEX = /\u001b\]633;D;(-?\d+)(?:\u0007|\u001b\\)/g;
 const CWD_SIGNAL_REGEX = /\u001b\]633;P;Cwd=([^\u0007]*?)(?:\u0007|\u001b\\)/;
+// Any OSC 633 sequence means the shell has VS Code-style integration, so we can
+// trust its command-completion signals instead of guessing from output timing.
+const SHELL_INTEGRATION_SEQUENCE_PREFIX = "\u001b]633;";
+// Fallback only, for shells without integration: how long terminal output must
+// stay quiet after a submitted command before we re-scan the working directory.
+const TERMINAL_WORKSPACE_SIGNAL_IDLE_MS = 500;
 
 type TerminalCommandTask = CommandTaskInfo;
 
@@ -253,9 +259,14 @@ export const sanitizeTerminalOutputForDisplay = (value: string): string => {
   return sanitizeTerminalOutput(value);
 };
 
+export const countSubmittedTerminalLines = (data: string): number => {
+  return (data.match(/\r\n|\r|\n/g) || []).length;
+};
+
 type CompletionSignalParseResult = {
   completionSignalBuffer: string;
   completed: boolean;
+  completionCount: number;
   exitCode?: number;
 };
 
@@ -270,6 +281,7 @@ export const parseCompletionSignalFromTerminalOutput = ({
     return {
       completionSignalBuffer,
       completed: false,
+      completionCount: 0,
       exitCode: undefined,
     };
   }
@@ -279,19 +291,24 @@ export const parseCompletionSignalFromTerminalOutput = ({
     nextBuffer = nextBuffer.slice(-COMPLETION_SIGNAL_BUFFER_MAX_CHARS);
   }
 
-  const completionMatch = nextBuffer.match(COMPLETION_SIGNAL_REGEX);
+  const completionMatches = [...nextBuffer.matchAll(COMPLETION_SIGNAL_REGEX)];
+  const completionMatch = completionMatches.at(-1);
   if (!completionMatch) {
     return {
       completionSignalBuffer: nextBuffer,
       completed: false,
+      completionCount: 0,
       exitCode: undefined,
     };
   }
 
   const parsedExitCode = Number.parseInt(completionMatch[1], 10);
   return {
-    completionSignalBuffer: nextBuffer,
+    completionSignalBuffer: nextBuffer.slice(
+      (completionMatch.index || 0) + completionMatch[0].length,
+    ),
     completed: true,
+    completionCount: completionMatches.length,
     exitCode: Number.isFinite(parsedExitCode) ? parsedExitCode : undefined,
   };
 };
@@ -335,6 +352,110 @@ export const getCommandTaskStatusForCompletion = (
   }
 
   return "completed";
+};
+
+export type WorkspaceSignalAction =
+  | "none"
+  | "emit"
+  | "scheduleFallback"
+  | "cancelFallback";
+
+export type WorkspaceSignalDecision = {
+  action: WorkspaceSignalAction;
+  completionSignalBuffer: string;
+  shellIntegrationDetected: boolean;
+  pendingCount: number;
+};
+
+/**
+ * Decides whether a chunk of terminal output means a submitted command has
+ * finished mutating the workspace.
+ *
+ * Output idleness alone is not command completion: `sleep 1; touch new.ts`
+ * goes quiet right after the echo, long before `touch` runs. So when the shell
+ * reports completion via OSC 633;D we use that, and only shells without
+ * integration fall back to an idle timer.
+ *
+ * `pendingCount` tracks *outstanding* submitted commands rather than a single
+ * boolean flag: submitting `sleep 1` then `touch new.ts` while `sleep` is
+ * still running leaves two commands outstanding, and each one's own OSC
+ * 633;D must still be able to trigger a refresh. A boolean cleared by the
+ * first completion would silently discard the second.
+ */
+export const decideWorkspaceSignalForOutput = ({
+  completionSignalBuffer,
+  terminalOutputChunk,
+  pendingCount,
+  shellIntegrationDetected,
+}: {
+  completionSignalBuffer: string;
+  terminalOutputChunk: string;
+  pendingCount: number;
+  shellIntegrationDetected: boolean;
+}): WorkspaceSignalDecision => {
+  const completionResult = parseCompletionSignalFromTerminalOutput({
+    completionSignalBuffer,
+    terminalOutputChunk,
+  });
+
+  // Inspect the accumulated buffer, not just this chunk: the PTY can split
+  // `\u001b]633;` across transport chunks, and a parsed completion is itself
+  // proof that integration is active.
+  const nextShellIntegrationDetected =
+    shellIntegrationDetected ||
+    completionResult.completed ||
+    completionResult.completionSignalBuffer.includes(
+      SHELL_INTEGRATION_SEQUENCE_PREFIX,
+    );
+
+  if (pendingCount <= 0) {
+    // Commands sent through executeInTerminal bypass term.onData, so their
+    // completion is observed here with no pending command. If we kept the
+    // buffer as-is, that stale completion would still be sitting in it, and
+    // the next manual command's first output chunk would immediately
+    // re-match it, emitting a refresh and clearing `pendingCount` before the
+    // new command actually finishes. Consume it so only genuinely new
+    // signals can complete a future command.
+    return {
+      action: "none",
+      completionSignalBuffer: completionResult.completionSignalBuffer,
+      shellIntegrationDetected: nextShellIntegrationDetected,
+      pendingCount,
+    };
+  }
+
+  if (completionResult.completed) {
+    return {
+      action: "emit",
+      completionSignalBuffer: completionResult.completionSignalBuffer,
+      shellIntegrationDetected: nextShellIntegrationDetected,
+      pendingCount: Math.max(
+        0,
+        pendingCount - completionResult.completionCount,
+      ),
+    };
+  }
+
+  if (nextShellIntegrationDetected) {
+    // Wait for the authoritative completion signal instead of guessing, and
+    // cancel any fallback armed before we knew integration was available. A
+    // split OSC 633 prefix can arm one chunk before detection succeeds.
+    return {
+      action: "cancelFallback",
+      completionSignalBuffer: completionResult.completionSignalBuffer,
+      shellIntegrationDetected: nextShellIntegrationDetected,
+      pendingCount,
+    };
+  }
+
+  // No shell integration: guess from idleness but stay armed, so late output
+  // from a slow command still produces another refresh.
+  return {
+    action: "scheduleFallback",
+    completionSignalBuffer: completionResult.completionSignalBuffer,
+    shellIntegrationDetected: nextShellIntegrationDetected,
+    pendingCount,
+  };
 };
 
 export const mergeCommandTask = ({
@@ -442,6 +563,30 @@ const TerminalPanel = forwardRef(
   const terminalCwdRef = useRef<string | null>(workingDir);
   const terminalCwdSignalBufferRef = useRef<string>("");
   const terminalCommandTasksRef = useRef<Map<string, TerminalCommandTask>>(new Map());
+  // Counts submitted commands not yet resolved by a completion signal.
+  // Incremented when the user submits a line or an agent runs a command via
+  // executeInTerminal, decremented once that command's completion is
+  // observed (OSC 633;D) and the workspace-change signal has been emitted. A
+  // plain boolean would let one command's completion silently swallow a
+  // second command submitted while the first was still running.
+  const pendingWorkspaceSignalRef = useRef(0);
+  const workspaceSignalTimerRef = useRef<number | null>(null);
+  const workspaceSignalCompletionBufferRef = useRef<string>("");
+  // Shells with VS Code shell integration emit OSC 633 sequences. Once we have
+  // seen one we can rely on real completion signals and stop guessing from
+  // output idleness.
+  const shellIntegrationDetectedRef = useRef(false);
+
+  useEffect(() => {
+    pendingWorkspaceSignalRef.current = 0;
+    workspaceSignalCompletionBufferRef.current = "";
+    shellIntegrationDetectedRef.current = false;
+
+    if (workspaceSignalTimerRef.current !== null) {
+      window.clearTimeout(workspaceSignalTimerRef.current);
+      workspaceSignalTimerRef.current = null;
+    }
+  }, [workingDir]);
 
   useEffect(() => {
     const handleSettingsChanged = (event: Event) => {
@@ -559,6 +704,91 @@ const TerminalPanel = forwardRef(
       terminalCwdRef.current = result.cwd;
       setCurrentDir(result.cwd);
     }
+  }, []);
+
+  /**
+   * Terminal commands mutate the workspace without going through the agent
+   * tool pipeline, so the file tree has no other way to learn about `rm`,
+   * `mv`, `mkdir`, `git checkout`, etc. We cannot know which paths changed,
+   * so we signal a recursive re-scan.
+   *
+   * This deliberately signals the workspace root rather than the terminal's
+   * live CWD. The shell hooks print the OSC 633;D completion sequence before
+   * the `P;Cwd=` update, and the two can arrive in separate PTY chunks, so at
+   * completion time `terminalCwdRef` may still hold the pre-`cd` directory.
+   * For `cd ../other && touch new.ts` that would refresh the wrong subtree.
+   * The signal is recursive and the explorer only re-reads already-loaded
+   * folders, so rooting it at the workspace covers every CWD a command may
+   * have ended in without depending on chunk ordering.
+   */
+  const emitWorkspaceChangeSignal = useCallback(() => {
+    const workspaceRoot = workingDirRef.current || terminalCwdRef.current;
+    if (!workspaceRoot) {
+      return;
+    }
+
+    eventBus.emit(Events.WORKSPACE_FILES_CHANGED, {
+      path: workspaceRoot,
+      tool: "terminalCommand",
+      recursive: true,
+    });
+  }, []);
+
+  /**
+   * Decides when a submitted command has finished mutating the workspace.
+   *
+   * With shell integration we wait for the OSC 633;D completion signal, which
+   * is the only reliable indicator - a command like `sleep 1; touch new.ts` is
+   * quiet for far longer than any idle threshold.
+   *
+   * Without shell integration we fall back to output idleness, but stay armed
+   * afterwards so late output from a slow command still triggers another
+   * refresh instead of being silently dropped.
+   */
+  const handleWorkspaceSignalForOutput = useCallback((chunk: string) => {
+    const decision = decideWorkspaceSignalForOutput({
+      completionSignalBuffer: workspaceSignalCompletionBufferRef.current,
+      terminalOutputChunk: chunk,
+      pendingCount: pendingWorkspaceSignalRef.current,
+      shellIntegrationDetected: shellIntegrationDetectedRef.current,
+    });
+
+    workspaceSignalCompletionBufferRef.current = decision.completionSignalBuffer;
+    shellIntegrationDetectedRef.current = decision.shellIntegrationDetected;
+    pendingWorkspaceSignalRef.current = decision.pendingCount;
+
+    if (decision.action === "none") {
+      return;
+    }
+
+    if (workspaceSignalTimerRef.current !== null) {
+      window.clearTimeout(workspaceSignalTimerRef.current);
+      workspaceSignalTimerRef.current = null;
+    }
+
+    if (decision.action === "emit") {
+      emitWorkspaceChangeSignal();
+      return;
+    }
+
+    if (decision.action === "cancelFallback") {
+      // Timer already cleared above; integration will report completion.
+      return;
+    }
+
+    workspaceSignalTimerRef.current = window.setTimeout(() => {
+      workspaceSignalTimerRef.current = null;
+      emitWorkspaceChangeSignal();
+    }, TERMINAL_WORKSPACE_SIGNAL_IDLE_MS);
+  }, [emitWorkspaceChangeSignal]);
+
+  useEffect(() => {
+    return () => {
+      if (workspaceSignalTimerRef.current !== null) {
+        window.clearTimeout(workspaceSignalTimerRef.current);
+        workspaceSignalTimerRef.current = null;
+      }
+    };
   }, []);
 
   // Guard fit() calls to prevent ResizeObserver loops when the terminal
@@ -744,11 +974,25 @@ const TerminalPanel = forwardRef(
           lastExecutedCommandRef.current = command;
           taskId = `cmd-task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
           taskStartedAt = Date.now();
-          // Write the command to the terminal with newline to execute it
-          await invoke("write_to_terminal", {
-            terminalId,
-            data: `${command}\n`,
-          });
+          const terminalInput = `${command}\n`;
+          const submittedLineCount = countSubmittedTerminalLines(terminalInput);
+          // Increment before awaiting the write because the PTY can flush a
+          // completion before invoke() resolves. Count each submission so a
+          // multi-line command reserves one slot per completion.
+          pendingWorkspaceSignalRef.current += submittedLineCount;
+          try {
+            // Write the command to the terminal with newline to execute it
+            await invoke("write_to_terminal", {
+              terminalId,
+              data: terminalInput,
+            });
+          } catch (writeError) {
+            pendingWorkspaceSignalRef.current = Math.max(
+              0,
+              pendingWorkspaceSignalRef.current - submittedLineCount,
+            );
+            throw writeError;
+          }
           upsertCommandTask(taskId, {}, {
             command,
             commandMarkerId,
@@ -883,6 +1127,16 @@ const TerminalPanel = forwardRef(
             });
           }
         }
+
+        // The command may have created/removed files. We don't emit here
+        // directly: pendingWorkspaceSignalRef was incremented when the
+        // command was sent (see executeInTerminal), so the terminal-output
+        // listener's handleWorkspaceSignalForOutput has already emitted (or,
+        // if we timed out and the command is still running, will still emit
+        // once its real completion signal eventually arrives). Emitting here
+        // unconditionally would double-refresh on normal completion and,
+        // worse, would be the *only* refresh on timeout - one that fires
+        // before the command (and its filesystem changes) actually finished.
 
         return {
           success: true,
@@ -1107,15 +1361,32 @@ const TerminalPanel = forwardRef(
           updateTerminalCwdFromOutput(event.payload);
           appendTerminalOutputChunk(event.payload, "terminal", id ?? undefined);
           term.write(event.payload);
+          handleWorkspaceSignalForOutput(event.payload);
         });
 
         // Create onData handler for user input
       onDataDisposable = term.onData(async (data: string) => {
+          // Count line endings rather than setting a flag: a paste can submit
+          // multiple lines in one event, and each submitted line needs its
+          // own slot in pendingWorkspaceSignalRef so its eventual completion
+          // signal isn't swallowed by an earlier command's completion.
+          const submittedLineCount = countSubmittedTerminalLines(data);
+          if (submittedLineCount > 0) {
+            pendingWorkspaceSignalRef.current += submittedLineCount;
+          }
           if (id) {
-            await invoke("write_to_terminal", {
-              terminalId: id,
-              data: data,
-            });
+            try {
+              await invoke("write_to_terminal", {
+                terminalId: id,
+                data: data,
+              });
+            } catch (writeError) {
+              pendingWorkspaceSignalRef.current = Math.max(
+                0,
+                pendingWorkspaceSignalRef.current - submittedLineCount,
+              );
+              throw writeError;
+            }
           }
         });
 
@@ -1258,7 +1529,13 @@ const TerminalPanel = forwardRef(
         return null;
       }
     },
-    [addOutput, appendTerminalOutputChunk, getScopedSessionKey, updateTerminalCwdFromOutput],
+    [
+      addOutput,
+      appendTerminalOutputChunk,
+      getScopedSessionKey,
+      handleWorkspaceSignalForOutput,
+      updateTerminalCwdFromOutput,
+    ],
   ); // workingDirRef.current is accessed directly, no need in deps
 
   // Helper function to cleanup terminal session

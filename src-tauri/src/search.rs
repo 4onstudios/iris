@@ -97,19 +97,30 @@ fn directory_has_visible_children(path: &Path) -> bool {
 }
 
 fn map_directory_entries(path: &Path, depth: usize, max_depth: usize) -> Vec<WorkspaceTreeEntry> {
-    let read_dir = match fs::read_dir(path) {
-        Ok(read_dir) => read_dir,
-        Err(_) => return Vec::new(),
-    };
+    read_directory_entries(path, depth, max_depth).unwrap_or_default()
+}
+
+/// Reads a single directory level, propagating I/O failures so callers can tell
+/// a genuinely empty directory apart from one we could not read. Failures while
+/// recursing into children stay non-fatal: an unreadable subdirectory is
+/// reported as empty rather than discarding the whole listing.
+fn read_directory_entries(
+    path: &Path,
+    depth: usize,
+    max_depth: usize,
+) -> std::io::Result<Vec<WorkspaceTreeEntry>> {
+    let read_dir = fs::read_dir(path)?;
 
     let mut items: Vec<WorkspaceTreeEntry> = Vec::new();
 
-    for entry in read_dir.flatten() {
+    for entry in read_dir {
+        // Propagate iteration and metadata errors instead of silently
+        // dropping the affected entry: a partial listing here would look
+        // identical to a complete one, and the frontend treats a successful
+        // listing as authoritative, removing any entries it doesn't see.
+        let entry = entry?;
         let entry_path = entry.path();
-        let metadata = match entry.metadata() {
-            Ok(metadata) => metadata,
-            Err(_) => continue,
-        };
+        let metadata = entry.metadata()?;
 
         if metadata.is_dir() && should_skip_dir(&entry_path) {
             continue;
@@ -148,7 +159,7 @@ fn map_directory_entries(path: &Path, depth: usize, max_depth: usize) -> Vec<Wor
         _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
     });
 
-    items
+    Ok(items)
 }
 
 #[tauri::command]
@@ -169,7 +180,8 @@ pub fn list_workspace_tree(
     // Keep depth bounded to prevent accidental heavy scans.
     let bounded_depth = max_depth.unwrap_or(2).min(6);
 
-    Ok(map_directory_entries(cwd_path, 0, bounded_depth))
+    read_directory_entries(cwd_path, 0, bounded_depth)
+        .map_err(|err| format!("Failed to read workspace {}: {}", cwd, err))
 }
 
 #[tauri::command]
@@ -184,7 +196,8 @@ pub fn list_workspace_dir(path: String) -> Result<Vec<WorkspaceTreeEntry>, Strin
         return Err(format!("Path is not a directory: {}", path));
     }
 
-    Ok(map_directory_entries(path_ref, 6, 6))
+    read_directory_entries(path_ref, 6, 6)
+        .map_err(|err| format!("Failed to read directory {}: {}", path, err))
 }
 
 /// List every non-binary file in a workspace directory, skipping noisy
@@ -500,4 +513,54 @@ pub fn search_files(
     }
 
     Ok(SearchResponse { results })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn temp_dir_path(name: &str) -> std::path::PathBuf {
+        let mut path = std::env::temp_dir();
+        path.push(format!("iris-search-test-{}-{}", name, std::process::id()));
+        path
+    }
+
+    #[test]
+    fn empty_directory_reads_as_empty_success() {
+        let dir = temp_dir_path("empty");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+
+        let entries = read_directory_entries(&dir, 6, 6).expect("empty dir should read successfully");
+        assert!(entries.is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unreadable_directory_reports_error_instead_of_empty() {
+        let dir = temp_dir_path("missing");
+        let _ = fs::remove_dir_all(&dir);
+
+        // A directory we cannot read must surface an error so the frontend can
+        // keep the existing tree instead of erasing the folder's children.
+        assert!(read_directory_entries(&dir, 6, 6).is_err());
+    }
+
+    #[test]
+    fn list_workspace_dir_propagates_read_failures() {
+        let dir = temp_dir_path("listing");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        fs::write(dir.join("visible.txt"), b"hi").expect("write file");
+
+        let listed = list_workspace_dir(dir.to_string_lossy().into_owned())
+            .expect("readable dir should succeed");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "visible.txt");
+
+        let _ = fs::remove_dir_all(&dir);
+        assert!(list_workspace_dir(dir.to_string_lossy().into_owned()).is_err());
+    }
 }

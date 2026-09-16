@@ -67,9 +67,22 @@ import {
   type ExplorerNode,
   type OpenFileOptions,
   loadExpandedFoldersFromStorage,
+  applyFolderChildrenUpdates,
+  collectLoadedFolderPaths,
+  DEFAULT_REFRESH_CONCURRENCY,
+  coalesceWorkspaceRefreshRequests,
+  findClosestKnownFolderPath,
+  findFolderByPath,
+  getParentDirectoryPath,
+  getDirectoryHandleForWorkspacePath,
+  getOrCreateDirectoryHandle,
+  getWorkspaceChildPath,
+  mapWithConcurrency,
   normalizePathForLookup,
+  RefreshGenerationTracker,
   resolvePathWithinWorkspace,
   resolveRefreshPathForChange,
+  updateFolderChildren,
 } from "./index";
 
 const Explorer = () => {
@@ -93,6 +106,10 @@ const Explorer = () => {
   const [gitStatusByPath, setGitStatusByPath] = useState<
     Record<string, { isNew: boolean; isModified: boolean }>
   >({});
+  const refreshGenerationTrackerRef = useRef(new RefreshGenerationTracker());
+  const pendingWorkspaceRefreshesRef = useRef<
+    Array<{ changedPath?: string; changedTool: string | null; isRecursive: boolean }>
+  >([]);
 
   //I added this for the inline new file and folder addition
   const [newFileParentPath, setNewFileParentPath] = useState<string | null>(null);
@@ -158,6 +175,14 @@ const Explorer = () => {
   const fileMenuRef = useRef<HTMLDivElement | null>(null);
   const workspaceRefreshDebounceRef = useRef<number | null>(null);
   const fileOpenRequestRef = useRef(0);
+  const invalidateWorkspaceRefreshes = useCallback((): number => {
+    if (workspaceRefreshDebounceRef.current !== null) {
+      window.clearTimeout(workspaceRefreshDebounceRef.current);
+      workspaceRefreshDebounceRef.current = null;
+    }
+    pendingWorkspaceRefreshesRef.current = [];
+    return refreshGenerationTrackerRef.current.invalidateWorkspace();
+  }, []);
 
   useLayoutEffect(() => {
     if (!contextMenu) {
@@ -615,6 +640,7 @@ const Explorer = () => {
     // console.log("🎯 Target path:", folderPath);
 
     try {
+      const workspaceEpoch = invalidateWorkspaceRefreshes();
       setIsLoading(true);
       setLoadingMessage(`Scanning "${folderPath}"...`);
       setDirectoryPath(folderPath);
@@ -658,6 +684,10 @@ const Explorer = () => {
 
         const scanTime = ((Date.now() - startTime) / 1000).toFixed(1);
         const folderName = folderPath.split(/[/\\]/).pop() || folderPath;
+
+        if (!refreshGenerationTrackerRef.current.isWorkspaceCurrent(workspaceEpoch)) {
+          return;
+        }
 
         updateWorkspace(folderPath, folderName);
         window.workspaceRoot = folderPath;
@@ -792,6 +822,10 @@ const Explorer = () => {
       console.log(`📊 ${folderCount} folders, ${fileCount} files`);
 
       const folderName = folderPath.split(/[/\\]/).pop() || folderPath;
+
+      if (!refreshGenerationTrackerRef.current.isWorkspaceCurrent(workspaceEpoch)) {
+        return;
+      }
 
       updateWorkspace(folderPath, folderName);
       window.workspaceRoot = folderPath;
@@ -1482,7 +1516,10 @@ const Explorer = () => {
       closeAllTabs();
     }
     eventBus.emit(Events.CHAT_CLEAR);
+    invalidateWorkspaceRefreshes();
     updateWorkspace(null, null);
+    setIsLoading(false);
+    setLoadingMessage("");
     clearDesktopWorkspacePath();
     setDirectoryPath(null);
     setDirectoryHandle(null);
@@ -1498,7 +1535,7 @@ const Explorer = () => {
         detail: { path: null },
       }),
     );
-  }, [isTauriApp, closeAllTabs, updateWorkspace]);
+  }, [isTauriApp, closeAllTabs, invalidateWorkspaceRefreshes, updateWorkspace]);
 
   useEffect(() => {
     const unsubscribeOpenWorkspacePath = eventBus.subscribe(
@@ -1640,6 +1677,7 @@ const Explorer = () => {
         await clearPersistedData();
         localStorage.removeItem("openTabs");
         localStorage.removeItem("activeTab");
+        invalidateWorkspaceRefreshes();
         window.workspaceStructure = null;
         window.directoryHandle = null;
         setFileStructure(null);
@@ -1722,6 +1760,7 @@ const Explorer = () => {
   const loadFolderFromHandle = async (dirHandle: FileSystemDirectoryHandle) => {
     let fileCount = 0;
     let folderCount = 0;
+    const workspaceEpoch = invalidateWorkspaceRefreshes();
 
     setIsLoading(true);
     setLoadingMessage(`Scanning "${dirHandle.name}"...`);
@@ -1796,6 +1835,10 @@ const Explorer = () => {
       type: "folder" as const,
       children: rootItems,
     };
+
+    if (!refreshGenerationTrackerRef.current.isWorkspaceCurrent(workspaceEpoch)) {
+      return;
+    }
 
     window.workspaceStructure = rootStructure;
     window.directoryHandle = dirHandle;
@@ -2104,6 +2147,8 @@ const Explorer = () => {
   }, [handleFolderSelect]);
 
   const refreshFileStructure = useCallback(async () => {
+    invalidateWorkspaceRefreshes();
+
     if (isTauriApp && directoryPath) {
       await loadTauriFolder(directoryPath);
       return;
@@ -2112,7 +2157,12 @@ const Explorer = () => {
     if (directoryHandle) {
       await loadFolderFromHandle(directoryHandle);
     }
-  }, [directoryHandle, directoryPath, isTauriApp]);
+  }, [
+    directoryHandle,
+    directoryPath,
+    invalidateWorkspaceRefreshes,
+    isTauriApp,
+  ]);
 
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(Events.REFRESH_WORKSPACE, () => {
@@ -2122,7 +2172,14 @@ const Explorer = () => {
     return unsubscribe;
   }, [refreshFileStructure]);
 
-  const loadFolderChildren = useCallback(async (folderPath: string): Promise<ExplorerNode[]> => {
+  type FolderLoadResult =
+    | { ok: true; children: ExplorerNode[] }
+    | { ok: false; error: unknown };
+  type FolderRefreshResult = "updated" | "missing" | "failed" | "stale";
+
+  const loadFolderChildren = useCallback(async (
+    folderPath: string,
+  ): Promise<FolderLoadResult> => {
     if (isTauriApp) {
       try {
         const { invoke } = await tauriImport("@tauri-apps/api/tauri");
@@ -2133,101 +2190,102 @@ const Explorer = () => {
 
         const listWorkspaceDir = invoke as ListWorkspaceDirCommand;
         const dirEntries = await listWorkspaceDir("list_workspace_dir", { path: folderPath });
-        return mapRustTreeToExplorerNodes(dirEntries);
-      } catch {
-        return [];
+        return { ok: true, children: mapRustTreeToExplorerNodes(dirEntries) };
+      } catch (error) {
+        return { ok: false, error };
       }
     }
 
     if (!directoryHandle || !fileStructure?.path) {
-      return [];
+      return {
+        ok: false,
+        error: new Error("No directory handle is available for the active workspace"),
+      };
     }
 
-    const normalizedTarget = normalizePathForLookup(folderPath).replace(/\/+$/, "");
-    const normalizedRoot = normalizePathForLookup(fileStructure.path).replace(/\/+$/, "");
+    try {
+      const targetHandle = await getDirectoryHandleForWorkspacePath(
+        directoryHandle,
+        folderPath,
+        fileStructure.path,
+      );
 
-    let targetHandle: FileSystemDirectoryHandle = directoryHandle;
-    const relativePath = normalizedTarget.startsWith(`${normalizedRoot}/`)
-      ? normalizedTarget.slice(normalizedRoot.length + 1)
-      : normalizedTarget === normalizedRoot
-        ? ""
-        : normalizedTarget;
+      const entries: ExplorerNode[] = [];
+      for await (const entry of iterateDirectoryHandles(targetHandle)) {
+        if (isDirectoryHandle(entry) && IGNORE_FOLDERS.includes(entry.name)) {
+          continue;
+        }
 
-    if (relativePath) {
-      const parts = relativePath.split("/").filter(Boolean);
-      for (const part of parts) {
-        targetHandle = await targetHandle.getDirectoryHandle(part);
+        const childPath = getWorkspaceChildPath(
+          folderPath,
+          fileStructure.path,
+          entry.name,
+        );
+
+        if (isDirectoryHandle(entry)) {
+          entries.push({
+            name: entry.name,
+            path: childPath,
+            type: "folder",
+            children: [],
+            _needsLoad: true,
+            _handle: entry,
+          });
+        } else {
+          entries.push({
+            name: entry.name,
+            path: childPath,
+            type: "file",
+          });
+        }
       }
+
+      entries.sort((a, b) => {
+        if (a.type === b.type) return a.name.localeCompare(b.name);
+        return a.type === "folder" ? -1 : 1;
+      });
+
+      return { ok: true, children: entries };
+    } catch (error) {
+      return { ok: false, error };
     }
-
-    const entries: ExplorerNode[] = [];
-    for await (const entry of iterateDirectoryHandles(targetHandle)) {
-      if (isDirectoryHandle(entry) && IGNORE_FOLDERS.includes(entry.name)) {
-        continue;
-      }
-
-      const childPath = normalizedTarget
-        ? `${normalizedTarget}/${entry.name}`
-        : entry.name;
-
-      if (isDirectoryHandle(entry)) {
-        entries.push({
-          name: entry.name,
-          path: childPath,
-          type: "folder",
-          children: [],
-          _needsLoad: true,
-          _handle: entry,
-        });
-      } else {
-        entries.push({
-          name: entry.name,
-          path: childPath,
-          type: "file",
-        });
-      }
-    }
-
-    entries.sort((a, b) => {
-      if (a.type === b.type) return a.name.localeCompare(b.name);
-      return a.type === "folder" ? -1 : 1;
-    });
-
-    return entries;
   }, [directoryHandle, fileStructure?.path, isTauriApp]);
 
-  const refreshFolderBranch = useCallback(async (folderPath: string): Promise<boolean> => {
-    const children = await loadFolderChildren(folderPath);
+  const refreshFolderBranch = useCallback(async (
+    folderPath: string,
+    newlyCreatedEmptyChildPath?: string,
+  ): Promise<FolderRefreshResult> => {
+    const refreshGeneration = refreshGenerationTrackerRef.current.start(folderPath);
+    if (!findFolderByPath(fileStructure, folderPath)) {
+      return "missing";
+    }
 
-    let updatedAny = false;
+    const result = await loadFolderChildren(folderPath);
+    if (result.ok === false) {
+      console.error(`Failed to refresh folder "${folderPath}":`, result.error);
+      return "failed";
+    }
+
+    if (!refreshGenerationTrackerRef.current.isCurrent(refreshGeneration)) {
+      return "stale";
+    }
 
     setFileStructure((prev) => {
+      if (!refreshGenerationTrackerRef.current.isCurrent(refreshGeneration)) {
+        return prev;
+      }
+
       if (!prev) {
         return prev;
       }
 
-      const updateNode = (node: ExplorerNode): ExplorerNode => {
-        if (node.type === "folder" && node.path === folderPath) {
-          updatedAny = true;
-          return {
-            ...node,
-            children,
-            _needsLoad: false,
-          };
-        }
-
-        if (node.children) {
-          return {
-            ...node,
-            children: node.children.map(updateNode),
-          };
-        }
-
-        return node;
-      };
-
-      const updated = updateNode(prev);
-      if (updatedAny) {
+      const updated = updateFolderChildren(
+        prev,
+        folderPath,
+        result.children,
+        newlyCreatedEmptyChildPath,
+      );
+      if (updated !== prev) {
         window.workspaceStructure = updated;
         if (isTauriApp) {
           window.tauriWorkspaceStructure = updated;
@@ -2237,28 +2295,151 @@ const Explorer = () => {
       return updated;
     });
 
-    return updatedAny;
-  }, [isTauriApp, loadFolderChildren]);
+    return "updated";
+  }, [fileStructure, isTauriApp, loadFolderChildren]);
+
+  /**
+   * Re-reads every already-loaded folder under `rootPath` and reconciles the
+   * results in a single state update. Unlike a full rebuild this keeps lazy
+   * folders lazy and preserves expanded descendants, while still dropping
+   * entries that disappeared on disk (e.g. deleted from the terminal).
+   */
+  const refreshLoadedSubtree = useCallback(async (
+    rootPath: string,
+  ): Promise<FolderRefreshResult> => {
+    const refreshGeneration = refreshGenerationTrackerRef.current.start(rootPath);
+    const folderPaths = collectLoadedFolderPaths(fileStructure, rootPath);
+    if (folderPaths.length === 0) {
+      return "missing";
+    }
+
+    // Bounded concurrency: a large workspace can have hundreds or thousands
+    // of already-loaded folders, and firing a native read for every one of
+    // them at once after each terminal command causes I/O spikes and UI
+    // latency. Process them in limited-size batches instead.
+    const loaded = await mapWithConcurrency(
+      folderPaths,
+      DEFAULT_REFRESH_CONCURRENCY,
+      async (folderPath) => ({
+        folderPath,
+        result: await loadFolderChildren(folderPath),
+      }),
+    );
+
+    const updates: Array<{ folderPath: string; children: ExplorerNode[] }> = [];
+    for (const entry of loaded) {
+      const { folderPath, result } = entry;
+      if (result.ok === false) {
+        // The subtree root must be readable; descendant failures are expected
+        // when that descendant is exactly what was just removed, and refreshing
+        // its parent already prunes it.
+        if (folderPath === folderPaths[0]) {
+          console.error(`Failed to refresh folder "${folderPath}":`, result.error);
+          return "failed";
+        }
+        continue;
+      }
+
+      updates.push({ folderPath, children: result.children });
+    }
+
+    if (!refreshGenerationTrackerRef.current.isCurrent(refreshGeneration)) {
+      return "stale";
+    }
+
+    setFileStructure((prev) => {
+      if (!refreshGenerationTrackerRef.current.isCurrent(refreshGeneration)) {
+        return prev;
+      }
+
+      if (!prev) {
+        return prev;
+      }
+
+      // Apply every folder's refreshed listing in a single tree traversal
+      // instead of once per folder: `refreshLoadedSubtree` is meant for
+      // workspaces with hundreds/thousands of loaded folders, and re-walking
+      // the whole tree per folder would make this O(loaded folders x total
+      // nodes) and stall the UI.
+      const updatesByPath = new Map(
+        updates.map(({ folderPath, children }) => [
+          normalizePathForLookup(folderPath).replace(/\/+$/, ""),
+          { children },
+        ]),
+      );
+      const next = applyFolderChildrenUpdates(prev, updatesByPath);
+
+      if (next !== prev) {
+        window.workspaceStructure = next;
+        if (isTauriApp) {
+          window.tauriWorkspaceStructure = next;
+        }
+      }
+
+      return next;
+    });
+
+    return "updated";
+  }, [fileStructure, isTauriApp, loadFolderChildren]);
+
+  const workspaceRefreshContextRef = useRef({
+    directoryHandle,
+    directoryPath,
+    fileStructure,
+    refreshFileStructure,
+    refreshFolderBranch,
+    refreshLoadedSubtree,
+  });
+  workspaceRefreshContextRef.current = {
+    directoryHandle,
+    directoryPath,
+    fileStructure,
+    refreshFileStructure,
+    refreshFolderBranch,
+    refreshLoadedSubtree,
+  };
 
   useEffect(() => {
-    const unsubscribe = eventBus.subscribe(Events.WORKSPACE_FILES_CHANGED, (payload) => {
-      if (!fileStructure && !directoryPath && !directoryHandle) {
+    const scheduleWorkspaceRefresh = (
+      payload: unknown,
+      fallbackTool: string | null = null,
+    ) => {
+      const currentContext = workspaceRefreshContextRef.current;
+      if (
+        !currentContext.fileStructure &&
+        !currentContext.directoryPath &&
+        !currentContext.directoryHandle
+      ) {
         return;
       }
 
       const details = payload && typeof payload === "object"
-        ? (payload as { path?: unknown; tool?: unknown })
+        ? (payload as { path?: unknown; tool?: unknown; recursive?: unknown })
         : undefined;
       const changedPath = details?.path;
-      const changedTool = typeof details?.tool === "string" ? details.tool : null;
+      const changedTool =
+        typeof details?.tool === "string" ? details.tool : fallbackTool;
+      // Signals from sources that cannot name the affected file (e.g. an
+      // arbitrary terminal command) only identify a directory to re-scan.
+      const isRecursive = details?.recursive === true;
 
       if (
         typeof changedPath === "string" &&
         changedPath.trim().length > 0 &&
-        !isWithinActiveWorkspace(changedPath)
+        currentContext.directoryPath &&
+        !isPathWithinRoot(changedPath, currentContext.directoryPath)
       ) {
         return;
       }
+
+      pendingWorkspaceRefreshesRef.current.push({
+        changedPath:
+          typeof changedPath === "string" && changedPath.trim().length > 0
+            ? changedPath
+            : undefined,
+        changedTool,
+        isRecursive,
+      });
 
       if (workspaceRefreshDebounceRef.current) {
         window.clearTimeout(workspaceRefreshDebounceRef.current);
@@ -2266,49 +2447,87 @@ const Explorer = () => {
 
       workspaceRefreshDebounceRef.current = window.setTimeout(() => {
         workspaceRefreshDebounceRef.current = null;
+        const pendingRefreshes = pendingWorkspaceRefreshesRef.current;
+        pendingWorkspaceRefreshesRef.current = [];
+        const latestContext = workspaceRefreshContextRef.current;
+
+        const refreshRequests = coalesceWorkspaceRefreshRequests(
+          pendingRefreshes.map(({
+            changedPath: pendingChangedPath,
+            changedTool: pendingChangedTool,
+            isRecursive: pendingIsRecursive,
+          }) => {
+            if (!pendingChangedPath) {
+              return { path: null, recursive: true };
+            }
+
+            if (pendingIsRecursive) {
+              return {
+                path:
+                  findClosestKnownFolderPath(
+                    resolvePathWithinWorkspace({
+                      targetPath: pendingChangedPath,
+                      directoryPath: latestContext.directoryPath,
+                      fileStructurePath: latestContext.fileStructure?.path,
+                      desktopWorkspacePath: getDesktopWorkspacePath(),
+                    }),
+                    latestContext.fileStructure,
+                  ) || latestContext.fileStructure?.path || null,
+                recursive: true,
+              };
+            }
+
+            return {
+              path: resolveRefreshPathForChange({
+                changedPath: pendingChangedPath,
+                changedTool: pendingChangedTool,
+                directoryPath: latestContext.directoryPath,
+                fileStructurePath: latestContext.fileStructure?.path,
+                desktopWorkspacePath: getDesktopWorkspacePath(),
+                fileStructure: latestContext.fileStructure,
+              }),
+              recursive: false,
+            };
+          }),
+        );
 
         void (async () => {
-          if (typeof changedPath !== "string" || changedPath.trim().length === 0) {
-            await refreshFileStructure();
-            return;
-          }
+          for (const request of refreshRequests) {
+            if (!request.path) {
+              await latestContext.refreshFileStructure();
+              continue;
+            }
 
-          const refreshPath = resolveRefreshPathForChange({
-            changedPath,
-            changedTool,
-            directoryPath,
-            fileStructurePath: fileStructure?.path,
-            desktopWorkspacePath: getDesktopWorkspacePath(),
-            fileStructure,
-          });
-
-          if (!refreshPath) {
-            await refreshFileStructure();
-            return;
-          }
-
-          const updated = await refreshFolderBranch(refreshPath);
-          if (!updated) {
-            await refreshFileStructure();
+            const refreshResult = request.recursive
+              ? await latestContext.refreshLoadedSubtree(request.path)
+              : await latestContext.refreshFolderBranch(request.path);
+            if (refreshResult === "missing") {
+              await latestContext.refreshFileStructure();
+            }
           }
         })();
       }, 300);
-    });
+    };
+
+    const unsubscribeWorkspaceChanges = eventBus.subscribe(
+      Events.WORKSPACE_FILES_CHANGED,
+      (payload) => scheduleWorkspaceRefresh(payload),
+    );
+    const unsubscribeFileSaves = eventBus.subscribe(
+      Events.FILE_SAVE,
+      (payload) => scheduleWorkspaceRefresh(payload, "saveFile"),
+    );
 
     return () => {
-      unsubscribe();
+      unsubscribeWorkspaceChanges();
+      unsubscribeFileSaves();
       if (workspaceRefreshDebounceRef.current) {
         window.clearTimeout(workspaceRefreshDebounceRef.current);
         workspaceRefreshDebounceRef.current = null;
       }
+      pendingWorkspaceRefreshesRef.current = [];
     };
-  }, [
-    directoryHandle,
-    directoryPath,
-    fileStructure,
-    refreshFileStructure,
-    refreshFolderBranch,
-  ]);
+  }, []);
 
   useEffect(() => {
     if (newFileParentPath && newFileInputRef.current) {
@@ -2325,21 +2544,36 @@ const Explorer = () => {
   const confirmNewFile = async () => {
     if (!newFileName.trim() || !newFileParentPath) return;
 
-    const newFilePath = `${newFileParentPath}/${newFileName.trim()}`;
+    const newFilePath = isTauriApp
+      ? `${newFileParentPath}/${newFileName.trim()}`
+      : getWorkspaceChildPath(
+          newFileParentPath,
+          fileStructure?.path || "",
+          newFileName.trim(),
+        );
 
     if (isTauriApp) {
       const { writeTextFile } = await tauriImport("@tauri-apps/plugin-fs");
       await writeTextFile(newFilePath, "");
-    } else {
-      const dirHandle = fileHandleCache[newFileParentPath];
-      if (dirHandle && !(dirHandle instanceof File) && "getFileHandle" in dirHandle) {
-        await (dirHandle as FileSystemDirectoryHandle).getFileHandle(newFileName.trim(), { create: true });
-      }
+    } else if (directoryHandle && fileStructure?.path) {
+      const parentHandle = await getDirectoryHandleForWorkspacePath(
+        directoryHandle,
+        newFileParentPath,
+        fileStructure.path,
+      );
+      await parentHandle.getFileHandle(newFileName.trim(), { create: true });
     }
 
     setNewFileParentPath(null);
     setNewFileName("");
-    await refreshFileStructure();
+
+    // Refresh only the parent folder's branch so newly created files show up
+    // immediately without collapsing/resetting sibling folders that were
+    // lazily loaded beyond the initial tree depth.
+    const refreshResult = await refreshFolderBranch(newFileParentPath);
+    if (refreshResult === "missing") {
+      await refreshFileStructure();
+    }
   };
 
   const handleCreateNewFile = async (folderPath: string) => {
@@ -2356,22 +2590,59 @@ const Explorer = () => {
   const confirmNewFolder = async () => {
     if (!newFolderName.trim() || !newFolderParentPath) return;
 
-    const newFolderPath = `${newFolderParentPath}/${newFolderName.trim()}`;
+    const newFolderPath = isTauriApp
+      ? `${newFolderParentPath}/${newFolderName.trim()}`
+      : getWorkspaceChildPath(
+          newFolderParentPath,
+          fileStructure?.path || "",
+          newFolderName.trim(),
+        );
+    let createdEmptyFolder = false;
 
     if (isTauriApp) {
       const { mkdir } = await tauriImport("@tauri-apps/plugin-fs");
       await mkdir(newFolderPath);
-    } else {
-      const dirHandle = fileHandleCache[newFolderParentPath];
-      if (dirHandle && !(dirHandle instanceof File) && "getDirectoryHandle" in dirHandle) {
-        await (dirHandle as FileSystemDirectoryHandle).getDirectoryHandle(newFolderName.trim(), { create: true });
-      }
+      createdEmptyFolder = true;
+    } else if (directoryHandle && fileStructure?.path) {
+      const parentHandle = await getDirectoryHandleForWorkspacePath(
+        directoryHandle,
+        newFolderParentPath,
+        fileStructure.path,
+      );
+      const result = await getOrCreateDirectoryHandle(
+        parentHandle,
+        newFolderName.trim(),
+      );
+      createdEmptyFolder = result.created;
     }
 
     setNewFolderParentPath(null);
     setNewFolderName("");
-    await refreshFileStructure();
-    await toggleFolder(newFolderPath);
+
+    // Refresh only the parent folder's branch so the newly created folder
+    // shows up immediately without collapsing sibling folders elsewhere in
+    // the tree that were lazily loaded beyond the initial tree depth.
+    const refreshResult = await refreshFolderBranch(
+      newFolderParentPath,
+      createdEmptyFolder ? newFolderPath : undefined,
+    );
+    if (refreshResult === "missing") {
+      await refreshFileStructure();
+      return;
+    }
+
+    if (refreshResult === "updated" && createdEmptyFolder) {
+      setExpandedFolders((prev) => {
+        const next = new Set(prev);
+        next.add(newFolderPath);
+        try {
+          localStorage.setItem("expandedFolders", JSON.stringify([...next]));
+        } catch (err) {
+          console.error("Error saving expanded folders to localStorage:", err);
+        }
+        return next;
+      });
+    }
   };
 
   const handleCreateNewFolder = (folderPath: string) => {
@@ -2391,7 +2662,19 @@ const Explorer = () => {
     if (isTauriApp) {
       const { remove } = await tauriImport("@tauri-apps/plugin-fs");
       await remove(filePath, { recursive: isFolder });
-      await refreshFileStructure();
+
+      // Refresh only the parent branch so sibling folders keep the descendants
+      // the user already expanded.
+      const parentPath = getParentDirectoryPath(
+        filePath,
+        directoryPath || fileStructure?.path || null,
+      );
+      const refreshResult = parentPath
+        ? await refreshFolderBranch(parentPath)
+        : "missing";
+      if (refreshResult === "missing") {
+        await refreshFileStructure();
+      }
     } else {
       alert("Deletion is only supported in the desktop application.");
       return;
@@ -2438,7 +2721,21 @@ const Explorer = () => {
     try {
       const { rename } = await tauriImport("@tauri-apps/plugin-fs");
       await rename(sourcePath, targetPath);
-      await refreshFileStructure();
+
+      // Only the branch the node left and the branch it joined changed, so
+      // refresh those instead of rebuilding the bounded-depth tree and losing
+      // every lazily loaded descendant elsewhere.
+      const sourceParentPath = getParentDirectoryPath(
+        sourcePath,
+        fileStructure?.path ?? null,
+      );
+      const results = [
+        sourceParentPath ? await refreshFolderBranch(sourceParentPath) : "missing",
+        await refreshFolderBranch(destinationFolderPath),
+      ];
+      if (results.includes("missing")) {
+        await refreshFileStructure();
+      }
     } catch (error) {
       console.error("Move failed:", error);
       alert(`Failed to move ${sourceName}`);
@@ -2461,7 +2758,19 @@ const Explorer = () => {
     if (isTauriApp) {
       const { rename } = await tauriImport("@tauri-apps/plugin-fs");
       await rename(renamingPath, newPath);
-      await refreshFileStructure();
+
+      // A rename stays inside the same folder, so refreshing that one branch is
+      // enough and keeps loaded descendants elsewhere in the tree intact.
+      const renameParentPath = getParentDirectoryPath(
+        renamingPath,
+        fileStructure?.path ?? null,
+      );
+      const refreshResult = renameParentPath
+        ? await refreshFolderBranch(renameParentPath)
+        : "missing";
+      if (refreshResult === "missing") {
+        await refreshFileStructure();
+      }
     } else {
       alert("Rename is only supported in the desktop application.");
     }
