@@ -5047,6 +5047,11 @@ const App = (props: any) => {
         });
         console.log("💾 Updated original content for:", currentFile.path);
 
+        // Let listeners (e.g. the file explorer) react to the write hitting
+        // disk. Saving can create the file on some backends, so the tree needs
+        // to re-scan the containing folder.
+        eventBus.emit(Events.FILE_SAVE, { path: currentFile.path });
+
         // Return success to CodeEditor so it can reset its state
         return true;
       } else {

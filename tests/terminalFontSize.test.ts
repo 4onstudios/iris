@@ -61,7 +61,9 @@ Object.defineProperty(window, "getComputedStyle", {
 
 import {
   getTerminalFontSize,
+  countSubmittedTerminalLines,
   getCommandTaskStatusForCompletion,
+  decideWorkspaceSignalForOutput,
   mergeCommandTask,
   parseCompletionSignalFromTerminalOutput,
   parseCwdSignalFromTerminalOutput,
@@ -95,6 +97,7 @@ describe("getTerminalFontSize", () => {
   });
 });
 
+
 describe("sanitizeTerminalOutputForDisplay", () => {
   it("normalizes line endings and strips control characters", () => {
     const output = "line1\r\nline2\rline3\u0000\u0008\u000B\u000C";
@@ -115,6 +118,13 @@ describe("sanitizeTerminalOutputForDisplay", () => {
   });
 });
 
+describe("countSubmittedTerminalLines", () => {
+  it("counts every line submission while treating CRLF as one submission", () => {
+    expect(countSubmittedTerminalLines("touch a\nsleep 1; touch b\n")).toBe(2);
+    expect(countSubmittedTerminalLines("touch a\r\nsleep 1\r")).toBe(2);
+  });
+});
+
 describe("parseCompletionSignalFromTerminalOutput", () => {
   it("detects completion and parses numeric exit code", () => {
     const result = parseCompletionSignalFromTerminalOutput({
@@ -123,6 +133,7 @@ describe("parseCompletionSignalFromTerminalOutput", () => {
     });
 
     expect(result.completed).toBe(true);
+    expect(result.completionCount).toBe(1);
     expect(result.exitCode).toBe(17);
   });
 
@@ -132,6 +143,7 @@ describe("parseCompletionSignalFromTerminalOutput", () => {
       terminalOutputChunk: "some output\n\u001b]633;D;",
     });
     expect(partial.completed).toBe(false);
+    expect(partial.completionCount).toBe(0);
     expect(partial.exitCode).toBeUndefined();
 
     const completed = parseCompletionSignalFromTerminalOutput({
@@ -139,7 +151,20 @@ describe("parseCompletionSignalFromTerminalOutput", () => {
       terminalOutputChunk: "-3\u0007\nnext",
     });
     expect(completed.completed).toBe(true);
+    expect(completed.completionCount).toBe(1);
     expect(completed.exitCode).toBe(-3);
+  });
+
+  it("counts and consumes all completion signals in one transport chunk", () => {
+    const result = parseCompletionSignalFromTerminalOutput({
+      completionSignalBuffer: "",
+      terminalOutputChunk: "\u001b]633;D;0\u0007\u001b]633;D;2\u0007",
+    });
+
+    expect(result.completed).toBe(true);
+    expect(result.completionCount).toBe(2);
+    expect(result.exitCode).toBe(2);
+    expect(result.completionSignalBuffer).toBe("");
   });
 });
 
@@ -243,5 +268,162 @@ describe("mergeCommandTask", () => {
     });
 
     expect(merged.exitCode).toBe(5);
+  });
+});
+
+describe("decideWorkspaceSignalForOutput", () => {
+  const COMPLETION = "\u001b]633;D;0\u0007";
+
+  const run = (
+    chunks: string[],
+    { pendingCount = 1, shellIntegrationDetected = false } = {},
+  ) => {
+    let state = {
+      completionSignalBuffer: "",
+      pendingCount,
+      shellIntegrationDetected,
+    };
+    const actions: string[] = [];
+
+    for (const chunk of chunks) {
+      const decision = decideWorkspaceSignalForOutput({
+        completionSignalBuffer: state.completionSignalBuffer,
+        terminalOutputChunk: chunk,
+        pendingCount: state.pendingCount,
+        shellIntegrationDetected: state.shellIntegrationDetected,
+      });
+      actions.push(decision.action);
+      state = {
+        completionSignalBuffer: decision.completionSignalBuffer,
+        pendingCount: decision.pendingCount,
+        shellIntegrationDetected: decision.shellIntegrationDetected,
+      };
+    }
+
+    return { actions, state };
+  };
+
+  it("does nothing when no command is pending", () => {
+    const { actions } = run(["some passive output"], { pendingCount: 0 });
+    expect(actions).toEqual(["none"]);
+  });
+
+  it("emits as soon as the shell reports completion", () => {
+    const { actions, state } = run([`touch new.ts\r\n${COMPLETION}`]);
+    expect(actions).toEqual(["emit"]);
+    expect(state.pendingCount).toBe(0);
+  });
+
+  it("waits for completion instead of idling once shell integration is seen", () => {
+    // A quiet command such as `sleep 1; touch new.ts` produces the echo, then
+    // nothing for a long time. With integration we must not guess.
+    const { actions, state } = run([
+      "\u001b]633;A\u0007sleep 1; touch new.ts\r\n",
+      "",
+    ]);
+    expect(actions).toEqual(["cancelFallback", "cancelFallback"]);
+    expect(state.pendingCount).toBe(1);
+    expect(state.shellIntegrationDetected).toBe(true);
+  });
+
+  it("emits when the quiet command finally completes", () => {
+    const { actions, state } = run([
+      "\u001b]633;A\u0007sleep 1; touch new.ts\r\n",
+      COMPLETION,
+    ]);
+    expect(actions).toEqual(["cancelFallback", "emit"]);
+    expect(state.pendingCount).toBe(0);
+  });
+
+  it("stays armed after an idle fallback so late output still refreshes", () => {
+    // Without shell integration the echo goes quiet before `touch` runs, so the
+    // fallback must remain armed to catch the later output.
+    const { actions, state } = run([
+      "sleep 1; touch new.ts\r\n",
+      "$ ",
+    ]);
+    expect(actions).toEqual(["scheduleFallback", "scheduleFallback"]);
+    expect(state.pendingCount).toBe(1);
+  });
+
+  it("detects shell integration from any OSC 633 sequence", () => {
+    const { state } = run(["\u001b]633;P;Cwd=/workspace\u0007"]);
+    expect(state.shellIntegrationDetected).toBe(true);
+  });
+
+  it("detects shell integration when the PTY splits the OSC 633 prefix", () => {
+    // The PTY can break a chunk anywhere, including mid-escape-sequence. If we
+    // only inspected the current chunk the prefix would never match and the
+    // next quiet command would fall back to the idle guess.
+    const { state } = run(["\u001b]6", "33;P;Cwd=/workspace\u0007"]);
+    expect(state.shellIntegrationDetected).toBe(true);
+  });
+
+  it("cancels an armed fallback once a split-prefix sequence is reassembled", () => {
+    // Regression: the first chunk arms the idle fallback because the prefix is
+    // still incomplete. Once the rest arrives we must explicitly cancel that
+    // timer, otherwise it fires mid-command and refreshes too early.
+    const { actions, state } = run([
+      "\u001b]6",
+      "33;A\u0007sleep 1; touch new.ts\r\n",
+      "",
+    ]);
+    expect(actions).toEqual([
+      "scheduleFallback",
+      "cancelFallback",
+      "cancelFallback",
+    ]);
+    expect(state.pendingCount).toBe(1);
+    expect(state.shellIntegrationDetected).toBe(true);
+  });
+
+  it("treats a parsed completion as proof of shell integration", () => {
+    // Even if the prefix was truncated out of the buffer, successfully parsing
+    // a completion means the shell is emitting integration sequences.
+    const { actions, state } = run([`${COMPLETION}`]);
+    expect(actions).toEqual(["emit"]);
+    expect(state.shellIntegrationDetected).toBe(true);
+  });
+
+  it("consumes a completion observed while no command is pending", () => {
+    // executeInTerminal writes bypass term.onData, so their completion is
+    // observed here with pendingCount === 0. If the stale sequence stayed in
+    // the buffer, the next manual command's first chunk would immediately
+    // re-match it and emit before the new command actually finishes.
+    const { actions, state } = run([COMPLETION], { pendingCount: 0 });
+    expect(actions).toEqual(["none"]);
+    expect(state.completionSignalBuffer).toBe("");
+
+    const next = decideWorkspaceSignalForOutput({
+      completionSignalBuffer: state.completionSignalBuffer,
+      terminalOutputChunk: "echo hi\r\n",
+      pendingCount: 1,
+      shellIntegrationDetected: state.shellIntegrationDetected,
+    });
+    expect(next.action).not.toBe("emit");
+    expect(next.pendingCount).toBe(1);
+  });
+
+  it("emits for a second queued command instead of dropping its completion", () => {
+    // Regression: submitting `sleep 1` then `touch new.ts` while `sleep` is
+    // still running must leave both commands tracked. A boolean cleared by
+    // the first completion would silently discard the touch completion, so
+    // the new file would never trigger a refresh.
+    const { actions, state } = run(
+      [COMPLETION, COMPLETION],
+      { pendingCount: 2 },
+    );
+    expect(actions).toEqual(["emit", "emit"]);
+    expect(state.pendingCount).toBe(0);
+  });
+
+  it("consumes every queued completion delivered in one chunk", () => {
+    const { actions, state } = run(
+      [`${COMPLETION}${COMPLETION}`],
+      { pendingCount: 2 },
+    );
+
+    expect(actions).toEqual(["emit"]);
+    expect(state.pendingCount).toBe(0);
   });
 });
