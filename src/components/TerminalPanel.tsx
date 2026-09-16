@@ -578,6 +578,17 @@ const TerminalPanel = forwardRef(
   const shellIntegrationDetectedRef = useRef(false);
 
   useEffect(() => {
+    pendingWorkspaceSignalRef.current = 0;
+    workspaceSignalCompletionBufferRef.current = "";
+    shellIntegrationDetectedRef.current = false;
+
+    if (workspaceSignalTimerRef.current !== null) {
+      window.clearTimeout(workspaceSignalTimerRef.current);
+      workspaceSignalTimerRef.current = null;
+    }
+  }, [workingDir]);
+
+  useEffect(() => {
     const handleSettingsChanged = (event: Event) => {
       const customEvent = event as CustomEvent<{
         key?: string;
