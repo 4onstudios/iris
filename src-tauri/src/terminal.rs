@@ -9,6 +9,7 @@ use std::sync::{
     Arc, Mutex,
 };
 use std::thread;
+use std::time::{Duration, Instant};
 use tauri::{Emitter, Window};
 use uuid::Uuid;
 
@@ -51,6 +52,14 @@ const PTY_READ_BUFFER_SIZE: usize = 8192;
 /// Maximum number of output chunks to buffer during reconnection.
 /// Prevents unbounded memory growth if frontend fails to reconnect.
 const MAX_OUTPUT_BUFFER_SIZE: usize = 1000;
+
+/// Maximum time to wait for a terminated shell to be reaped.
+///
+/// Child cleanup must not block a Tauri command worker indefinitely. In
+/// particular, terminal session cleanup can race with tab resize/reconnect
+/// commands, which also need access to the terminal manager.
+const CHILD_REAP_TIMEOUT: Duration = Duration::from_millis(500);
+const CHILD_REAP_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Represents an active terminal session with a PTY (pseudo-terminal).
 ///
@@ -705,8 +714,15 @@ impl TerminalManager {
     /// Returns `Ok(())` even if the terminal was not found (idempotent).
     /// Returns `Err` only if the session lock is poisoned.
     pub fn close(&self, terminal_id: &str) -> Result<(), String> {
-        let mut sessions = self.sessions.lock().map_err(|e| e.to_string())?;
-        if let Some(session) = sessions.remove(terminal_id) {
+        // Remove the session atomically, then release the global registry lock
+        // before any potentially blocking process or thread cleanup. Other
+        // terminals must remain writable/resizable while this one shuts down.
+        let session = {
+            let mut sessions = self.sessions.lock().map_err(|e| e.to_string())?;
+            sessions.remove(terminal_id)
+        };
+
+        if let Some(session) = session {
             // Signal reader thread to stop
             session.stop_flag.store(true, Ordering::SeqCst);
 
@@ -718,18 +734,34 @@ impl TerminalManager {
             // Log errors but don't fail the close operation to preserve idempotent API behavior.
             if let Ok(mut child) = session.child.lock() {
                 if let Err(e) = child.kill() {
-                    // kill() often fails if process already exited, which is expected
-                    let _ = e; // suppress unused warning
+                    println!(
+                        "[terminal] {} failed to terminate process: {}",
+                        terminal_id, e
+                    );
                 }
-                match child.wait() {
-                    Ok(_status) => {
-                        // reaped cleanly
-                    }
-                    Err(e) => {
-                        println!(
-                            "[terminal] {} failed to reap process: {} (potential zombie)",
-                            terminal_id, e
-                        );
+
+                let deadline = Instant::now() + CHILD_REAP_TIMEOUT;
+                loop {
+                    match child.try_wait() {
+                        Ok(Some(_status)) => break,
+                        Ok(None) if Instant::now() < deadline => {
+                            thread::sleep(CHILD_REAP_POLL_INTERVAL);
+                        }
+                        Ok(None) => {
+                            println!(
+                                "[terminal] {} process did not exit within {:?}; \
+                                 continuing cleanup without blocking",
+                                terminal_id, CHILD_REAP_TIMEOUT
+                            );
+                            break;
+                        }
+                        Err(e) => {
+                            println!(
+                                "[terminal] {} failed to reap process: {} (potential zombie)",
+                                terminal_id, e
+                            );
+                            break;
+                        }
                     }
                 }
             } else {
