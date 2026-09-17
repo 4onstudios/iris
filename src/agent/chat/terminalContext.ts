@@ -1,6 +1,7 @@
 import type { AnyRecord } from "./types";
 
 export type TerminalContext = {
+  workingDirectory?: string;
   lastCommand?: string;
   lastCommandOutput?: string;
   selectedText?: string;
@@ -10,7 +11,7 @@ export type TerminalContextProvider = {
   getTerminalContext: () => TerminalContext;
 };
 
-const MAX_CONTEXT_CHARS = 6000;
+const MAX_CONTEXT_CHARS = 12000;
 
 const sanitize = (value: string): string =>
   value
@@ -19,28 +20,35 @@ const sanitize = (value: string): string =>
     .replace(/\u0000/g, "")
     .trim();
 
+const truncateToLatestOutput = (value: string): string => {
+  if (value.length <= MAX_CONTEXT_CHARS) {
+    return value;
+  }
+
+  const omittedChars = value.length - MAX_CONTEXT_CHARS;
+  return `…[${omittedChars} earlier characters omitted; showing the most recent output]\n${value.slice(-MAX_CONTEXT_CHARS)}`;
+};
+
 export const buildTerminalContextAttachment = (
   context: TerminalContext,
 ): AnyRecord | null => {
   const parts: string[] = [];
+
+  if (context.workingDirectory) {
+    parts.push(`Terminal working directory: ${context.workingDirectory}`);
+  }
 
   if (context.lastCommand) {
     parts.push(`Last terminal command: ${context.lastCommand}`);
   }
 
   if (context.lastCommandOutput) {
-    let output = sanitize(context.lastCommandOutput);
-    if (output.length > MAX_CONTEXT_CHARS) {
-      output = `${output.slice(0, MAX_CONTEXT_CHARS)}\n…[truncated]`;
-    }
+    const output = truncateToLatestOutput(sanitize(context.lastCommandOutput));
     parts.push(`Command output:\n\`\`\`\n${output}\n\`\`\``);
   }
 
   if (context.selectedText) {
-    let selected = sanitize(context.selectedText);
-    if (selected.length > MAX_CONTEXT_CHARS) {
-      selected = `${selected.slice(0, MAX_CONTEXT_CHARS)}\n…[truncated]`;
-    }
+    const selected = truncateToLatestOutput(sanitize(context.selectedText));
     parts.push(`Selected terminal text:\n\`\`\`\n${selected}\n\`\`\``);
   }
 

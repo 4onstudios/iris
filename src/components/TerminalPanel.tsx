@@ -1463,6 +1463,8 @@ const TerminalPanel = forwardRef(
           | undefined;
         if (!activeTerminalId) {
           return {
+            workingDirectory:
+              terminalCwdRef.current || workingDirRef.current || undefined,
             selectedText: selectedText || undefined,
           };
         }
@@ -1481,12 +1483,14 @@ const TerminalPanel = forwardRef(
                 return undefined;
               }
               return trimmed.length > MAX_TERMINAL_CAPTURE_CHARS
-                ? `${trimmed.slice(0, MAX_TERMINAL_CAPTURE_CHARS)}\n…[truncated]`
+                ? `…[${trimmed.length - MAX_TERMINAL_CAPTURE_CHARS} earlier characters omitted; showing the most recent output]\n${trimmed.slice(-MAX_TERMINAL_CAPTURE_CHARS)}`
                 : trimmed;
             })()
           : undefined;
 
         return {
+          workingDirectory:
+            terminalCwdRef.current || workingDirRef.current || undefined,
           lastCommand,
           lastCommandOutput,
           selectedText: selectedText || undefined,
@@ -1638,7 +1642,7 @@ const TerminalPanel = forwardRef(
           // This ensures the flag is cleared even if resume_terminal_output fails or is never called
           delete existingSession.reuseTerminalId;
 
-          restoreTerminalBuffer(term, id);
+          restoreTerminalBuffer(term, id ?? undefined);
         } else {
           // Create new terminal session via Tauri with workspace path
           id = await invoke<string>("create_terminal", {

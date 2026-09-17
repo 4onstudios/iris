@@ -25,7 +25,6 @@ import { ContextStore } from "../agent/utils/contextStore";
 
 import {
   Send,
-  AiAgent,
   Close,
   Folder,
   PlusCircle,
@@ -127,10 +126,7 @@ import {
   DEFAULT_ACP_AGENT_ID,
   agents as acpAgents,
 } from "../agent/acpAgentConfig";
-import {
-  groupSessionsByRecency,
-  type GroupedSessionSummary,
-} from "./chat/sessionRecency";
+import { groupSessionsByRecency } from "./chat/sessionRecency";
 import type { ChatMessagePayload } from "./chat/chatMessagePayload";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";

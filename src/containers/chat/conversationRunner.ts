@@ -20,10 +20,7 @@ import {
 import { getStoredApiKeys } from "../../library/localRuntime";
 import { orchestrateAgentSseStream } from "./streamOrchestrator";
 import { accumulateContextFromToolResults } from "./contextAccumulator";
-import {
-  appendToolResultsToConversation,
-  extractToolResultsFromConversation,
-} from "./conversationHelpers";
+import { extractToolResultsFromConversation } from "./conversationHelpers";
 import {
   isAssistantAskingForChoice,
   shouldOverrideEmptyToolResponseToClarification,

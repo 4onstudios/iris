@@ -51,6 +51,7 @@ export type GetTerminalOutputResult = {
 };
 
 export type TerminalContext = {
+  workingDirectory?: string;
   lastCommand?: string;
   lastCommandOutput?: string;
   selectedText?: string;

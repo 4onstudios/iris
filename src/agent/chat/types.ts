@@ -37,6 +37,7 @@ export type ChatConversationResult = {
 };
 
 export type TerminalContext = {
+  workingDirectory?: string;
   lastCommand?: string;
   lastCommandOutput?: string;
   selectedText?: string;

@@ -1,5 +1,4 @@
 import {
-  type AnyRecord,
   type ChatToolResult,
   UNKNOWN_TOOL_NAME,
   PENDING_TOOL_STATUS,
