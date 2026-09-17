@@ -63,6 +63,7 @@ type AcpClientSpawnOptions = {
 
 export const buildEnrichedPrompt = (params: {
   message: string;
+  workspaceRoot?: string | null;
   conversationHistory?: Array<{ role?: string; content?: string }>;
   filesInContext?: Array<{ path?: string; name?: string; content?: string }>;
   contextSummary?: Array<{ id?: string; preview?: string; content?: string }>;
@@ -71,6 +72,14 @@ export const buildEnrichedPrompt = (params: {
   enabledSkills?: Array<string | { id?: string; name?: string; description?: string }>;
 }): string => {
   const sections: string[] = [];
+
+  if (typeof params.workspaceRoot === "string" && params.workspaceRoot.trim()) {
+    sections.push(
+      `## Command Working Directory\n` +
+        `Run project commands from this workspace root: \`${params.workspaceRoot.trim()}\`.\n` +
+        "Do not infer or substitute another directory unless the request or a discovered project configuration requires it.",
+    );
+  }
 
   if (Array.isArray(params.filesInContext) && params.filesInContext.length > 0) {
     const validFiles = params.filesInContext.filter(

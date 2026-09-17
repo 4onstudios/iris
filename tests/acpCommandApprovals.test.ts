@@ -16,7 +16,11 @@ jest.mock(
   { virtual: true },
 );
 
-import { AcpClient, isBypassApprovalMode } from "../src/agent/acpClient";
+import {
+  AcpClient,
+  buildEnrichedPrompt,
+  isBypassApprovalMode,
+} from "../src/agent/acpClient";
 import { IrisClient } from "@4onstudios/iris-agent";
 
 describe("isBypassApprovalMode", () => {
@@ -32,6 +36,20 @@ describe("isBypassApprovalMode", () => {
     expect(isBypassApprovalMode(undefined)).toBe(false);
     expect(isBypassApprovalMode("")).toBe(false);
     expect(isBypassApprovalMode("something-else")).toBe(false);
+  });
+});
+
+describe("buildEnrichedPrompt", () => {
+  it("tells the agent which workspace directory to use for commands", () => {
+    const prompt = buildEnrichedPrompt({
+      message: "Run the Django checks.",
+      workspaceRoot: "/Users/example/project/web",
+    });
+
+    expect(prompt).toContain("## Command Working Directory");
+    expect(prompt).toContain(
+      "Run project commands from this workspace root: `/Users/example/project/web`.",
+    );
   });
 });
 

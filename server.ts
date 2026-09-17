@@ -980,6 +980,7 @@ app.post(
 
     const enrichedPrompt = buildEnrichedPrompt({
       message,
+      workspaceRoot,
       conversationHistory: Array.isArray(req.body?.conversationHistory)
         ? req.body.conversationHistory
         : undefined,
