@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { ReviewHunk, ReviewLine } from './types.js';
+import type { ReviewHunk, ReviewLine } from './types';
 
 /** A parsed hunk plus the raw unified-diff text it was derived from. */
 export interface ParsedHunk extends ReviewHunk {

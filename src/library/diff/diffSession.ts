@@ -4,7 +4,7 @@ import {
   type ContentHunkRange,
   type ReviewHunk,
   type ReviewLine,
-} from "../diffApprovalFlow/index.js";
+} from "../diffApprovalFlow/index";
 
 export type DiffSessionHunkLineType =
   | "context"

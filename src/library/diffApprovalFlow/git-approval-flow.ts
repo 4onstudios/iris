@@ -4,7 +4,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { simpleGit, type SimpleGit } from 'simple-git';
-import { hash, hashId, parseHunk, type ParsedHunk } from './diff-parser.js';
+import { hash, hashId, parseHunk, type ParsedHunk } from './diff-parser';
 import {
   approveAllFiles,
   getApprovalStats,
@@ -13,7 +13,7 @@ import {
   setFileDecision,
   setFileDecisionInternal,
   setHunkDecision,
-} from './review-decisions.js';
+} from './review-decisions';
 import type {
   ApprovalMode,
   FinalizeOptions,
@@ -22,7 +22,7 @@ import type {
   GitScope,
   ReviewDecision,
   ReviewFile,
-} from './types.js';
+} from './types';
 
 interface ParsedFile extends ReviewFile {
   rawHeader: string;

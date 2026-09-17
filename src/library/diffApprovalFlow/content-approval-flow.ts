@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { structuredPatch } from 'diff';
-import { hash, hashId, parseHunk } from './diff-parser.js';
+import { hash, hashId, parseHunk } from './diff-parser';
 import {
   approveAllFiles,
   refreshReview,
   rejectAllFiles,
   setFileDecision,
   setHunkDecision,
-} from './review-decisions.js';
-import type { GitReview, ReviewFile, ReviewHunk, ReviewLine } from './types.js';
+} from './review-decisions';
+import type { GitReview, ReviewFile, ReviewHunk, ReviewLine } from './types';
 
 export interface ContentReviewOptions {
   /** Number of context lines around each change. Defaults to 3, matching `git diff`. */

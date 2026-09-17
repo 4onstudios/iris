@@ -1,5 +1,5 @@
-import { GitApprovalFlow } from './git-approval-flow.js';
-import type { GitReview } from './types.js';
+import { GitApprovalFlow } from './git-approval-flow';
+import type { GitReview } from './types';
 
 /** Minimal shape most IDE/editor integrations can provide. */
 export interface ActiveEditorFile {

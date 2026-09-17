@@ -4,7 +4,7 @@ import type {
   ReviewDecision,
   ReviewFile,
   ReviewStatus,
-} from './types.js';
+} from './types';
 
 /**
  * Pure decision-tracking engine shared by every approval flow.

@@ -1,6 +1,6 @@
-export { GitApprovalFlow } from './git-approval-flow.js';
-export { ContentApprovalFlow } from './content-approval-flow.js';
-export type { ContentHunkRange, ContentReviewOptions, ResolvedContent } from './content-approval-flow.js';
+export { GitApprovalFlow } from './git-approval-flow';
+export { ContentApprovalFlow } from './content-approval-flow';
+export type { ContentHunkRange, ContentReviewOptions, ResolvedContent } from './content-approval-flow';
 export {
   detectEol,
   getLineSlice,
@@ -8,7 +8,7 @@ export {
   joinLines,
   replaceLineRange,
   splitLines,
-} from './content-approval-flow.js';
-export { GitApprovalEditorAdapter } from './editor-adapter.js';
-export type { ActiveEditorFile } from './editor-adapter.js';
-export type * from './types.js';
+} from './content-approval-flow';
+export { GitApprovalEditorAdapter } from './editor-adapter';
+export type { ActiveEditorFile } from './editor-adapter';
+export type * from './types';
