@@ -60,6 +60,7 @@ const MAX_OUTPUT_BUFFER_SIZE: usize = 1000;
 /// commands, which also need access to the terminal manager.
 const CHILD_REAP_TIMEOUT: Duration = Duration::from_millis(500);
 const CHILD_REAP_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const READER_THREAD_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Represents an active terminal session with a PTY (pseudo-terminal).
 ///
@@ -774,19 +775,29 @@ impl TerminalManager {
             // Drop the PTY pair to close file descriptors
             drop(session.pty_pair);
 
-            // Join the reader thread to ensure it exits cleanly
+            // Join only after the reader has exited. If PTY closure did not
+            // unblock read(), detach the thread rather than making
+            // close_terminal wait indefinitely.
             if let Ok(mut thread_handle) = session.reader_thread.lock() {
                 if let Some(handle) = thread_handle.take() {
-                    match handle.join() {
-                        Ok(_) => {
-                            // joined cleanly
-                        }
-                        Err(e) => {
+                    let deadline = Instant::now() + READER_THREAD_JOIN_TIMEOUT;
+                    while !handle.is_finished() && Instant::now() < deadline {
+                        thread::sleep(CHILD_REAP_POLL_INTERVAL);
+                    }
+
+                    if handle.is_finished() {
+                        if let Err(e) = handle.join() {
                             println!(
                                 "[terminal] {} reader thread panicked during join: {:?}",
                                 terminal_id, e
                             );
                         }
+                    } else {
+                        println!(
+                            "[terminal] {} reader thread did not exit within {:?}; \
+                             detaching cleanup thread",
+                            terminal_id, READER_THREAD_JOIN_TIMEOUT
+                        );
                     }
                 } else {
                     // thread handle already consumed

@@ -45,6 +45,7 @@ import "../styles/TerminalSecurity.css";
 // Shared registries are namespaced by instance key to avoid cross-instance collisions.
 const globalTerminalSessions = new Map();
 const globalTerminalCreationLocks = new Map();
+const globalTerminalInitializationGenerations = new Map<string, number>();
 
 // Resolve xterm theme from the active app theme tokens.
 const getXtermTheme = (mode: string) => {
@@ -567,6 +568,7 @@ const TerminalPanel = forwardRef(
   ]);
   const terminalTabsRef = useRef<TerminalTab[]>(terminalTabs);
   const [activeTerminalTabId, setActiveTerminalTabId] = useState("terminal-tab-initial");
+  const [terminalSessionRevision, setTerminalSessionRevision] = useState(0);
   const [simulatedTerminalStates, setSimulatedTerminalStates] = useState<
     Record<string, SimulatedTerminalState>
   >(() => ({
@@ -1591,7 +1593,11 @@ const TerminalPanel = forwardRef(
 
   // Initialize terminal with Tauri backend - memoized to prevent closure issues
   const initializeTerminal = useCallback(
-    async (term: Terminal) => {
+    async (
+      term: Terminal,
+      isCancelled: () => boolean,
+      preserveCancelledTerminal: (terminalId: string) => Promise<void>,
+    ) => {
       let id: string | null = null;
       let unlisten = null;
       let onDataDisposable = null;
@@ -1638,6 +1644,14 @@ const TerminalPanel = forwardRef(
           id = await invoke<string>("create_terminal", {
             workingDir: currentWorkingDir,
           });
+        }
+
+        if (id && isCancelled()) {
+          await preserveCancelledTerminal(id);
+          return id;
+        }
+
+        if (!reuseId) {
           term.writeln("✓ Terminal ready");
         }
 
@@ -1658,14 +1672,27 @@ const TerminalPanel = forwardRef(
 
         // Listen for terminal output from Rust
         unlisten = await listen<string>(`terminal-output-${id}`, (event) => {
+          if (isCancelled()) {
+            return;
+          }
           updateTerminalCwdFromOutput(event.payload, id ?? undefined, sessionKey);
           appendTerminalOutputChunk(event.payload, "terminal", id ?? undefined);
           term.write(event.payload);
           handleWorkspaceSignalForOutput(event.payload);
         });
 
+        if (id && isCancelled()) {
+          unlisten();
+          unlisten = null;
+          await preserveCancelledTerminal(id);
+          return id;
+        }
+
         // Create onData handler for user input
-      onDataDisposable = term.onData(async (data: string) => {
+        onDataDisposable = term.onData(async (data: string) => {
+          if (isCancelled()) {
+            return;
+          }
           // Count line endings rather than setting a flag: a paste can submit
           // multiple lines in one event, and each submitted line needs its
           // own slot in pendingWorkspaceSignalRef so its eventual completion
@@ -1732,6 +1759,19 @@ const TerminalPanel = forwardRef(
             }
           }
 
+          if (id && isCancelled()) {
+            if (unlisten) {
+              unlisten();
+              unlisten = null;
+            }
+            if (onDataDisposable) {
+              onDataDisposable.dispose();
+              onDataDisposable = null;
+            }
+            await preserveCancelledTerminal(id);
+            return id;
+          }
+
           // Note: reuseTerminalId flag was already cleared when consumed
         } else {
           // Session doesn't exist (shouldn't happen, but handle gracefully)
@@ -1748,6 +1788,7 @@ const TerminalPanel = forwardRef(
           throw new Error("Terminal session not found");
         }
 
+        setConnected(true);
         return id;
       } catch (error) {
         console.error("Failed to initialize terminal:", error);
@@ -1760,6 +1801,11 @@ const TerminalPanel = forwardRef(
         if (onDataDisposable) {
           onDataDisposable.dispose();
           onDataDisposable = null;
+        }
+
+        if (id && isCancelled()) {
+          await preserveCancelledTerminal(id);
+          return id;
         }
 
         // term may already be disposed if cleanupTerminalSession ran concurrently
@@ -1841,7 +1887,13 @@ const TerminalPanel = forwardRef(
     const sessionKey = getScopedSessionKey(workspaceSessionKey);
     const session = globalTerminalSessions.get(sessionKey);
 
-    // Always clear the creation lock so the next init attempt isn't blocked
+    // Invalidate any in-flight initialization before allowing this session
+    // key to be created again. A late create_terminal result will then close
+    // its backend PTY instead of attaching it to a replacement session.
+    globalTerminalInitializationGenerations.set(
+      sessionKey,
+      (globalTerminalInitializationGenerations.get(sessionKey) ?? 0) + 1,
+    );
     globalTerminalCreationLocks.delete(sessionKey);
 
     if (session) {
@@ -1968,6 +2020,7 @@ const TerminalPanel = forwardRef(
 
     // Track if component is mounted to prevent setState on unmounted component
     let isMounted = true;
+    let initializationCancelled = false;
 
     // Wait for workingDir to be loaded before initializing terminal
     if (workingDir === null) {
@@ -2061,6 +2114,64 @@ const TerminalPanel = forwardRef(
       return;
     }
     globalTerminalCreationLocks.set(sessionKey, true);
+    const initializationGeneration =
+      (globalTerminalInitializationGenerations.get(sessionKey) ?? 0) + 1;
+    globalTerminalInitializationGenerations.set(
+      sessionKey,
+      initializationGeneration,
+    );
+
+    const isInitializationCancelled = () =>
+      initializationCancelled ||
+      globalTerminalInitializationGenerations.get(sessionKey) !==
+        initializationGeneration;
+
+    const closeCancelledTerminal = async (terminalId: string) => {
+      try {
+        await invoke("close_terminal", { terminalId });
+      } catch (error) {
+        console.error("Failed to close cancelled terminal initialization:", error);
+      }
+    };
+
+    const preserveCancelledTerminal = async (terminalId: string) => {
+      if (
+        globalTerminalInitializationGenerations.get(sessionKey) !==
+        initializationGeneration
+      ) {
+        await closeCancelledTerminal(terminalId);
+        return;
+      }
+
+      const detachedSession = globalTerminalSessions.get(sessionKey);
+      if (!detachedSession) {
+        await closeCancelledTerminal(terminalId);
+        return;
+      }
+
+      try {
+        await invoke("pause_terminal_output", { terminalId });
+      } catch (error) {
+        console.warn("Failed to pause cancelled terminal initialization:", error);
+        if (globalTerminalSessions.get(sessionKey) === detachedSession) {
+          globalTerminalSessions.delete(sessionKey);
+        }
+        await closeCancelledTerminal(terminalId);
+        return;
+      }
+
+      if (
+        globalTerminalInitializationGenerations.get(sessionKey) !==
+          initializationGeneration ||
+        globalTerminalSessions.get(sessionKey) !== detachedSession
+      ) {
+        await closeCancelledTerminal(terminalId);
+        return;
+      }
+
+      detachedSession.terminalId = terminalId;
+      detachedSession.reuseTerminalId = terminalId;
+    };
 
     // Initialize xterm.js — read theme synchronously from DOM to avoid flash.
     const xtermTheme = getXtermTheme(themeMode);
@@ -2230,7 +2341,13 @@ const TerminalPanel = forwardRef(
       );
     });
 
-    Promise.race([initializeTerminal(term), timeoutPromise])
+    const initializationPromise = initializeTerminal(
+      term,
+      isInitializationCancelled,
+      preserveCancelledTerminal,
+    );
+
+    Promise.race([initializationPromise, timeoutPromise])
       .then((id) => {
         if (initTimeoutHandle) {
           clearTimeout(initTimeoutHandle);
@@ -2277,6 +2394,7 @@ const TerminalPanel = forwardRef(
         }
       })
       .catch((error) => {
+        initializationCancelled = true;
         if (initTimeoutHandle) {
           clearTimeout(initTimeoutHandle);
           initTimeoutHandle = null;
@@ -2325,10 +2443,16 @@ const TerminalPanel = forwardRef(
         // Release creation lock after cleanup is complete
         globalTerminalCreationLocks.delete(sessionKey);
       })
-      .then((result) => {
-        // Release creation lock on success
+      .finally(() => {
         globalTerminalCreationLocks.delete(sessionKey);
-        return result;
+        if (
+          !isMounted &&
+          isOpenRef.current &&
+          sessionKey === activeSessionKeyRef.current &&
+          globalTerminalSessions.get(sessionKey)?.terminalId
+        ) {
+          setTerminalSessionRevision((revision) => revision + 1);
+        }
       });
 
     // Fit once after resize activity settles so xterm avoids repainting while
@@ -2477,13 +2601,11 @@ const TerminalPanel = forwardRef(
         resizeObserver.disconnect();
         resizeObserver = null;
       }
-      // Release the creation lock so the next init isn't blocked.
-      globalTerminalCreationLocks.delete(sessionKey);
-
       const session = globalTerminalSessions.get(sessionKey);
       if (!session) return;
 
       if (isOpenRef.current) {
+        initializationCancelled = true;
         // Effect re-running while panel is still open can mean either a
         // workspace change (close old PTYs) or a tab switch (keep PTY alive).
         if ((workingDirRef.current || "default") !== workspaceRootSessionKey) {
@@ -2506,6 +2628,7 @@ const TerminalPanel = forwardRef(
     initializeTerminal,
     safeFit,
     activeTerminalTabId,
+    terminalSessionRevision,
     cleanupTerminalSessionsForWorkspace,
     detachTerminalSession,
   ]);

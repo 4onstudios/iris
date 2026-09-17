@@ -370,6 +370,86 @@ describe("TerminalPanel workspace changes", () => {
     await flushPromises();
   });
 
+  it("reconnects a tab without duplicating a pending terminal initialization", async () => {
+    let resolveFirstTerminal: (value: string) => void = () => {};
+    const firstTerminalPromise = new Promise<string>((resolve) => {
+      resolveFirstTerminal = resolve;
+    });
+    let createTerminalCount = 0;
+
+    mockFns.invoke.mockImplementation((command: string) => {
+      if (command === "create_terminal") {
+        createTerminalCount += 1;
+        return createTerminalCount === 1
+          ? firstTerminalPromise
+          : Promise.resolve("terminal-2");
+      }
+      if (command === "close_terminal") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "resize_terminal") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "pause_terminal_output") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "resume_terminal_output") {
+        return Promise.resolve(0);
+      }
+      if (command === "write_to_terminal") {
+        return Promise.resolve(undefined);
+      }
+      return Promise.resolve(undefined);
+    });
+
+    await act(async () => {
+      root.render(
+        React.createElement(TerminalPanel, {
+          isOpen: true,
+          onClose: jest.fn(),
+          onToggle: jest.fn(),
+          uiZoom: 0,
+        }),
+      );
+    });
+
+    const pendingFirstTerminal = terminalInstances[0];
+    const newTabButton = container.querySelector(
+      '[aria-label="New terminal tab"]',
+    );
+    expect(newTabButton).not.toBeNull();
+
+    await act(async () => {
+      newTabButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flushPromises();
+
+    const firstTab = container.querySelector('[role="tab"]');
+    expect(firstTab).not.toBeNull();
+
+    await act(async () => {
+      firstTab?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    resolveFirstTerminal("terminal-1");
+    await flushPromises();
+    await flushPromises();
+
+    const createTerminalCalls = mockFns.invoke.mock.calls.filter(
+      (call: unknown[]) => call[0] === "create_terminal",
+    );
+    expect(createTerminalCalls).toHaveLength(2);
+    expect(mockFns.invoke).toHaveBeenCalledWith("pause_terminal_output", {
+      terminalId: "terminal-1",
+    });
+    expect(mockFns.invoke).toHaveBeenCalledWith("resume_terminal_output", {
+      terminalId: "terminal-1",
+    });
+    expect(pendingFirstTerminal.dispose).toHaveBeenCalled();
+    expect(pendingFirstTerminal.onData).not.toHaveBeenCalled();
+    expect(terminalInstances[terminalInstances.length - 1].onData).toHaveBeenCalled();
+  });
+
   it("restores a tab's captured terminal output when switching back to it", async () => {
     let createTerminalCount = 0;
 
