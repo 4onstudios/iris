@@ -5,7 +5,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { IrisClient } from "@4onstudios/iris-agent";
 import {
-  DEFAULT_ACP_AGENT_ID,
   getAcpAgentConfig,
   listAcpAgentDescriptors,
   type AgentDescriptor,
