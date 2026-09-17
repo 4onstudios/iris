@@ -557,6 +557,7 @@ export class GitApprovalFlow {
     const worktreePath = join(tempRoot, "worktree");
     const patchPath = join(tempRoot, "approved.patch");
     let worktreeCreated = false;
+    let succeeded = false;
 
     try {
       await writeFile(patchPath, options.patch, "utf8");
@@ -585,12 +586,25 @@ export class GitApprovalFlow {
         throw new Error("Approved patch produced no staged changes.");
 
       await worktreeGit.commit(options.commitMessage);
-      return (await worktreeGit.raw(["rev-parse", "HEAD"])).trim();
+      const commit = (await worktreeGit.raw(["rev-parse", "HEAD"])).trim();
+      succeeded = true;
+      return commit;
     } finally {
       if (worktreeCreated) {
         await this.git
           .raw(["worktree", "remove", "--force", worktreePath])
           .catch(() => undefined);
+        // `worktree add -b` always creates the branch even if a later step
+        // (patch application, commit, etc.) fails. Left behind, that stale
+        // branch (pointing at baseSha with no approved changes) would make a
+        // retried finalize() with the same default branch name fail with
+        // "branch already exists". Only delete on failure so a successful
+        // finalize still returns a usable branch.
+        if (!succeeded) {
+          await this.git
+            .raw(["branch", "-D", options.branchName])
+            .catch(() => undefined);
+        }
       }
       await rm(tempRoot, { recursive: true, force: true });
     }

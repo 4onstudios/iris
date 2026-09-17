@@ -1,0 +1,250 @@
+/**
+ * @jest-environment node
+ */
+
+import { mkdtemp, rm, writeFile } from "fs/promises";
+import { tmpdir } from "os";
+import { join } from "path";
+import { simpleGit, type SimpleGit } from "simple-git";
+import { GitApprovalFlow } from "../src/library/diff/approvalFlow/gitApprovalFlow";
+
+jest.setTimeout(60000);
+
+const tempDirs: string[] = [];
+
+async function createTestRepo(): Promise<{ root: string; git: SimpleGit }> {
+  const root = await mkdtemp(join(tmpdir(), "git-approval-flow-test-"));
+  tempDirs.push(root);
+
+  const git = simpleGit({ baseDir: root, trimmed: false });
+  await git.raw(["init", "--initial-branch=main"]);
+  // Repo-local identity keeps the test hermetic and independent of the host's
+  // global Git configuration.
+  await git.raw(["config", "user.name", "Test User"]);
+  await git.raw(["config", "user.email", "test@example.com"]);
+
+  return { root, git };
+}
+
+async function writeFileAndCommit(
+  git: SimpleGit,
+  root: string,
+  relativePath: string,
+  content: string,
+  message: string,
+): Promise<string> {
+  await writeFile(join(root, relativePath), content, "utf8");
+  await git.raw(["add", "--", relativePath]);
+  await git.commit(message);
+  return (await git.raw(["rev-parse", "HEAD"])).trim();
+}
+
+afterEach(async () => {
+  while (tempDirs.length) {
+    const dir = tempDirs.pop()!;
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
+describe("GitApprovalFlow.finalize", () => {
+  test("approves all hunks/files and creates a branch + commit with the approved content", async () => {
+    const { root, git } = await createTestRepo();
+    await writeFileAndCommit(
+      git,
+      root,
+      "greeting.txt",
+      "hello\nworld\n",
+      "initial commit",
+    );
+
+    await writeFile(join(root, "greeting.txt"), "hello\nthere\n", "utf8");
+
+    const flow = await GitApprovalFlow.fromRepository(root);
+    let review = await flow.createWorkingTreeReview();
+    review = flow.approveAll(review);
+
+    const result = await flow.finalize(review);
+
+    expect(result.status).toBe("approved");
+    expect(result.branch).toBe(`review/${review.id}-approved`);
+    expect(result.commit).toEqual(expect.any(String));
+    expect(result.approvedFiles).toBe(1);
+
+    const committedContent = await git.raw([
+      "show",
+      `${result.commit}:greeting.txt`,
+    ]);
+    expect(committedContent).toBe("hello\nthere\n");
+
+    // The original working tree/branch must be untouched.
+    const currentBranch = (
+      await git.raw(["rev-parse", "--abbrev-ref", "HEAD"])
+    ).trim();
+    expect(currentBranch).toBe("main");
+    const originalFileOnDisk = await git.raw(["show", "HEAD:greeting.txt"]);
+    expect(originalFileOnDisk).toBe("hello\nworld\n");
+  });
+
+  test("returns no branch/commit when everything is rejected", async () => {
+    const { root, git } = await createTestRepo();
+    await writeFileAndCommit(
+      git,
+      root,
+      "greeting.txt",
+      "hello\nworld\n",
+      "initial commit",
+    );
+    await writeFile(join(root, "greeting.txt"), "hello\nthere\n", "utf8");
+
+    const flow = await GitApprovalFlow.fromRepository(root);
+    let review = await flow.createWorkingTreeReview();
+    review = flow.rejectAll(review);
+
+    const result = await flow.finalize(review);
+
+    expect(result.status).toBe("rejected");
+    expect(result.branch).toBeNull();
+    expect(result.commit).toBeNull();
+    expect(result.patch).toBe("");
+    expect(result.approvedFiles).toBe(0);
+    expect(result.approvedHunks).toBe(0);
+  });
+
+  test("finalizes only the approved hunk when partially approving a file with two separated hunks", async () => {
+    const { root, git } = await createTestRepo();
+
+    // Build enough unchanged context lines between the two changed regions so
+    // `git diff --unified=3` parses them as two independent hunks.
+    const contextBlock = Array.from(
+      { length: 10 },
+      (_, i) => `context-${i}`,
+    ).join("\n");
+    const original = [
+      "top-line",
+      contextBlock,
+      "middle-original",
+      contextBlock,
+      "bottom-original",
+    ].join("\n");
+    const modified = [
+      "top-line",
+      contextBlock,
+      "middle-changed",
+      contextBlock,
+      "bottom-changed",
+    ].join("\n");
+
+    await writeFileAndCommit(
+      git,
+      root,
+      "notes.txt",
+      `${original}\n`,
+      "initial commit",
+    );
+    await writeFile(join(root, "notes.txt"), `${modified}\n`, "utf8");
+
+    const flow = await GitApprovalFlow.fromRepository(root);
+    let review = await flow.createWorkingTreeReview();
+
+    const file = review.files[0];
+    expect(file.approvalMode).toBe("hunk");
+    expect(file.hunks.length).toBe(2);
+
+    review = flow.approveHunk(review, file.hunks[0].id);
+    review = flow.rejectHunk(review, file.hunks[1].id);
+
+    const result = await flow.finalize(review);
+
+    expect(result.status).toBe("partially-approved");
+    expect(result.branch).not.toBeNull();
+    expect(result.approvedHunks).toBe(1);
+
+    const committedContent = await git.raw([
+      "show",
+      `${result.commit}:notes.txt`,
+    ]);
+    expect(committedContent).toContain("middle-changed");
+    expect(committedContent).toContain("bottom-original");
+    expect(committedContent).not.toContain("bottom-changed");
+  });
+
+  test("throws when the working tree changed after the review was created", async () => {
+    const { root, git } = await createTestRepo();
+    await writeFileAndCommit(
+      git,
+      root,
+      "greeting.txt",
+      "hello\nworld\n",
+      "initial commit",
+    );
+    await writeFile(join(root, "greeting.txt"), "hello\nthere\n", "utf8");
+
+    const flow = await GitApprovalFlow.fromRepository(root);
+    let review = await flow.createWorkingTreeReview();
+    review = flow.approveAll(review);
+
+    // Mutate the working tree further, invalidating the review's snapshot.
+    await writeFile(join(root, "greeting.txt"), "hello\nchanged-again\n", "utf8");
+
+    await expect(flow.finalize(review)).rejects.toThrow(
+      "Working tree changed after this review was created",
+    );
+  });
+
+
+  test("deletes the stale branch after a failed finalize and allows a successful retry with the same review", async () => {
+    const { root, git } = await createTestRepo();
+    await writeFileAndCommit(
+      git,
+      root,
+      "greeting.txt",
+      "hello\nworld\n",
+      "initial commit",
+    );
+    await writeFile(join(root, "greeting.txt"), "hello\nthere\n", "utf8");
+
+    const flow = await GitApprovalFlow.fromRepository(root);
+    let review = await flow.createWorkingTreeReview();
+    review = flow.approveAll(review);
+
+    const branchName = `review/${review.id}-approved`;
+
+    // Break identity resolution via repo-local config only (not env vars):
+    // `useConfigOnly` disables the OS-user/hostname guessing fallback, and
+    // overriding user.name/user.email with empty strings makes Git reject
+    // the identity outright, regardless of the host's own global config.
+    // Because linked worktrees share the main repository's `.git/config`,
+    // this reliably breaks the commit step inside the temporary worktree
+    // that `finalize()` creates.
+    await git.raw(["config", "user.useConfigOnly", "true"]);
+    await git.raw(["config", "user.name", ""]);
+    await git.raw(["config", "user.email", ""]);
+
+    await expect(flow.finalize(review)).rejects.toThrow();
+
+    // The failed attempt must not leave a stale branch or worktree behind.
+    const branchList = await git.raw(["branch", "--list", branchName]);
+    expect(branchList.trim()).toBe("");
+
+    const worktreeList = await git.raw(["worktree", "list", "--porcelain"]);
+    expect(worktreeList).not.toContain(branchName);
+
+    // Restore a valid identity and retry with the *same* review (and
+    // therefore the same default branch name); it must now succeed instead
+    // of hitting "branch already exists".
+    await git.raw(["config", "user.name", "Test User"]);
+    await git.raw(["config", "user.email", "test@example.com"]);
+
+    const result = await flow.finalize(review);
+
+    expect(result.status).toBe("approved");
+    expect(result.branch).toBe(branchName);
+    expect(result.commit).toEqual(expect.any(String));
+
+    const committedContent = await git.raw([
+      "show",
+      `${result.commit}:greeting.txt`,
+    ]);
+    expect(committedContent).toBe("hello\nthere\n");
+  });
+});
