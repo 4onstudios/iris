@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { structuredPatch } from "diff";
-import { hash, hashId, parseHunk } from "./diff-parser";
+import { hash, hashId, parseHunk } from "./diffParser";
 import {
   approveAllFiles,
   refreshReview,
   rejectAllFiles,
   setFileDecision,
   setHunkDecision,
-} from "./review-decisions";
+} from "./reviewDecisions";
 import type { GitReview, ReviewFile, ReviewHunk, ReviewLine } from "./types";
 
 export interface ContentReviewOptions {
@@ -183,7 +183,7 @@ function toRawLines(lines: ReviewLine[]): string[] {
  *
  * Reviews two in-memory strings (no Git, no file system) using the exact same
  * hunk-parsing and decision-tracking engine as `GitApprovalFlow`
- * (see diff-parser.ts / review-decisions.ts). Designed for interactive
+ * (see diffParser.ts / reviewDecisions.ts). Designed for interactive
  * editors where hunk decisions must be folded into content immediately,
  * rather than deferred to a final Git commit.
  */

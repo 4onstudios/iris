@@ -389,7 +389,7 @@ function toDiffSessionHunk(
 /**
  * `createDiffSession`/`resolveDiffHunk`/`getNextActiveDiffHunkId` are a thin,
  * API-stable façade over `ContentApprovalFlow` (see
- * `../diffApprovalFlow/content-approval-flow.ts`), which is the single,
+ * `../diffApprovalFlow/contentApprovalFlow.ts`), which is the single,
  * shared hunk-parsing/decision engine also used by `GitApprovalFlow`. Content
  * diffing, hunk-range computation, and decision folding all live there now;
  * this module only adapts the resulting `ReviewHunk[]` into the legacy

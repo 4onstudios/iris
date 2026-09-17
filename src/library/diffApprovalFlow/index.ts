@@ -1,10 +1,10 @@
-export { GitApprovalFlow } from "./git-approval-flow";
-export { ContentApprovalFlow } from "./content-approval-flow";
+export { GitApprovalFlow } from "./gitApprovalFlow";
+export { ContentApprovalFlow } from "./contentApprovalFlow";
 export type {
   ContentHunkRange,
   ContentReviewOptions,
   ResolvedContent,
-} from "./content-approval-flow";
+} from "./contentApprovalFlow";
 export {
   detectEol,
   getLineSlice,
@@ -12,7 +12,7 @@ export {
   joinLines,
   replaceLineRange,
   splitLines,
-} from "./content-approval-flow";
-export { GitApprovalEditorAdapter } from "./editor-adapter";
-export type { ActiveEditorFile } from "./editor-adapter";
+} from "./contentApprovalFlow";
+export { GitApprovalEditorAdapter } from "./editorAdapter";
+export type { ActiveEditorFile } from "./editorAdapter";
 export type * from "./types";

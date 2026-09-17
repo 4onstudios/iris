@@ -4,7 +4,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { simpleGit, type SimpleGit } from "simple-git";
-import { hash, hashId, parseHunk, type ParsedHunk } from "./diff-parser";
+import { hash, hashId, parseHunk, type ParsedHunk } from "./diffParser";
 import {
   approveAllFiles,
   getApprovalStats,
@@ -12,7 +12,7 @@ import {
   rejectAllFiles,
   setFileDecision,
   setHunkDecision,
-} from "./review-decisions";
+} from "./reviewDecisions";
 import type {
   ApprovalMode,
   FinalizeOptions,

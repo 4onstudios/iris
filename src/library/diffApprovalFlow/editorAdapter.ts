@@ -1,4 +1,4 @@
-import { GitApprovalFlow } from "./git-approval-flow";
+import { GitApprovalFlow } from "./gitApprovalFlow";
 import type { GitReview } from "./types";
 
 /** Minimal shape most IDE/editor integrations can provide. */
