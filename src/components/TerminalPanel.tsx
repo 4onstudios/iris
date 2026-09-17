@@ -2137,6 +2137,15 @@ const TerminalPanel = forwardRef(
       globalTerminalInitializationGenerations.get(sessionKey) !==
         initializationGeneration;
 
+    const releaseInitializationLock = () => {
+      if (
+        globalTerminalInitializationGenerations.get(sessionKey) ===
+        initializationGeneration
+      ) {
+        globalTerminalCreationLocks.delete(sessionKey);
+      }
+    };
+
     const closeCancelledTerminal = async (terminalId: string) => {
       try {
         await invoke("close_terminal", { terminalId });
@@ -2389,7 +2398,7 @@ const TerminalPanel = forwardRef(
 
           console.log("⚠️ Terminal initialized after unmount, ignoring result");
           // Still release the creation lock so next open isn't blocked
-          globalTerminalCreationLocks.delete(sessionKey);
+          releaseInitializationLock();
           return;
         }
 
@@ -2426,7 +2435,7 @@ const TerminalPanel = forwardRef(
         if (!isMounted) {
           console.log("⚠️ Terminal error after unmount, ignoring");
           // Still release the creation lock so next open isn't blocked
-          globalTerminalCreationLocks.delete(sessionKey);
+          releaseInitializationLock();
           return;
         }
 
@@ -2463,10 +2472,10 @@ const TerminalPanel = forwardRef(
         }
 
         // Release creation lock after cleanup is complete
-        globalTerminalCreationLocks.delete(sessionKey);
+        releaseInitializationLock();
       })
       .finally(() => {
-        globalTerminalCreationLocks.delete(sessionKey);
+        releaseInitializationLock();
         if (
           !isMounted &&
           isOpenRef.current &&

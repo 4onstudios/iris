@@ -678,14 +678,22 @@ describe("TerminalPanel workspace changes", () => {
     const delayedFirstTerminal = new Promise<string>((resolve) => {
       resolveFirstTerminal = resolve;
     });
+    let resolveReplacementTerminal: (value: string) => void = () => {};
+    const delayedReplacementTerminal = new Promise<string>((resolve) => {
+      resolveReplacementTerminal = resolve;
+    });
     let createTerminalCount = 0;
 
     mockFns.invoke.mockImplementation((command: string) => {
       if (command === "create_terminal") {
         createTerminalCount += 1;
-        return createTerminalCount === 1
-          ? delayedFirstTerminal
-          : Promise.resolve(`terminal-${createTerminalCount}`);
+        if (createTerminalCount === 1) {
+          return delayedFirstTerminal;
+        }
+        if (createTerminalCount === 3) {
+          return delayedReplacementTerminal;
+        }
+        return Promise.resolve(`terminal-${createTerminalCount}`);
       }
       if (
         command === "close_terminal" ||
@@ -738,6 +746,33 @@ describe("TerminalPanel workspace changes", () => {
     expect(mockFns.invoke).toHaveBeenCalledWith("close_terminal", {
       terminalId: "terminal-1",
     });
+
+    await act(async () => {
+      root.render(
+        React.createElement(TerminalPanel, {
+          isOpen: false,
+          onClose: jest.fn(),
+          onToggle: jest.fn(),
+          uiZoom: 0,
+        }),
+      );
+    });
+    await act(async () => {
+      root.render(
+        React.createElement(TerminalPanel, {
+          isOpen: true,
+          onClose: jest.fn(),
+          onToggle: jest.fn(),
+          uiZoom: 0,
+        }),
+      );
+    });
+    await flushPromises();
+
+    expect(createTerminalCount).toBe(3);
+
+    resolveReplacementTerminal("terminal-3");
+    await flushPromises();
 
     const clearButton = container.querySelector('[title="Clear"]');
     expect(clearButton).not.toBeNull();
