@@ -320,6 +320,7 @@ export class GitApprovalFlow {
       "diff",
       "--full-index",
       "--binary",
+      "--no-textconv",
       "--find-renames",
       "--find-copies",
       "--no-color",
@@ -342,6 +343,7 @@ export class GitApprovalFlow {
       "diff",
       "--full-index",
       "--binary",
+      "--no-textconv",
       "--find-renames",
       "--find-copies",
       "--no-color",
@@ -627,7 +629,9 @@ export class GitApprovalFlow {
     if (line) return this.parsePatchPath(line.slice(4), "a/");
     const rename = header.find((item) => item.startsWith("rename from "));
     if (rename) return this.decodeGitPath(rename.slice("rename from ".length));
-    return this.extractDiffGitPath(header[0], 0);
+    const copy = header.find((item) => item.startsWith("copy from "));
+    if (copy) return this.decodeGitPath(copy.slice("copy from ".length));
+    return this.extractDiffGitPaths(header[0])?.oldPath ?? null;
   }
 
   private extractNewPath(header: string[]): string | null {
@@ -635,7 +639,9 @@ export class GitApprovalFlow {
     if (line) return this.parsePatchPath(line.slice(4), "b/");
     const rename = header.find((item) => item.startsWith("rename to "));
     if (rename) return this.decodeGitPath(rename.slice("rename to ".length));
-    return this.extractDiffGitPath(header[0], 1);
+    const copy = header.find((item) => item.startsWith("copy to "));
+    if (copy) return this.decodeGitPath(copy.slice("copy to ".length));
+    return this.extractDiffGitPaths(header[0])?.newPath ?? null;
   }
 
   private parsePatchPath(raw: string, prefix: string): string | null {
@@ -644,18 +650,54 @@ export class GitApprovalFlow {
     return decoded.startsWith(prefix) ? decoded.slice(prefix.length) : decoded;
   }
 
-  private extractDiffGitPath(
+  /**
+   * Parses the "diff --git a/<old> b/<new>" header line. Used as a last
+   * resort when there are no "---"/"+++" or rename/copy lines to consult
+   * (e.g. binary files or mode-only changes).
+   *
+   * Git only C-quotes a path when it contains characters like control
+   * bytes, backslashes, quotes, or (depending on core.quotePath) non-ASCII
+   * bytes — a literal space alone is never quoted. That makes the header
+   * genuinely ambiguous for unquoted paths containing spaces, since there
+   * is no delimiter distinguishing where the old path ends and "b/<new>"
+   * begins. However, Git only emits this ambiguous, unquoted-with-spaces
+   * form when there is no rename/copy (old and new path are identical), so
+   * we can resolve the ambiguity by requiring both halves to match once
+   * the "b/" side is unwrapped.
+   */
+  private extractDiffGitPaths(
     line: string | undefined,
-    index: 0 | 1,
-  ): string | null {
+  ): { oldPath: string | null; newPath: string | null } | null {
     if (!line) return null;
-    const match =
+
+    const simple =
       /^diff --git ("(?:\\.|[^"])*"|\S+) ("(?:\\.|[^"])*"|\S+)$/.exec(line);
-    if (!match) return null;
-    const decoded = this.decodeGitPath(match[index + 1]);
-    return decoded.startsWith("a/") || decoded.startsWith("b/")
-      ? decoded.slice(2)
-      : decoded;
+    if (simple) {
+      return {
+        oldPath: this.stripAbPrefix(this.decodeGitPath(simple[1]), "a/"),
+        newPath: this.stripAbPrefix(this.decodeGitPath(simple[2]), "b/"),
+      };
+    }
+
+    const prefix = "diff --git a/";
+    if (!line.startsWith(prefix)) return null;
+    const remainder = line.slice(prefix.length);
+    const marker = " b/";
+    let searchFrom = 0;
+    for (;;) {
+      const markerIndex = remainder.indexOf(marker, searchFrom);
+      if (markerIndex === -1) return null;
+      const candidateOld = remainder.slice(0, markerIndex);
+      const candidateNew = remainder.slice(markerIndex + marker.length);
+      if (candidateOld === candidateNew) {
+        return { oldPath: candidateOld, newPath: candidateNew };
+      }
+      searchFrom = markerIndex + 1;
+    }
+  }
+
+  private stripAbPrefix(value: string, prefix: "a/" | "b/"): string {
+    return value.startsWith(prefix) ? value.slice(2) : value;
   }
 
   private decodeGitPath(value: string): string {

@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 
-import { mkdtemp, rm, writeFile } from "fs/promises";
+import { chmod, mkdtemp, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { simpleGit, type SimpleGit } from "simple-git";
@@ -246,5 +246,27 @@ describe("GitApprovalFlow.finalize", () => {
       `${result.commit}:greeting.txt`,
     ]);
     expect(committedContent).toBe("hello\nthere\n");
+  });
+
+  test("parses old/new path for a mode-only change on a file whose name contains a space", async () => {
+    const { root, git } = await createTestRepo();
+    const relativePath = "foo bar.bin";
+    await writeFile(join(root, relativePath), Buffer.from([0, 1, 2, 3]));
+    await git.raw(["add", "--", relativePath]);
+    await git.commit("add binary file with a space in its name");
+
+    // A mode-only change (no content change) produces a diff with a
+    // "diff --git a/<path> b/<path>" header and "old mode"/"new mode"
+    // lines, but no "---"/"+++" lines. Because Git does not C-quote paths
+    // for a literal space alone, the header itself is ambiguous and must
+    // be resolved via the old==new symmetry fallback.
+    await chmod(join(root, relativePath), 0o755);
+
+    const flow = await GitApprovalFlow.fromRepository(root);
+    const review = await flow.createWorkingTreeReview();
+
+    expect(review.files).toHaveLength(1);
+    expect(review.files[0].oldPath).toBe(relativePath);
+    expect(review.files[0].newPath).toBe(relativePath);
   });
 });
