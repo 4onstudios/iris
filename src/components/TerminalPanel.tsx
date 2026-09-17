@@ -1791,8 +1791,6 @@ const TerminalPanel = forwardRef(
         setConnected(true);
         return id;
       } catch (error) {
-        console.error("Failed to initialize terminal:", error);
-
         // Clean up any listeners that were created before the error
         if (unlisten) {
           unlisten();
@@ -1803,10 +1801,14 @@ const TerminalPanel = forwardRef(
           onDataDisposable = null;
         }
 
-        if (id && isCancelled()) {
-          await preserveCancelledTerminal(id);
+        if (isCancelled()) {
+          if (id) {
+            await preserveCancelledTerminal(id);
+          }
           return id;
         }
+
+        console.error("Failed to initialize terminal:", error);
 
         // term may already be disposed if cleanupTerminalSession ran concurrently
         try {

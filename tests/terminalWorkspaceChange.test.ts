@@ -673,6 +673,74 @@ describe("TerminalPanel workspace changes", () => {
     });
   });
 
+  it("ignores a cancelled terminal creation failure after a workspace switch", async () => {
+    let rejectFirstTerminal: (reason?: unknown) => void = () => {};
+    const delayedFirstTerminal = new Promise<string>((_, reject) => {
+      rejectFirstTerminal = reject;
+    });
+    let createTerminalCount = 0;
+
+    mockFns.invoke.mockImplementation((command: string) => {
+      if (command === "create_terminal") {
+        createTerminalCount += 1;
+        return createTerminalCount === 1
+          ? delayedFirstTerminal
+          : Promise.resolve("terminal-2");
+      }
+      if (command === "close_terminal") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "resize_terminal") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "pause_terminal_output") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "resume_terminal_output") {
+        return Promise.resolve(0);
+      }
+      if (command === "write_to_terminal") {
+        return Promise.resolve(undefined);
+      }
+      return Promise.resolve(undefined);
+    });
+
+    await act(async () => {
+      root.render(
+        React.createElement(TerminalPanel, {
+          isOpen: true,
+          onClose: jest.fn(),
+          onToggle: jest.fn(),
+          uiZoom: 0,
+        }),
+      );
+    });
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent("workspaceChanged", {
+          detail: { path: "/workspace/two" },
+        }),
+      );
+    });
+    await flushPromises();
+
+    rejectFirstTerminal(new Error("stale create failed"));
+    await flushPromises();
+
+    const clearButton = container.querySelector('[title="Clear"]');
+    expect(clearButton).not.toBeNull();
+    await act(async () => {
+      clearButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flushPromises();
+
+    expect(mockFns.invoke).toHaveBeenCalledWith("write_to_terminal", {
+      terminalId: "terminal-2",
+      data: "\u0015\fpwd\n",
+    });
+  });
+
   it("ignores non-absolute workspaceChanged paths", async () => {
     await act(async () => {
       root.render(

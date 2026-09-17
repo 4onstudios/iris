@@ -764,11 +764,38 @@ impl TerminalManager {
         };
 
         if let Some(session) = session {
-            let terminal_id = terminal_id.to_string();
-            thread::Builder::new()
+            let cleanup_payload = Arc::new(Mutex::new(Some((
+                session,
+                terminal_id.to_string(),
+            ))));
+            let worker_payload = Arc::clone(&cleanup_payload);
+
+            let spawn_result = thread::Builder::new()
                 .name(format!("terminal-cleanup-{}", terminal_id))
-                .spawn(move || cleanup_terminal_session(session, terminal_id))
-                .map_err(|e| format!("Failed to start terminal cleanup thread: {}", e))?;
+                .spawn(move || {
+                    let payload = match worker_payload.lock() {
+                        Ok(mut payload) => payload.take(),
+                        Err(poisoned) => poisoned.into_inner().take(),
+                    };
+                    if let Some((session, terminal_id)) = payload {
+                        cleanup_terminal_session(session, terminal_id);
+                    }
+                });
+
+            if let Err(e) = spawn_result {
+                println!(
+                    "[terminal] {} failed to start cleanup thread: {}; \
+                     cleaning up synchronously",
+                    terminal_id, e
+                );
+                let payload = match cleanup_payload.lock() {
+                    Ok(mut payload) => payload.take(),
+                    Err(poisoned) => poisoned.into_inner().take(),
+                };
+                if let Some((session, terminal_id)) = payload {
+                    cleanup_terminal_session(session, terminal_id);
+                }
+            }
         }
         Ok(())
     }
