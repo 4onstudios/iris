@@ -8,7 +8,7 @@
   },
   "dependencies": {
     "@4onstudios/iris-agent": "^0.1.0",
-    "@assistant-ui/react": "^0.15.18",
+    "@assistant-ui/react": "^0.15.19",
     "@monaco-editor/react": "^4.7.0",
     "@tauri-apps/api": "^2.11.1",
     "@tauri-apps/plugin-cli": "^2.4.1",
@@ -19,7 +19,7 @@
     "diff": "^9.0.0",
     "express": "^5.2.1",
     "glob": "^13.0.0",
-    "isomorphic-git": "^1.42.1",
+    "isomorphic-git": "^1.42.2",
     "katex": "^0.18.7",
     "material-icon-theme": "^5.38.1",
     "mixpanel-browser": "^2.83.0",
@@ -46,7 +46,7 @@
     "xterm": "^5.3.0",
     "xterm-addon-fit": "^0.8.0",
     "xterm-addon-web-links": "^0.9.0",
-    "zod": "^4.6.4"
+    "zod": "^4.6.5"
   },
   "scripts": {
     "version:sync": "node scripts/sync-version.mjs",
