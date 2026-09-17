@@ -673,6 +673,85 @@ describe("TerminalPanel workspace changes", () => {
     });
   });
 
+  it("does not assign a stale terminal ID to a reopened workspace", async () => {
+    let resolveFirstTerminal: (value: string) => void = () => {};
+    const delayedFirstTerminal = new Promise<string>((resolve) => {
+      resolveFirstTerminal = resolve;
+    });
+    let createTerminalCount = 0;
+
+    mockFns.invoke.mockImplementation((command: string) => {
+      if (command === "create_terminal") {
+        createTerminalCount += 1;
+        return createTerminalCount === 1
+          ? delayedFirstTerminal
+          : Promise.resolve(`terminal-${createTerminalCount}`);
+      }
+      if (
+        command === "close_terminal" ||
+        command === "resize_terminal" ||
+        command === "pause_terminal_output" ||
+        command === "write_to_terminal"
+      ) {
+        return Promise.resolve(undefined);
+      }
+      if (command === "resume_terminal_output") {
+        return Promise.resolve(0);
+      }
+      return Promise.resolve(undefined);
+    });
+
+    await act(async () => {
+      root.render(
+        React.createElement(TerminalPanel, {
+          isOpen: true,
+          onClose: jest.fn(),
+          onToggle: jest.fn(),
+          uiZoom: 0,
+        }),
+      );
+    });
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent("workspaceChanged", {
+          detail: { path: "/workspace/two" },
+        }),
+      );
+    });
+    await flushPromises();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent("workspaceChanged", {
+          detail: { path: "/workspace/one" },
+        }),
+      );
+    });
+    await flushPromises();
+
+    expect(createTerminalCount).toBe(3);
+
+    resolveFirstTerminal("terminal-1");
+    await flushPromises();
+
+    expect(mockFns.invoke).toHaveBeenCalledWith("close_terminal", {
+      terminalId: "terminal-1",
+    });
+
+    const clearButton = container.querySelector('[title="Clear"]');
+    expect(clearButton).not.toBeNull();
+    await act(async () => {
+      clearButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flushPromises();
+
+    expect(mockFns.invoke).toHaveBeenCalledWith("write_to_terminal", {
+      terminalId: "terminal-3",
+      data: "\u0015\fpwd\n",
+    });
+  });
+
   it("ignores a cancelled terminal creation failure after a workspace switch", async () => {
     let rejectFirstTerminal: (reason?: unknown) => void = () => {};
     const delayedFirstTerminal = new Promise<string>((_, reject) => {

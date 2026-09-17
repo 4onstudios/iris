@@ -741,7 +741,7 @@ impl TerminalManager {
     /// 1. Signals the reader thread to stop
     /// 2. Closes the PTY writer (sends EOF to child)
     /// 3. Kills the child process if still running
-    /// 4. Waits briefly for process exit to prevent zombies
+    /// 4. Waits for process exit to prevent zombies
     /// 5. Closes all file descriptors
     ///
     /// # Arguments
@@ -752,8 +752,9 @@ impl TerminalManager {
     ///
     /// Returns `Ok(())` even if the terminal was not found (idempotent).
     /// Returns `Err` only if the session lock is poisoned. Process reaping
-    /// and reader-thread shutdown continue on a detached cleanup thread so
-    /// this method never blocks the Tauri command worker on terminal I/O.
+    /// and reader-thread shutdown normally continue on a detached cleanup
+    /// thread. If that thread cannot be spawned, cleanup runs synchronously
+    /// and may block the Tauri command worker.
     pub fn close(&self, terminal_id: &str) -> Result<(), String> {
         // Remove the session atomically, then release the global registry lock
         // before any potentially blocking process or thread cleanup. Other

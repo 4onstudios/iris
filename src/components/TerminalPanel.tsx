@@ -2365,6 +2365,17 @@ const TerminalPanel = forwardRef(
           initTimeoutHandle = null;
         }
 
+        if (
+          globalTerminalInitializationGenerations.get(sessionKey) !==
+          initializationGeneration
+        ) {
+          console.log(
+            "⚠️ Ignoring terminal result from stale initialization:",
+            sessionKey,
+          );
+          return;
+        }
+
         // Check if component is still mounted before updating state
         if (!isMounted) {
           const session = globalTerminalSessions.get(sessionKey);
