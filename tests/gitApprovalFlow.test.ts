@@ -2,7 +2,15 @@
  * @jest-environment node
  */
 
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  rm,
+  symlink,
+  unlink,
+  writeFile,
+} from "fs/promises";
 import { tmpdir } from "os";
 import { join, sep } from "path";
 import { simpleGit, type SimpleGit } from "simple-git";
@@ -459,4 +467,34 @@ describe("GitApprovalFlow.fromFiles", () => {
       });
     },
   );
+
+  testOnPosix("preserves a tracked symlink as the scoped file", async () => {
+    const { root, git } = await createTestRepo();
+    await mkdir(join(root, "targets"));
+    await writeFile(join(root, "targets/old.txt"), "old\n", "utf8");
+    await writeFile(join(root, "targets/new.txt"), "new\n", "utf8");
+    await symlink("targets/old.txt", join(root, "link.txt"));
+    await git.raw([
+      "add",
+      "--",
+      "targets/old.txt",
+      "targets/new.txt",
+      "link.txt",
+    ]);
+    await git.commit("initial commit");
+
+    await unlink(join(root, "link.txt"));
+    await symlink("targets/new.txt", join(root, "link.txt"));
+
+    const flow = await GitApprovalFlow.fromFile(join(root, "link.txt"));
+    const review = await flow.createWorkingTreeReview();
+
+    expect(flow.getScope()).toEqual({
+      type: "files",
+      files: ["link.txt"],
+    });
+    expect(review.files).toHaveLength(1);
+    expect(review.files[0].oldPath).toBe("link.txt");
+    expect(review.files[0].newPath).toBe("link.txt");
+  });
 });

@@ -123,20 +123,16 @@ export class GitApprovalFlow {
   }
 
   /**
-   * Resolves symlinks in `path` where possible. IDEs may pass a new file
-   * that does not exist on disk yet, in which case `realpath` fails; fall
-   * back to resolving its parent directory (which should exist) and
-   * rejoining the original basename.
+   * Resolves symlinks in `path`'s parent directory while preserving the final
+   * basename. The final component is the path Git tracks and may itself be a
+   * tracked symlink, so dereferencing it would scope the review to the link's
+   * target instead of the link.
    */
   private static async realpathBestEffort(path: string): Promise<string> {
-    try {
-      return await realpath(path);
-    } catch {
-      const resolvedDir = await realpath(dirname(path)).catch(() =>
-        dirname(path),
-      );
-      return join(resolvedDir, basename(path));
-    }
+    const resolvedDir = await realpath(dirname(path)).catch(() =>
+      dirname(path),
+    );
+    return join(resolvedDir, basename(path));
   }
 
   private static create(root: string, scope: GitScope): GitApprovalFlow {
