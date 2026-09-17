@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { structuredPatch } from "diff";
 import { hash, hashId, parseHunk } from "./diffParser";
 import {
@@ -9,6 +8,27 @@ import {
   setHunkDecision,
 } from "./reviewDecisions";
 import type { GitReview, ReviewFile, ReviewHunk, ReviewLine } from "./types";
+
+/**
+ * Generate a review-session identifier without depending on `node:crypto`,
+ * since this module is bundled for the browser (via `diffSession.ts`).
+ * Prefers the standard Web Crypto `crypto.randomUUID()` (available in both
+ * modern browsers and Node >= 19 as a global), falling back to a manual
+ * RFC 4122-ish v4 UUID for older/unusual runtimes.
+ */
+function generateReviewId(): string {
+  const globalCrypto = (
+    globalThis as { crypto?: { randomUUID?: () => string } }
+  ).crypto;
+  if (typeof globalCrypto?.randomUUID === "function") {
+    return globalCrypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
 
 export interface ContentReviewOptions {
   /** Number of context lines around each change. Defaults to 3, matching `git diff`. */
@@ -242,7 +262,7 @@ export class ContentApprovalFlow {
       : [];
 
     const review: GitReview = {
-      id: randomUUID(),
+      id: generateReviewId(),
       baseRef: "content:original",
       baseSha: hash(originalContent),
       source: {

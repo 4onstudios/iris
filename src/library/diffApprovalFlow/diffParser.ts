@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type { ReviewHunk, ReviewLine } from "./types";
 
 /** A parsed hunk plus the raw unified-diff text it was derived from. */
@@ -6,9 +5,33 @@ export interface ParsedHunk extends ReviewHunk {
   rawPatch: string;
 }
 
-/** SHA-256 hex digest of a string. Shared by every flow that needs stable, content-derived IDs. */
+/**
+ * Deterministic, dependency-free hex digest of a string.
+ *
+ * This is intentionally NOT cryptographic (no `node:crypto`/Web Crypto):
+ * `diffParser.ts` is shared by both the Node-only `GitApprovalFlow` and the
+ * browser-bundled `ContentApprovalFlow` (via `diffSession.ts` -> webpack),
+ * and every call site only compares digests against other digests produced
+ * by this same function, so collision-resistance strength doesn't matter —
+ * just stability and portability across Node and the browser.
+ */
 export function hash(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
+  // cyrb53 (public-domain), a fast, high-quality 53-bit string hash.
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 =
+    Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^
+    Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 =
+    Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^
+    Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const combined = 4294967296 * (2097151 & h2) + (h1 >>> 0);
+  return combined.toString(16).padStart(14, "0");
 }
 
 /** Shortened, still-practically-unique identifier derived from {@link hash}. */

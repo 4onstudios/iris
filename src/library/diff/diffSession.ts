@@ -2,9 +2,8 @@ import { diffWordsWithSpace } from "diff";
 import {
   ContentApprovalFlow,
   type ContentHunkRange,
-  type ReviewHunk,
-  type ReviewLine,
-} from "../diffApprovalFlow/index";
+} from "../diffApprovalFlow/contentApprovalFlow";
+import type { ReviewHunk, ReviewLine } from "../diffApprovalFlow/types";
 
 export type DiffSessionHunkLineType = "context" | "added" | "removed" | "meta";
 
