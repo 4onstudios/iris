@@ -1,4 +1,10 @@
-import { diffWordsWithSpace, structuredPatch } from "diff";
+import { diffWordsWithSpace } from "diff";
+import {
+  ContentApprovalFlow,
+  type ContentHunkRange,
+  type ReviewHunk,
+  type ReviewLine,
+} from "../diffApprovalFlow/index.js";
 
 export type DiffSessionHunkLineType =
   | "context"
@@ -46,14 +52,6 @@ export type DiffSession = {
   hunks: DiffSessionHunk[];
 };
 
-type StructuredHunk = {
-  oldStart: number;
-  oldLines: number;
-  newStart: number;
-  newLines: number;
-  lines: string[];
-};
-
 type ParsedRawHunkLine = {
   type: DiffSessionHunkLineType;
   content: string;
@@ -63,162 +61,51 @@ function getBaseName(filePath: string): string {
   return filePath.split(/[\\/]/).pop() || filePath;
 }
 
-function detectEol(text: string): string {
-  if (text.includes("\r\n")) {
-    return "\r\n";
+/**
+ * Translate a `ReviewLine` (typed, from the shared diffApprovalFlow engine)
+ * into the legacy raw-prefixed-line shape this module's display helpers were
+ * originally written against, so their algorithms (word-diff segments, DTW
+ * alignment) don't need to change.
+ */
+function reviewLineToRaw(line: ReviewLine): ParsedRawHunkLine {
+  if (line.type === "add") {
+    return { type: "added", content: line.content };
   }
-  if (text.includes("\r")) {
-    return "\r";
+  if (line.type === "delete") {
+    return { type: "removed", content: line.content };
   }
-  return "\n";
+  if (line.type === "meta") {
+    return { type: "meta", content: line.content };
+  }
+  return { type: "context", content: line.content };
 }
 
-function hasTrailingNewline(text: string): boolean {
-  return /(\r\n|\r|\n)$/.test(text);
+function reviewLineToRawPatchLine(line: ReviewLine): string {
+  if (line.type === "add") return `+${line.content}`;
+  if (line.type === "delete") return `-${line.content}`;
+  if (line.type === "meta") return line.content;
+  return ` ${line.content}`;
 }
 
-function splitLines(text: string): string[] {
-  if (text.length === 0) {
-    return [];
-  }
-  // When text ends with a newline, split() produces a trailing empty string.
-  // Strip it so joinLines + hasTrailingNewline doesn't double-add the EOL.
-  const lines = text.split(/\r\n|\r|\n/);
-  if (lines.length > 0 && lines[lines.length - 1] === "" && hasTrailingNewline(text)) {
-    lines.pop();
-  }
-  return lines;
-}
-
-function joinLines(lines: string[], eol: string, trailingNewline: boolean): string {
-  if (lines.length === 0) {
-    return "";
-  }
-
-  const joined = lines.join(eol);
-  return trailingNewline ? `${joined}${eol}` : joined;
-}
-
-function getLineSlice(text: string, startLine: number, lineCount: number): string[] {
-  if (lineCount <= 0) {
-    return [];
-  }
-
-  const lines = splitLines(text);
-  const startIndex = Math.max(0, startLine - 1);
-  const endIndex = Math.max(startIndex, startIndex + lineCount);
-  // Return the raw line array. Round-tripping the slice through a joined
-  // string loses blank lines (splitLines("") is [] and a trailing empty line
-  // is folded into the EOL), which made whitespace-only hunks unresolvable.
-  return lines.slice(startIndex, endIndex);
-}
-
-function replaceLineRange(
-  text: string,
-  startLine: number,
-  lineCount: number,
-  replacementLines: string[],
-  sourceTrailingNewline?: boolean,
-  sourceEol?: string,
-): string {
-  const targetLines = splitLines(text);
-  const startIndex = Math.max(0, startLine - 1);
-  const safeDeleteCount = Math.max(0, lineCount);
-  // For an empty target (e.g. accepting into a new file) fall back to the
-  // source side's EOL so CRLF content round-trips.
-  const eol = text.length > 0 ? detectEol(text) : sourceEol ?? "\n";
-
-  // When the replaced range reaches the end of the file, the trailing-newline
-  // state must come from the source side of the diff — otherwise a hunk that
-  // adds/removes the final newline can never converge and stays unresolvable.
-  const replacesThroughEnd = startIndex + safeDeleteCount >= targetLines.length;
-  const trailingNewline =
-    replacesThroughEnd && sourceTrailingNewline !== undefined
-      ? sourceTrailingNewline
-      : hasTrailingNewline(text);
-
-  targetLines.splice(startIndex, safeDeleteCount, ...replacementLines);
-  return joinLines(targetLines, eol, trailingNewline);
-}
-
-function buildRangeMetadata(hunk: StructuredHunk) {
-  const relevantLines = hunk.lines.filter((line) => !line.startsWith("\\"));
-
-  let leadingContext = 0;
-  while (
-    leadingContext < relevantLines.length &&
-    relevantLines[leadingContext].startsWith(" ")
-  ) {
-    leadingContext += 1;
-  }
-
-  let trailingContext = 0;
-  while (
-    trailingContext < relevantLines.length - leadingContext &&
-    relevantLines[relevantLines.length - 1 - trailingContext].startsWith(" ")
-  ) {
-    trailingContext += 1;
-  }
-
-  const leadingOriginalContext = relevantLines
-    .slice(0, leadingContext)
-    .filter((line) => !line.startsWith("+"))
-    .length;
-  const leadingModifiedContext = relevantLines
-    .slice(0, leadingContext)
-    .filter((line) => !line.startsWith("-"))
-    .length;
-
-  const trailingOriginalContext = relevantLines
-    .slice(relevantLines.length - trailingContext)
-    .filter((line) => !line.startsWith("+"))
-    .length;
-  const trailingModifiedContext = relevantLines
-    .slice(relevantLines.length - trailingContext)
-    .filter((line) => !line.startsWith("-"))
-    .length;
-
-  const originalRangeStart = hunk.oldStart + leadingOriginalContext;
-  const modifiedRangeStart = hunk.newStart + leadingModifiedContext;
-
-  const originalRangeLines = Math.max(
-    0,
-    (hunk.oldLines || 0) - leadingOriginalContext - trailingOriginalContext,
-  );
-  const modifiedRangeLines = Math.max(
-    0,
-    (hunk.newLines || 0) - leadingModifiedContext - trailingModifiedContext,
-  );
-
-  return {
-    originalRangeStart,
-    originalRangeLines,
-    modifiedRangeStart,
-    modifiedRangeLines,
-  };
-}
-
-function buildHunkPreview(hunk: StructuredHunk): string {
+function buildHunkPreview(hunk: ReviewHunk): string {
   const firstChangedLine = hunk.lines.find(
-    (line) => line.startsWith("+") || line.startsWith("-"),
+    (line) => line.type === "add" || line.type === "delete",
   );
 
   if (!firstChangedLine) {
     return `Lines ${hunk.oldStart}-${hunk.oldStart + Math.max(hunk.oldLines - 1, 0)}`;
   }
 
-  return firstChangedLine.slice(1).trim() || `Change at line ${hunk.oldStart}`;
+  return firstChangedLine.content.trim() || `Change at line ${hunk.oldStart}`;
 }
 
-function renderPatch(filePath: string, hunks: StructuredHunk[]): string {
+function renderPatch(filePath: string, hunks: ReviewHunk[]): string {
   const basename = getBaseName(filePath);
   const output = [`--- a/${basename}`, `+++ b/${basename}`];
 
   for (const hunk of hunks) {
-    output.push(
-      `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`,
-    );
-    output.push(...hunk.lines);
+    output.push(hunk.header);
+    output.push(...hunk.lines.map(reviewLineToRawPatchLine));
   }
 
   return output.join("\n");
@@ -386,24 +273,6 @@ function alignChangedBlock(
   return aligned;
 }
 
-function parseRawHunkLines(lines: string[]): ParsedRawHunkLine[] {
-  return lines.map((line) => {
-    if (line.startsWith("+")) {
-      return { type: "added", content: line.slice(1) };
-    }
-    if (line.startsWith("-")) {
-      return { type: "removed", content: line.slice(1) };
-    }
-    if (line.startsWith("\\")) {
-      return { type: "meta", content: line };
-    }
-    return {
-      type: "context",
-      content: line.startsWith(" ") ? line.slice(1) : line,
-    };
-  });
-}
-
 function finalizeChangedBlock(block: ParsedRawHunkLine[]): DiffSessionHunkLine[] {
   if (!block.length) {
     return [];
@@ -454,8 +323,8 @@ function finalizeChangedBlock(block: ParsedRawHunkLine[]): DiffSessionHunkLine[]
   return result;
 }
 
-function buildHunkLines(lines: string[]): DiffSessionHunkLine[] {
-  const parsedLines = parseRawHunkLines(lines);
+function buildHunkLines(lines: ReviewLine[]): DiffSessionHunkLine[] {
+  const parsedLines = lines.map(reviewLineToRaw);
   const result: DiffSessionHunkLine[] = [];
   let changedBlock: ParsedRawHunkLine[] = [];
 
@@ -484,6 +353,37 @@ function buildHunkLines(lines: string[]): DiffSessionHunkLine[] {
   return result;
 }
 
+function toDiffSessionHunk(hunk: ReviewHunk, sessionVersion: number): DiffSessionHunk {
+  const range: ContentHunkRange = ContentApprovalFlow.getHunkRange(hunk);
+
+  return {
+    id: hunk.id,
+    sessionVersion,
+    header: hunk.header,
+    oldStart: hunk.oldStart,
+    oldLines: hunk.oldLines,
+    newStart: hunk.newStart,
+    newLines: hunk.newLines,
+    linesAdded: hunk.additions,
+    linesRemoved: hunk.deletions,
+    preview: buildHunkPreview(hunk),
+    lines: buildHunkLines(hunk.lines),
+    ...range,
+  };
+}
+
+/**
+ * `createDiffSession`/`resolveDiffHunk`/`getNextActiveDiffHunkId` are a thin,
+ * API-stable façade over `ContentApprovalFlow` (see
+ * `../diffApprovalFlow/content-approval-flow.ts`), which is the single,
+ * shared hunk-parsing/decision engine also used by `GitApprovalFlow`. Content
+ * diffing, hunk-range computation, and decision folding all live there now;
+ * this module only adapts the resulting `ReviewHunk[]` into the legacy
+ * `DiffSession`/`DiffSessionHunk` shape consumed by `DiffEditor.tsx`,
+ * `CodeEditor.tsx`, and `chatEditingTimeline.ts`, and preserves the
+ * word-level diff highlighting (`DiffSessionHunkLine.segments`) those
+ * consumers don't currently read but which this façade still computes.
+ */
 export function createDiffSession(
   filePath: string,
   originalContent = "",
@@ -491,47 +391,19 @@ export function createDiffSession(
   options: { version?: number } = {},
 ): DiffSession {
   const sessionVersion = options.version ?? 1;
-  const patch = structuredPatch(
-    filePath,
-    filePath,
-    originalContent,
-    modifiedContent,
-    "",
-    "",
-    { context: 3 },
-  ) as { hunks?: StructuredHunk[] };
-
-  const hunks = (patch.hunks || []).map((hunk, index) => {
-    const linesAdded = hunk.lines.filter(
-      (line) => line.startsWith("+") && !line.startsWith("+++"),
-    ).length;
-    const linesRemoved = hunk.lines.filter(
-      (line) => line.startsWith("-") && !line.startsWith("---"),
-    ).length;
-    const range = buildRangeMetadata(hunk);
-
-    return {
-      id: `${filePath}:${index}:${hunk.oldStart}:${hunk.newStart}`,
-      sessionVersion,
-      header: `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`,
-      oldStart: hunk.oldStart,
-      oldLines: hunk.oldLines,
-      newStart: hunk.newStart,
-      newLines: hunk.newLines,
-      linesAdded,
-      linesRemoved,
-      preview: buildHunkPreview(hunk),
-      lines: buildHunkLines(hunk.lines),
-      ...range,
-    } satisfies DiffSessionHunk;
+  const review = ContentApprovalFlow.createReview(filePath, originalContent, modifiedContent, {
+    context: 3,
   });
+  const reviewHunks = review.files[0]?.hunks ?? [];
+
+  const hunks = reviewHunks.map((hunk) => toDiffSessionHunk(hunk, sessionVersion));
 
   return {
     filePath,
     sessionVersion,
     originalContent,
     modifiedContent,
-    diffContent: renderPatch(filePath, patch.hunks || []),
+    diffContent: renderPatch(filePath, reviewHunks),
     linesAdded: hunks.reduce((sum, hunk) => sum + hunk.linesAdded, 0),
     linesRemoved: hunks.reduce((sum, hunk) => sum + hunk.linesRemoved, 0),
     hunks,
@@ -550,45 +422,24 @@ export function resolveDiffHunk(
     return session;
   }
 
-  if (action === "accept") {
-    const acceptedLines = getLineSlice(
-      session.modifiedContent,
-      hunk.modifiedRangeStart,
-      hunk.modifiedRangeLines,
-    );
-    const nextOriginal = replaceLineRange(
-      session.originalContent,
-      hunk.originalRangeStart,
-      hunk.originalRangeLines,
-      acceptedLines,
-      hasTrailingNewline(session.modifiedContent),
-      detectEol(session.modifiedContent),
-    );
-    return createDiffSession(
-      session.filePath,
-      nextOriginal,
-      session.modifiedContent,
-      { version: options.version ?? session.sessionVersion },
-    );
-  }
+  const range: ContentHunkRange = {
+    originalRangeStart: hunk.originalRangeStart,
+    originalRangeLines: hunk.originalRangeLines,
+    modifiedRangeStart: hunk.modifiedRangeStart,
+    modifiedRangeLines: hunk.modifiedRangeLines,
+  };
 
-  const restoredLines = getLineSlice(
+  const resolved = ContentApprovalFlow.resolveHunk(
     session.originalContent,
-    hunk.originalRangeStart,
-    hunk.originalRangeLines,
-  );
-  const nextModified = replaceLineRange(
     session.modifiedContent,
-    hunk.modifiedRangeStart,
-    hunk.modifiedRangeLines,
-    restoredLines,
-    hasTrailingNewline(session.originalContent),
-    detectEol(session.originalContent),
+    range,
+    action,
   );
+
   return createDiffSession(
     session.filePath,
-    session.originalContent,
-    nextModified,
+    resolved.originalContent,
+    resolved.modifiedContent,
     { version: options.version ?? session.sessionVersion },
   );
 }
