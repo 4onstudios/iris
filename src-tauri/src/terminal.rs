@@ -9,7 +9,6 @@ use std::sync::{
     Arc, Mutex,
 };
 use std::thread;
-use std::time::{Duration, Instant};
 use tauri::{Emitter, Window};
 use uuid::Uuid;
 
@@ -52,15 +51,6 @@ const PTY_READ_BUFFER_SIZE: usize = 8192;
 /// Maximum number of output chunks to buffer during reconnection.
 /// Prevents unbounded memory growth if frontend fails to reconnect.
 const MAX_OUTPUT_BUFFER_SIZE: usize = 1000;
-
-/// Maximum time to wait for a terminated shell to be reaped.
-///
-/// Child cleanup must not block a Tauri command worker indefinitely. In
-/// particular, terminal session cleanup can race with tab resize/reconnect
-/// commands, which also need access to the terminal manager.
-const CHILD_REAP_TIMEOUT: Duration = Duration::from_millis(500);
-const CHILD_REAP_POLL_INTERVAL: Duration = Duration::from_millis(10);
-const READER_THREAD_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Represents an active terminal session with a PTY (pseudo-terminal).
 ///
@@ -119,6 +109,54 @@ pub struct TerminalSession {
 /// ```
 pub struct TerminalManager {
     sessions: Arc<Mutex<HashMap<String, TerminalSession>>>,
+}
+
+fn cleanup_terminal_session(session: TerminalSession, terminal_id: String) {
+    session.stop_flag.store(true, Ordering::SeqCst);
+
+    // Close the PTY master handles before waiting so the shell and any
+    // foreground child receive hangup/EOF and the reader can leave read().
+    drop(session.writer);
+    drop(session.pty_pair);
+
+    if let Ok(mut child) = session.child.lock() {
+        if let Err(e) = child.kill() {
+            println!(
+                "[terminal] {} failed to terminate process: {}",
+                terminal_id, e
+            );
+        }
+
+        if let Err(e) = child.wait() {
+            println!(
+                "[terminal] {} failed to reap process: {} (potential zombie)",
+                terminal_id, e
+            );
+        }
+    } else {
+        println!(
+            "[terminal] {} could not lock child process for cleanup",
+            terminal_id
+        );
+    }
+
+    if let Ok(mut thread_handle) = session.reader_thread.lock() {
+        if let Some(handle) = thread_handle.take() {
+            if let Err(e) = handle.join() {
+                println!(
+                    "[terminal] {} reader thread panicked during join: {:?}",
+                    terminal_id, e
+                );
+            }
+        }
+    }
+
+    if let Err(e) = cleanup_shell_integration_dir(&terminal_id) {
+        println!(
+            "[terminal] {} failed to clean integration dir: {}",
+            terminal_id, e
+        );
+    }
 }
 
 fn shell_integration_parent_dir(base_tmp_dir: &Path) -> PathBuf {
@@ -713,7 +751,9 @@ impl TerminalManager {
     /// # Returns
     ///
     /// Returns `Ok(())` even if the terminal was not found (idempotent).
-    /// Returns `Err` only if the session lock is poisoned.
+    /// Returns `Err` only if the session lock is poisoned. Process reaping
+    /// and reader-thread shutdown continue on a detached cleanup thread so
+    /// this method never blocks the Tauri command worker on terminal I/O.
     pub fn close(&self, terminal_id: &str) -> Result<(), String> {
         // Remove the session atomically, then release the global registry lock
         // before any potentially blocking process or thread cleanup. Other
@@ -724,94 +764,11 @@ impl TerminalManager {
         };
 
         if let Some(session) = session {
-            // Signal reader thread to stop
-            session.stop_flag.store(true, Ordering::SeqCst);
-
-            // Drop the writer to close the write end of the PTY
-            // This helps signal EOF to the child process
-            drop(session.writer);
-
-            // Explicitly terminate and reap the child process to ensure proper cleanup.
-            // Log errors but don't fail the close operation to preserve idempotent API behavior.
-            if let Ok(mut child) = session.child.lock() {
-                if let Err(e) = child.kill() {
-                    println!(
-                        "[terminal] {} failed to terminate process: {}",
-                        terminal_id, e
-                    );
-                }
-
-                let deadline = Instant::now() + CHILD_REAP_TIMEOUT;
-                loop {
-                    match child.try_wait() {
-                        Ok(Some(_status)) => break,
-                        Ok(None) if Instant::now() < deadline => {
-                            thread::sleep(CHILD_REAP_POLL_INTERVAL);
-                        }
-                        Ok(None) => {
-                            println!(
-                                "[terminal] {} process did not exit within {:?}; \
-                                 continuing cleanup without blocking",
-                                terminal_id, CHILD_REAP_TIMEOUT
-                            );
-                            break;
-                        }
-                        Err(e) => {
-                            println!(
-                                "[terminal] {} failed to reap process: {} (potential zombie)",
-                                terminal_id, e
-                            );
-                            break;
-                        }
-                    }
-                }
-            } else {
-                println!(
-                    "[terminal] {} could not lock child process for cleanup",
-                    terminal_id
-                );
-            }
-
-            // Drop the PTY pair to close file descriptors
-            drop(session.pty_pair);
-
-            // Join only after the reader has exited. If PTY closure did not
-            // unblock read(), detach the thread rather than making
-            // close_terminal wait indefinitely.
-            if let Ok(mut thread_handle) = session.reader_thread.lock() {
-                if let Some(handle) = thread_handle.take() {
-                    let deadline = Instant::now() + READER_THREAD_JOIN_TIMEOUT;
-                    while !handle.is_finished() && Instant::now() < deadline {
-                        thread::sleep(CHILD_REAP_POLL_INTERVAL);
-                    }
-
-                    if handle.is_finished() {
-                        if let Err(e) = handle.join() {
-                            println!(
-                                "[terminal] {} reader thread panicked during join: {:?}",
-                                terminal_id, e
-                            );
-                        }
-                    } else {
-                        println!(
-                            "[terminal] {} reader thread did not exit within {:?}; \
-                             detaching cleanup thread",
-                            terminal_id, READER_THREAD_JOIN_TIMEOUT
-                        );
-                    }
-                } else {
-                    // thread handle already consumed
-                }
-            }
-
-            if let Err(e) = cleanup_shell_integration_dir(terminal_id) {
-                println!(
-                    "[terminal] {} failed to clean integration dir: {}",
-                    terminal_id, e
-                );
-            }
-
-            // session removed
+            let terminal_id = terminal_id.to_string();
+            thread::Builder::new()
+                .name(format!("terminal-cleanup-{}", terminal_id))
+                .spawn(move || cleanup_terminal_session(session, terminal_id))
+                .map_err(|e| format!("Failed to start terminal cleanup thread: {}", e))?;
         }
         Ok(())
     }
