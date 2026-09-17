@@ -2,8 +2,8 @@ import { diffWordsWithSpace } from "diff";
 import {
   ContentApprovalFlow,
   type ContentHunkRange,
-} from "../diffApprovalFlow/contentApprovalFlow";
-import type { ReviewHunk, ReviewLine } from "../diffApprovalFlow/types";
+} from "./approvalFlow/contentApprovalFlow";
+import type { ReviewHunk, ReviewLine } from "./approvalFlow/types";
 
 export type DiffSessionHunkLineType = "context" | "added" | "removed" | "meta";
 
@@ -57,7 +57,7 @@ function getBaseName(filePath: string): string {
 }
 
 /**
- * Translate a `ReviewLine` (typed, from the shared diffApprovalFlow engine)
+ * Translate a `ReviewLine` (typed, from the shared approvalFlow engine)
  * into the legacy raw-prefixed-line shape this module's display helpers were
  * originally written against, so their algorithms (word-diff segments, DTW
  * alignment) don't need to change.
@@ -388,7 +388,7 @@ function toDiffSessionHunk(
 /**
  * `createDiffSession`/`resolveDiffHunk`/`getNextActiveDiffHunkId` are a thin,
  * API-stable façade over `ContentApprovalFlow` (see
- * `../diffApprovalFlow/contentApprovalFlow.ts`), which is the single,
+ * `./approvalFlow/contentApprovalFlow.ts`), which is the single,
  * shared hunk-parsing/decision engine also used by `GitApprovalFlow`. Content
  * diffing, hunk-range computation, and decision folding all live there now;
  * this module only adapts the resulting `ReviewHunk[]` into the legacy
