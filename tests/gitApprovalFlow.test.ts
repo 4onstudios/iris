@@ -497,4 +497,39 @@ describe("GitApprovalFlow.fromFiles", () => {
     expect(review.files[0].oldPath).toBe("link.txt");
     expect(review.files[0].newPath).toBe("link.txt");
   });
+
+  testOnPosix(
+    "discovers the outer repository for a tracked symlink to a directory",
+    async () => {
+      const { root, git } = await createTestRepo();
+      const nestedRoot = join(root, "nested-repo");
+      await mkdir(nestedRoot);
+      const nestedGit = simpleGit({ baseDir: nestedRoot, trimmed: false });
+      await nestedGit.raw(["init", "--initial-branch=main"]);
+      await nestedGit.raw(["config", "user.name", "Test User"]);
+      await nestedGit.raw(["config", "user.email", "test@example.com"]);
+      await writeFileAndCommit(
+        nestedGit,
+        nestedRoot,
+        "inner.txt",
+        "inner\n",
+        "nested initial commit",
+      );
+
+      const linkPath = join(root, "linked-repo");
+      await symlink("nested-repo", linkPath);
+      await git.raw(["add", "--", "linked-repo"]);
+      await git.commit("track directory symlink");
+
+      const flow = await GitApprovalFlow.fromFile(linkPath);
+
+      expect(flow.repositoryRoot).toBe(
+        (await git.raw(["rev-parse", "--show-toplevel"])).trim(),
+      );
+      expect(flow.getScope()).toEqual({
+        type: "files",
+        files: ["linked-repo"],
+      });
+    },
+  );
 });

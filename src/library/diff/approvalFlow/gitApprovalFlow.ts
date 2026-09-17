@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import {
   basename,
   dirname,
@@ -156,7 +156,7 @@ export class GitApprovalFlow {
 
   private static async directoryForPath(path: string): Promise<string> {
     try {
-      return (await stat(path)).isDirectory() ? path : dirname(path);
+      return (await lstat(path)).isDirectory() ? path : dirname(path);
     } catch {
       // IDEs may pass a new file that does not exist yet. Its parent is still usable
       // for repository discovery, although untracked-file diffing is not automatic.
