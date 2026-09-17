@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { simpleGit, type SimpleGit } from "simple-git";
@@ -105,7 +112,7 @@ export class GitApprovalFlow {
         ) {
           throw new Error(`File is outside Git repository: ${file}`);
         }
-        return relativePath.replaceAll("\\", "/");
+        return sep === "\\" ? relativePath.replaceAll("\\", "/") : relativePath;
       }),
     );
 

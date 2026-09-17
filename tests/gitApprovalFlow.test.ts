@@ -4,7 +4,7 @@
 
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
-import { join } from "path";
+import { join, sep } from "path";
 import { simpleGit, type SimpleGit } from "simple-git";
 import { GitApprovalFlow } from "../src/library/diff/approvalFlow/gitApprovalFlow";
 
@@ -190,8 +190,6 @@ describe("GitApprovalFlow.finalize", () => {
       "Working tree changed after this review was created",
     );
   });
-
-
   test("deletes the stale branch after a failed finalize and allows a successful retry with the same review", async () => {
     const { root, git } = await createTestRepo();
     await writeFileAndCommit(
@@ -438,4 +436,27 @@ describe("GitApprovalFlow.fromFiles", () => {
       files: ["a.txt", "sub/b.txt"],
     });
   });
+
+  const testOnPosix = sep === "/" ? test : test.skip;
+  testOnPosix(
+    "preserves a backslash in a POSIX filename when creating pathspecs",
+    async () => {
+      const { root, git } = await createTestRepo();
+      const fileName = "foo\\bar.txt";
+      await writeFileAndCommit(
+        git,
+        root,
+        fileName,
+        "content\n",
+        "initial commit",
+      );
+
+      const flow = await GitApprovalFlow.fromFile(join(root, fileName));
+
+      expect(flow.getScope()).toEqual({
+        type: "files",
+        files: [fileName],
+      });
+    },
+  );
 });
