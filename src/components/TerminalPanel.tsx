@@ -1897,6 +1897,14 @@ const TerminalPanel = forwardRef(
     globalTerminalCreationLocks.delete(sessionKey);
 
     if (session) {
+      // Remove the captured entry before awaiting backend cleanup so a rapid
+      // workspace switch back cannot reuse its disposed xterm. A replacement
+      // session may be registered under the same key while close_terminal is
+      // pending, so all later deletion must remain identity-checked.
+      if (globalTerminalSessions.get(sessionKey) === session) {
+        globalTerminalSessions.delete(sessionKey);
+      }
+
       // Clean up event handlers first
       if (session.unlisten) session.unlisten();
       if (session.onDataDisposable) session.onDataDisposable.dispose();
@@ -1929,8 +1937,9 @@ const TerminalPanel = forwardRef(
 
       discardTerminalBuffer(session.terminalId);
 
-      // Remove session from map after backend cleanup completes
-      globalTerminalSessions.delete(sessionKey);
+      if (globalTerminalSessions.get(sessionKey) === session) {
+        globalTerminalSessions.delete(sessionKey);
+      }
       console.log("🧹 Cleaned up terminal session:", {
         instance: terminalInstanceKey,
         workspaceSessionKey,

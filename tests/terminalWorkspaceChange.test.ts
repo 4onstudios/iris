@@ -591,6 +591,88 @@ describe("TerminalPanel workspace changes", () => {
     expect(workingDirs[workingDirs.length - 1]).toBe("/workspace/three");
   });
 
+  it("does not delete a replacement session when workspace cleanup resolves late", async () => {
+    let createTerminalCount = 0;
+    let resolveFirstClose: () => void = () => {};
+    const delayedFirstClose = new Promise<void>((resolve) => {
+      resolveFirstClose = resolve;
+    });
+    let closeTerminalCount = 0;
+
+    mockFns.invoke.mockImplementation((command: string) => {
+      if (command === "create_terminal") {
+        createTerminalCount += 1;
+        return Promise.resolve(`terminal-${createTerminalCount}`);
+      }
+      if (command === "close_terminal") {
+        closeTerminalCount += 1;
+        return closeTerminalCount === 1
+          ? delayedFirstClose
+          : Promise.resolve(undefined);
+      }
+      if (command === "resize_terminal") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "pause_terminal_output") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "resume_terminal_output") {
+        return Promise.resolve(0);
+      }
+      if (command === "write_to_terminal") {
+        return Promise.resolve(undefined);
+      }
+      return Promise.resolve(undefined);
+    });
+
+    await act(async () => {
+      root.render(
+        React.createElement(TerminalPanel, {
+          isOpen: true,
+          onClose: jest.fn(),
+          onToggle: jest.fn(),
+          uiZoom: 0,
+        }),
+      );
+    });
+    await flushPromises();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent("workspaceChanged", {
+          detail: { path: "/workspace/two" },
+        }),
+      );
+    });
+    await flushPromises();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent("workspaceChanged", {
+          detail: { path: "/workspace/one" },
+        }),
+      );
+    });
+    await flushPromises();
+
+    expect(createTerminalCount).toBe(3);
+
+    resolveFirstClose();
+    await flushPromises();
+
+    const clearButton = container.querySelector('[title="Clear"]');
+    expect(clearButton).not.toBeNull();
+    await act(async () => {
+      clearButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flushPromises();
+
+    expect(mockFns.invoke).toHaveBeenCalledWith("write_to_terminal", {
+      terminalId: "terminal-3",
+      data: "\u0015\fpwd\n",
+    });
+  });
+
   it("ignores non-absolute workspaceChanged paths", async () => {
     await act(async () => {
       root.render(
