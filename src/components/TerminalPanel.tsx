@@ -3,6 +3,7 @@ import React, {
   useRef,
   useEffect,
   useCallback,
+  useMemo,
   useImperativeHandle,
   forwardRef,
 } from "react";
@@ -25,7 +26,7 @@ import {
 import { uiZoomLevelToScale } from "../library/appZoom";
 import { ICON_SIZE } from "../library/iconSizes";
 import { eventBus, Events } from "../library/eventBus";
-import { Folder, Warning, Zap, Edit, Refresh, Close, Minimize } from "./icons";
+import { Folder, Warning, Zap, Edit, Refresh, Close, Minimize, PlusCircle } from "./icons";
 import type {
   CommandTaskInfo,
   CommandTaskStatus,
@@ -44,6 +45,7 @@ import "../styles/TerminalSecurity.css";
 // Shared registries are namespaced by instance key to avoid cross-instance collisions.
 const globalTerminalSessions = new Map();
 const globalTerminalCreationLocks = new Map();
+const globalTerminalInitializationGenerations = new Map<string, number>();
 
 // Resolve xterm theme from the active app theme tokens.
 const getXtermTheme = (mode: string) => {
@@ -170,6 +172,43 @@ const SHELL_INTEGRATION_SEQUENCE_PREFIX = "\u001b]633;";
 const TERMINAL_WORKSPACE_SIGNAL_IDLE_MS = 500;
 
 type TerminalCommandTask = CommandTaskInfo;
+
+type TerminalTab = {
+  id: string;
+};
+
+type TerminalHistoryEntry = {
+  id: number;
+  content: string;
+  type: string;
+  timestamp: Date;
+};
+
+type SimulatedTerminalState = {
+  history: TerminalHistoryEntry[];
+  currentInput: string;
+  commandHistory: string[];
+  historyIndex: number;
+};
+
+type TerminalOutputChunk = {
+  id: number;
+  text: string;
+  timestamp: number;
+  source: "terminal" | "synthetic";
+  terminalId?: string;
+};
+
+const createTerminalTab = (): TerminalTab => ({
+  id: `terminal-tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+});
+
+const createSimulatedTerminalState = (): SimulatedTerminalState => ({
+  history: [],
+  currentInput: "",
+  commandHistory: [],
+  historyIndex: -1,
+});
 
 const normalizeWorkspacePath = (path: string): string => {
   let normalized = path.trim();
@@ -515,10 +554,6 @@ const TerminalPanel = forwardRef(
     ref: any,
   ) => {
   const { mode: themeMode } = useTheme();
-  const [history, setHistory] = useState<{ id: number; content: string; type: string; timestamp: Date }[]>([]);
-  const [currentInput, setCurrentInput] = useState("");
-  const [commandHistory, setCommandHistory] = useState<string[]>([]);
-  const [historyIndex, setHistoryIndex] = useState(-1);
   const [currentDir, setCurrentDir] = useState("");
   const [connected, setConnected] = useState(false);
   const [useRealTerminal, setUseRealTerminal] = useState(() => isTauri());
@@ -528,6 +563,17 @@ const TerminalPanel = forwardRef(
   const [allowOutsideWorkspaceLinks, setAllowOutsideWorkspaceLinks] = useState(
     () => loadTerminalAllowOutsideWorkspaceLinks(),
   );
+  const [terminalTabs, setTerminalTabs] = useState<TerminalTab[]>(() => [
+    { id: "terminal-tab-initial" },
+  ]);
+  const terminalTabsRef = useRef<TerminalTab[]>(terminalTabs);
+  const [activeTerminalTabId, setActiveTerminalTabId] = useState("terminal-tab-initial");
+  const [terminalSessionRevision, setTerminalSessionRevision] = useState(0);
+  const [simulatedTerminalStates, setSimulatedTerminalStates] = useState<
+    Record<string, SimulatedTerminalState>
+  >(() => ({
+    "terminal-tab-initial": createSimulatedTerminalState(),
+  }));
   const workspacePathRequestIdRef = useRef(0);
   const [securityWarningDismissed, setSecurityWarningDismissed] = useState(
     () => {
@@ -546,6 +592,112 @@ const TerminalPanel = forwardRef(
       `${terminalInstanceKey}::${workspaceSessionKey || "default"}`,
     [terminalInstanceKey],
   );
+  const getWorkspaceSessionKey = useCallback(
+    (workspaceSessionKey?: string | null, terminalTabId = activeTerminalTabId): string =>
+      `${workspaceSessionKey || "default"}::${terminalTabId}`,
+    [activeTerminalTabId],
+  );
+
+  useEffect(() => {
+    terminalTabsRef.current = terminalTabs;
+  }, [terminalTabs]);
+
+  useEffect(() => {
+    const tabWrapper = terminalTabWrapperRefs.current.get(activeTerminalTabId);
+    if (!tabWrapper) {
+      return;
+    }
+
+    window.requestAnimationFrame(() => {
+      if (typeof tabWrapper.scrollIntoView === "function") {
+        tabWrapper.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    });
+  }, [activeTerminalTabId, terminalTabs.length]);
+
+  const activeTerminalTab = useMemo(
+    () =>
+      terminalTabs.find((tab) => tab.id === activeTerminalTabId) ??
+      terminalTabs[0],
+    [activeTerminalTabId, terminalTabs],
+  );
+  const activeSimulatedTerminalState =
+    simulatedTerminalStates[activeTerminalTabId] ??
+    createSimulatedTerminalState();
+  const history = activeSimulatedTerminalState.history;
+  const currentInput = activeSimulatedTerminalState.currentInput;
+  const commandHistory = activeSimulatedTerminalState.commandHistory;
+  const historyIndex = activeSimulatedTerminalState.historyIndex;
+
+  const updateActiveSimulatedTerminalState = useCallback(
+    (
+      updater: (
+        current: SimulatedTerminalState,
+      ) => SimulatedTerminalState,
+    ) => {
+      setSimulatedTerminalStates((prev) => {
+        const current =
+          prev[activeTerminalTabId] ?? createSimulatedTerminalState();
+        return {
+          ...prev,
+          [activeTerminalTabId]: updater(current),
+        };
+      });
+    },
+    [activeTerminalTabId],
+  );
+
+  const setHistory = useCallback(
+    (value: React.SetStateAction<TerminalHistoryEntry[]>) => {
+      updateActiveSimulatedTerminalState((current) => ({
+        ...current,
+        history:
+          typeof value === "function"
+            ? value(current.history)
+            : value,
+      }));
+    },
+    [updateActiveSimulatedTerminalState],
+  );
+
+  const setCurrentInput = useCallback(
+    (value: React.SetStateAction<string>) => {
+      updateActiveSimulatedTerminalState((current) => ({
+        ...current,
+        currentInput:
+          typeof value === "function"
+            ? value(current.currentInput)
+            : value,
+      }));
+    },
+    [updateActiveSimulatedTerminalState],
+  );
+
+  const setCommandHistory = useCallback(
+    (value: React.SetStateAction<string[]>) => {
+      updateActiveSimulatedTerminalState((current) => ({
+        ...current,
+        commandHistory:
+          typeof value === "function"
+            ? value(current.commandHistory)
+            : value,
+      }));
+    },
+    [updateActiveSimulatedTerminalState],
+  );
+
+  const setHistoryIndex = useCallback(
+    (value: React.SetStateAction<number>) => {
+      updateActiveSimulatedTerminalState((current) => ({
+        ...current,
+        historyIndex:
+          typeof value === "function"
+            ? value(current.historyIndex)
+            : value,
+      }));
+    },
+    [updateActiveSimulatedTerminalState],
+  );
 
   const isOpenRef = useRef(isOpen);
   isOpenRef.current = isOpen;
@@ -553,16 +705,25 @@ const TerminalPanel = forwardRef(
   const terminalEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const terminalRef = useRef<HTMLDivElement | null>(null);
+  const terminalTabWrapperRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const xtermRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
-  const terminalOutputChunksRef = useRef<
-    Array<{ id: number; text: string; timestamp: number; source: "terminal" | "synthetic"; terminalId?: string }>
-  >([]);
+  const terminalOutputChunksRef = useRef<TerminalOutputChunk[]>([]);
+  const terminalOutputChunkCountsRef = useRef<Map<string, number>>(new Map());
   const nextTerminalOutputChunkIdRef = useRef(1);
-  const lastExecutedCommandRef = useRef<string | null>(null);
+  const lastExecutedCommandByTerminalIdRef = useRef<Map<string, string>>(new Map());
   const terminalCwdRef = useRef<string | null>(workingDir);
   const terminalCwdSignalBufferRef = useRef<string>("");
+  const terminalCwdByTerminalIdRef = useRef<Map<string, string>>(new Map());
+  const terminalCwdSignalBufferByTerminalIdRef = useRef<Map<string, string>>(new Map());
+  const activeSessionKeyRef = useRef<string>("");
   const terminalCommandTasksRef = useRef<Map<string, TerminalCommandTask>>(new Map());
+  activeSessionKeyRef.current = getScopedSessionKey(
+    getWorkspaceSessionKey(
+      workingDirRef.current || workingDir || "default",
+      activeTerminalTabId,
+    ),
+  );
   // Counts submitted commands not yet resolved by a completion signal.
   // Incremented when the user submits a line or an agent runs a command via
   // executeInTerminal, decremented once that command's completion is
@@ -581,6 +742,8 @@ const TerminalPanel = forwardRef(
     pendingWorkspaceSignalRef.current = 0;
     workspaceSignalCompletionBufferRef.current = "";
     shellIntegrationDetectedRef.current = false;
+    terminalCwdByTerminalIdRef.current.clear();
+    terminalCwdSignalBufferByTerminalIdRef.current.clear();
 
     if (workspaceSignalTimerRef.current !== null) {
       window.clearTimeout(workspaceSignalTimerRef.current);
@@ -674,6 +837,20 @@ const TerminalPanel = forwardRef(
     [cleanupTrackedTasks],
   );
 
+  const discardTerminalBuffer = useCallback((terminalId?: string | null) => {
+    if (!terminalId) {
+      return;
+    }
+
+    terminalOutputChunksRef.current = terminalOutputChunksRef.current.filter(
+      (chunk) => chunk.terminalId !== terminalId,
+    );
+    terminalOutputChunkCountsRef.current.delete(terminalId);
+    lastExecutedCommandByTerminalIdRef.current.delete(terminalId);
+    terminalCwdByTerminalIdRef.current.delete(terminalId);
+    terminalCwdSignalBufferByTerminalIdRef.current.delete(terminalId);
+  }, []);
+
   const appendTerminalOutputChunk = useCallback((
     text: string,
     source: "terminal" | "synthetic" = "terminal",
@@ -687,22 +864,95 @@ const TerminalPanel = forwardRef(
     const chunks = terminalOutputChunksRef.current;
     chunks.push({ id, text, timestamp: Date.now(), source, terminalId });
 
-    if (chunks.length > MAX_TERMINAL_OUTPUT_CHUNKS) {
-      const overflow = chunks.length - MAX_TERMINAL_OUTPUT_CHUNKS;
-      chunks.splice(0, overflow);
+    // Track each terminal's retained chunk count so we only touch the
+    // shared buffer when this terminal is actually over its limit, instead
+    // of rescanning the whole (potentially multi-terminal) array on every
+    // single output event — that unconditional scan can add up to a
+    // noticeable main-thread stall under heavy output across several tabs.
+    const retainedKey = terminalId ?? "";
+    const counts = terminalOutputChunkCountsRef.current;
+    const newCount = (counts.get(retainedKey) ?? 0) + 1;
+
+    if (newCount <= MAX_TERMINAL_OUTPUT_CHUNKS) {
+      counts.set(retainedKey, newCount);
+      return;
     }
+
+    // Over the limit by exactly one (the invariant is restored after every
+    // call), so evict only the single oldest chunk for this terminal.
+    for (let index = 0; index < chunks.length; index++) {
+      if ((chunks[index].terminalId ?? "") === retainedKey) {
+        chunks.splice(index, 1);
+        break;
+      }
+    }
+    counts.set(retainedKey, MAX_TERMINAL_OUTPUT_CHUNKS);
   }, []);
 
-  const updateTerminalCwdFromOutput = useCallback((outputChunk: string) => {
+  const getOutputChunksForTerminalId = useCallback((terminalId?: string) => {
+    if (!terminalId) {
+      return [];
+    }
+
+    return terminalOutputChunksRef.current.filter(
+      (chunk) => chunk.terminalId === terminalId,
+    );
+  }, []);
+
+  const restoreTerminalBuffer = useCallback((term: Terminal, terminalId?: string) => {
+    const chunks = getOutputChunksForTerminalId(terminalId);
+    if (chunks.length === 0) {
+      return false;
+    }
+
+    term.write(chunks.map((chunk) => chunk.text).join(""));
+    return true;
+  }, [getOutputChunksForTerminalId]);
+
+  const restoreTerminalCwd = useCallback((terminalId?: string) => {
+    const cwd =
+      (terminalId ? terminalCwdByTerminalIdRef.current.get(terminalId) : undefined) ??
+      workingDirRef.current;
+
+    if (!cwd) {
+      return;
+    }
+
+    terminalCwdRef.current = cwd;
+    setCurrentDir(cwd);
+  }, []);
+
+  const updateTerminalCwdFromOutput = useCallback((
+    outputChunk: string,
+    terminalId?: string,
+    sessionKey?: string,
+  ) => {
+    const previousBuffer = terminalId
+      ? terminalCwdSignalBufferByTerminalIdRef.current.get(terminalId) ?? ""
+      : terminalCwdSignalBufferRef.current;
     const result = parseCwdSignalFromTerminalOutput({
-      cwdSignalBuffer: terminalCwdSignalBufferRef.current,
+      cwdSignalBuffer: previousBuffer,
       terminalOutputChunk: outputChunk,
     });
-    terminalCwdSignalBufferRef.current = result.cwdSignalBuffer;
+    if (terminalId) {
+      terminalCwdSignalBufferByTerminalIdRef.current.set(
+        terminalId,
+        result.cwdSignalBuffer,
+      );
+    } else {
+      terminalCwdSignalBufferRef.current = result.cwdSignalBuffer;
+    }
 
     if (result.cwd) {
-      terminalCwdRef.current = result.cwd;
-      setCurrentDir(result.cwd);
+      if (terminalId) {
+        terminalCwdByTerminalIdRef.current.set(terminalId, result.cwd);
+      }
+
+      if (!sessionKey || sessionKey === activeSessionKeyRef.current) {
+        terminalCwdRef.current = result.cwd;
+        terminalCwdSignalBufferRef.current = result.cwdSignalBuffer;
+        setCurrentDir(result.cwd);
+      }
     }
   }, []);
 
@@ -838,7 +1088,7 @@ const TerminalPanel = forwardRef(
         timestamp: new Date(),
       },
     ]);
-  }, []);
+  }, [setHistory]);
 
 
 
@@ -927,6 +1177,15 @@ const TerminalPanel = forwardRef(
     localStorage.setItem("terminalSecurityWarningDismissed", "true");
   }, []);
 
+  const getActiveTerminalSession = useCallback(() => {
+    const workspaceSessionKey = getWorkspaceSessionKey(
+      workingDirRef.current || workingDir || "default",
+      activeTerminalTabId,
+    );
+    const sessionKey = getScopedSessionKey(workspaceSessionKey);
+    return globalTerminalSessions.get(sessionKey);
+  }, [activeTerminalTabId, getScopedSessionKey, getWorkspaceSessionKey, workingDir]);
+
   // Expose method to execute commands in terminal via ref
   useImperativeHandle(
     ref,
@@ -940,10 +1199,7 @@ const TerminalPanel = forwardRef(
           return { success: false, error: "Terminal not available" };
         }
 
-        const workspaceSessionKey = workingDir || "default";
-        const sessionKey = getScopedSessionKey(workspaceSessionKey);
-        console.log("📡 Looking for session with key:", sessionKey);
-        const session = globalTerminalSessions.get(sessionKey);
+        const session = getActiveTerminalSession();
         console.log(
           "📡 Session found:",
           !!session,
@@ -971,7 +1227,7 @@ const TerminalPanel = forwardRef(
           // exclude it from the captured output.
           commandMarkerId = nextTerminalOutputChunkIdRef.current;
           appendTerminalOutputChunk(`${command}\n`, "synthetic", terminalId);
-          lastExecutedCommandRef.current = command;
+          lastExecutedCommandByTerminalIdRef.current.set(terminalId, command);
           taskId = `cmd-task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
           taskStartedAt = Date.now();
           const terminalInput = `${command}\n`;
@@ -1163,12 +1419,23 @@ const TerminalPanel = forwardRef(
         sinceChunkId,
         maxChars = MAX_TERMINAL_CAPTURE_CHARS,
       }: GetTerminalOutputParams = {}): GetTerminalOutputResult => {
+        const activeTerminalId = getActiveTerminalSession()?.terminalId as
+          | string
+          | undefined;
+        if (!activeTerminalId) {
+          return { output: "", chunkCount: 0 };
+        }
+
         const matchedChunks =
           typeof sinceChunkId === "number"
             ? terminalOutputChunksRef.current.filter(
-                (chunk) => chunk.id >= sinceChunkId,
+                (chunk) =>
+                  chunk.id >= sinceChunkId &&
+                  chunk.terminalId === activeTerminalId,
               )
-            : terminalOutputChunksRef.current.slice();
+            : terminalOutputChunksRef.current.filter(
+                (chunk) => chunk.terminalId === activeTerminalId,
+              );
         const combined = sanitizeTerminalOutputForDisplay(
           matchedChunks.map((chunk) => chunk.text).join(""),
         );
@@ -1191,11 +1458,23 @@ const TerminalPanel = forwardRef(
           }
         }
 
-        const lastCommand = lastExecutedCommandRef.current || undefined;
+        const activeTerminalId = getActiveTerminalSession()?.terminalId as
+          | string
+          | undefined;
+        if (!activeTerminalId) {
+          return {
+            selectedText: selectedText || undefined,
+          };
+        }
+
+        const lastCommand = activeTerminalId
+          ? lastExecutedCommandByTerminalIdRef.current.get(activeTerminalId)
+          : undefined;
         const lastCommandOutput = lastCommand
           ? (() => {
+              const chunks = getOutputChunksForTerminalId(activeTerminalId);
               const combined = sanitizeTerminalOutputForDisplay(
-                terminalOutputChunksRef.current.map((chunk) => chunk.text).join(""),
+                chunks.map((chunk) => chunk.text).join(""),
               );
               const trimmed = combined.trim();
               if (trimmed.length === 0) {
@@ -1214,15 +1493,12 @@ const TerminalPanel = forwardRef(
         };
       },
       isTerminalReady: () => {
-        const workspaceSessionKey = workingDir || "default";
-        const sessionKey = getScopedSessionKey(workspaceSessionKey);
-        const session = globalTerminalSessions.get(sessionKey);
+        const session = getActiveTerminalSession();
         const isReady =
           useRealTerminal && isOpen && session && session.terminalId;
         console.log("🔍 isTerminalReady check:", {
           useRealTerminal,
           isOpen,
-          sessionKey,
           hasSession: !!session,
           terminalId: session?.terminalId,
           isReady,
@@ -1230,7 +1506,17 @@ const TerminalPanel = forwardRef(
         return isReady;
       },
     }),
-    [cleanupTrackedTasks, getScopedSessionKey, isOpen, upsertCommandTask, useRealTerminal, workingDir],
+    [
+      cleanupTrackedTasks,
+      getActiveTerminalSession,
+      getOutputChunksForTerminalId,
+      getScopedSessionKey,
+      getWorkspaceSessionKey,
+      isOpen,
+      upsertCommandTask,
+      useRealTerminal,
+      workingDir,
+    ],
   );
 
   // Security warning modal ref for focus trapping
@@ -1307,7 +1593,11 @@ const TerminalPanel = forwardRef(
 
   // Initialize terminal with Tauri backend - memoized to prevent closure issues
   const initializeTerminal = useCallback(
-    async (term: Terminal) => {
+    async (
+      term: Terminal,
+      isCancelled: () => boolean,
+      preserveCancelledTerminal: (terminalId: string) => Promise<void>,
+    ) => {
       let id: string | null = null;
       let unlisten = null;
       let onDataDisposable = null;
@@ -1331,7 +1621,10 @@ const TerminalPanel = forwardRef(
         );
 
         // Check if we should reuse an existing backend terminal session
-        const workspaceSessionKey = currentWorkingDir;
+        const workspaceSessionKey = getWorkspaceSessionKey(
+          currentWorkingDir,
+          activeTerminalTabId,
+        );
         const sessionKey = getScopedSessionKey(workspaceSessionKey);
         const existingSession = globalTerminalSessions.get(sessionKey);
         const reuseId = existingSession?.reuseTerminalId;
@@ -1345,27 +1638,61 @@ const TerminalPanel = forwardRef(
           // This ensures the flag is cleared even if resume_terminal_output fails or is never called
           delete existingSession.reuseTerminalId;
 
-          term.writeln("✓ Terminal reconnected");
+          restoreTerminalBuffer(term, id);
         } else {
           // Create new terminal session via Tauri with workspace path
           id = await invoke<string>("create_terminal", {
             workingDir: currentWorkingDir,
           });
+        }
+
+        if (id && isCancelled()) {
+          await preserveCancelledTerminal(id);
+          return id;
+        }
+
+        if (!reuseId) {
           term.writeln("✓ Terminal ready");
+        }
+
+        if (id) {
+          if (!terminalCwdByTerminalIdRef.current.has(id)) {
+            terminalCwdByTerminalIdRef.current.set(id, currentWorkingDir);
+          }
+          // A tab can be switched away from while create_terminal is
+          // pending; only restore the global cwd/currentDir if this
+          // initialization is still for the active tab, otherwise we'd
+          // overwrite them with a now-inactive session's directory.
+          if (sessionKey === activeSessionKeyRef.current) {
+            restoreTerminalCwd(id);
+          }
         }
 
         setConnected(true);
 
         // Listen for terminal output from Rust
         unlisten = await listen<string>(`terminal-output-${id}`, (event) => {
-          updateTerminalCwdFromOutput(event.payload);
+          if (isCancelled()) {
+            return;
+          }
+          updateTerminalCwdFromOutput(event.payload, id ?? undefined, sessionKey);
           appendTerminalOutputChunk(event.payload, "terminal", id ?? undefined);
           term.write(event.payload);
           handleWorkspaceSignalForOutput(event.payload);
         });
 
+        if (id && isCancelled()) {
+          unlisten();
+          unlisten = null;
+          await preserveCancelledTerminal(id);
+          return id;
+        }
+
         // Create onData handler for user input
-      onDataDisposable = term.onData(async (data: string) => {
+        onDataDisposable = term.onData(async (data: string) => {
+          if (isCancelled()) {
+            return;
+          }
           // Count line endings rather than setting a flag: a paste can submit
           // multiple lines in one event, and each submitted line needs its
           // own slot in pendingWorkspaceSignalRef so its eventual completion
@@ -1427,18 +1754,22 @@ const TerminalPanel = forwardRef(
                   `▶️ Resumed terminal output, flushed ${bufferedCount} buffered chunks`,
                 );
               }
-
-              // Reconnected terminals keep the backend PTY alive, but the old
-              // xterm screen buffer is gone after we dispose the previous
-              // frontend instance. Ask the shell to redraw its prompt so the
-              // current path and cursor become visible again.
-              await invoke("write_to_terminal", {
-                terminalId: id,
-                data: "\f",
-              });
             } catch (err) {
               console.warn("Failed to resume terminal output:", err);
             }
+          }
+
+          if (id && isCancelled()) {
+            if (unlisten) {
+              unlisten();
+              unlisten = null;
+            }
+            if (onDataDisposable) {
+              onDataDisposable.dispose();
+              onDataDisposable = null;
+            }
+            await preserveCancelledTerminal(id);
+            return id;
           }
 
           // Note: reuseTerminalId flag was already cleared when consumed
@@ -1457,10 +1788,9 @@ const TerminalPanel = forwardRef(
           throw new Error("Terminal session not found");
         }
 
+        setConnected(true);
         return id;
       } catch (error) {
-        console.error("Failed to initialize terminal:", error);
-
         // Clean up any listeners that were created before the error
         if (unlisten) {
           unlisten();
@@ -1471,6 +1801,15 @@ const TerminalPanel = forwardRef(
           onDataDisposable = null;
         }
 
+        if (isCancelled()) {
+          if (id) {
+            await preserveCancelledTerminal(id);
+          }
+          return id;
+        }
+
+        console.error("Failed to initialize terminal:", error);
+
         // term may already be disposed if cleanupTerminalSession ran concurrently
         try {
           term.writeln(`\r\n✗ Error: ${error}`);
@@ -1479,7 +1818,10 @@ const TerminalPanel = forwardRef(
         }
         setConnected(false);
 
-        const workspaceSessionKey = workingDirRef.current || "default";
+        const workspaceSessionKey = getWorkspaceSessionKey(
+          workingDirRef.current || "default",
+          activeTerminalTabId,
+        );
         const sessionKey = getScopedSessionKey(workspaceSessionKey);
 
         // Wrap disposal in try-catch to ensure we always return (allowing outer catch to release lock)
@@ -1532,8 +1874,12 @@ const TerminalPanel = forwardRef(
     [
       addOutput,
       appendTerminalOutputChunk,
+      activeTerminalTabId,
       getScopedSessionKey,
+      getWorkspaceSessionKey,
       handleWorkspaceSignalForOutput,
+      restoreTerminalCwd,
+      restoreTerminalBuffer,
       updateTerminalCwdFromOutput,
     ],
   ); // workingDirRef.current is accessed directly, no need in deps
@@ -1543,10 +1889,24 @@ const TerminalPanel = forwardRef(
     const sessionKey = getScopedSessionKey(workspaceSessionKey);
     const session = globalTerminalSessions.get(sessionKey);
 
-    // Always clear the creation lock so the next init attempt isn't blocked
+    // Invalidate any in-flight initialization before allowing this session
+    // key to be created again. A late create_terminal result will then close
+    // its backend PTY instead of attaching it to a replacement session.
+    globalTerminalInitializationGenerations.set(
+      sessionKey,
+      (globalTerminalInitializationGenerations.get(sessionKey) ?? 0) + 1,
+    );
     globalTerminalCreationLocks.delete(sessionKey);
 
     if (session) {
+      // Remove the captured entry before awaiting backend cleanup so a rapid
+      // workspace switch back cannot reuse its disposed xterm. A replacement
+      // session may be registered under the same key while close_terminal is
+      // pending, so all later deletion must remain identity-checked.
+      if (globalTerminalSessions.get(sessionKey) === session) {
+        globalTerminalSessions.delete(sessionKey);
+      }
+
       // Clean up event handlers first
       if (session.unlisten) session.unlisten();
       if (session.onDataDisposable) session.onDataDisposable.dispose();
@@ -1577,14 +1937,78 @@ const TerminalPanel = forwardRef(
         }
       }
 
-      // Remove session from map after backend cleanup completes
-      globalTerminalSessions.delete(sessionKey);
+      discardTerminalBuffer(session.terminalId);
+
+      if (globalTerminalSessions.get(sessionKey) === session) {
+        globalTerminalSessions.delete(sessionKey);
+      }
       console.log("🧹 Cleaned up terminal session:", {
         instance: terminalInstanceKey,
         workspaceSessionKey,
       });
     }
-  }, [getScopedSessionKey, terminalInstanceKey]);
+  }, [discardTerminalBuffer, getScopedSessionKey, terminalInstanceKey]);
+
+  const detachTerminalSession = useCallback(
+    (workspaceSessionKey: string) => {
+      const sessionKey = getScopedSessionKey(workspaceSessionKey);
+      const session = globalTerminalSessions.get(sessionKey);
+
+      if (!session) {
+        return;
+      }
+
+      if (session.terminalId) {
+        invoke("pause_terminal_output", { terminalId: session.terminalId }).catch((err) => {
+          console.warn("Failed to pause terminal output:", err);
+        });
+      }
+
+      const pendingUnlisten = session.unlisten;
+      if (session.onDataDisposable) {
+        session.onDataDisposable.dispose();
+      }
+
+      if (session.term) {
+        try {
+          session.term.dispose();
+        } catch (_) {
+          /* already disposed */
+        }
+      }
+
+      if (xtermRef.current === session.term) {
+        xtermRef.current = null;
+      }
+      if (fitAddonRef.current === session.fitAddon) {
+        fitAddonRef.current = null;
+      }
+
+      globalTerminalSessions.set(sessionKey, {
+        ...session,
+        term: null,
+        fitAddon: null,
+        currentContainer: null,
+        onDataDisposable: null,
+        unlisten: null,
+        reuseTerminalId: session.terminalId,
+        pendingUnlisten,
+      });
+      setConnected(false);
+    },
+    [getScopedSessionKey],
+  );
+
+  const cleanupTerminalSessionsForWorkspace = useCallback(
+    async (workspaceSessionKey: string) => {
+      await Promise.all(
+        terminalTabsRef.current.map((tab) =>
+          cleanupTerminalSession(getWorkspaceSessionKey(workspaceSessionKey, tab.id)),
+        ),
+      );
+    },
+    [cleanupTerminalSession, getWorkspaceSessionKey],
+  );
 
   // Get workspace path on mount and when it changes
   useEffect(() => {
@@ -1607,6 +2031,7 @@ const TerminalPanel = forwardRef(
 
     // Track if component is mounted to prevent setState on unmounted component
     let isMounted = true;
+    let initializationCancelled = false;
 
     // Wait for workingDir to be loaded before initializing terminal
     if (workingDir === null) {
@@ -1615,7 +2040,11 @@ const TerminalPanel = forwardRef(
     }
 
     // Check if we have an existing session for this workspace
-    const workspaceSessionKey = workingDir || "default";
+    const workspaceRootSessionKey = workingDir || "default";
+    const workspaceSessionKey = getWorkspaceSessionKey(
+      workspaceRootSessionKey,
+      activeTerminalTabId,
+    );
     const sessionKey = getScopedSessionKey(workspaceSessionKey);
     const existingSession = globalTerminalSessions.get(sessionKey);
 
@@ -1629,7 +2058,24 @@ const TerminalPanel = forwardRef(
         fitAddonRef.current = fitAddon;
         safeFit();
         setConnected(true);
-        return;
+
+        // Cleanup — mirrors the full-init cleanup below so that a later tab
+        // switch still detaches this xterm instance instead of leaving it
+        // (and its listeners) attached while another tab opens a new xterm
+        // in the same container.
+        return () => {
+          isMounted = false;
+
+          if (isOpenRef.current) {
+            if ((workingDirRef.current || "default") !== workspaceRootSessionKey) {
+              cleanupTerminalSessionsForWorkspace(workspaceRootSessionKey).catch((err) =>
+                console.error("Cleanup error during workspace change:", err),
+              );
+            } else {
+              detachTerminalSession(workspaceSessionKey);
+            }
+          }
+        };
       }
 
       const { term, onDataDisposable, terminalId } = existingSession;
@@ -1679,6 +2125,73 @@ const TerminalPanel = forwardRef(
       return;
     }
     globalTerminalCreationLocks.set(sessionKey, true);
+    const initializationGeneration =
+      (globalTerminalInitializationGenerations.get(sessionKey) ?? 0) + 1;
+    globalTerminalInitializationGenerations.set(
+      sessionKey,
+      initializationGeneration,
+    );
+
+    const isInitializationCancelled = () =>
+      initializationCancelled ||
+      globalTerminalInitializationGenerations.get(sessionKey) !==
+        initializationGeneration;
+
+    const releaseInitializationLock = () => {
+      if (
+        globalTerminalInitializationGenerations.get(sessionKey) ===
+        initializationGeneration
+      ) {
+        globalTerminalCreationLocks.delete(sessionKey);
+      }
+    };
+
+    const closeCancelledTerminal = async (terminalId: string) => {
+      try {
+        await invoke("close_terminal", { terminalId });
+      } catch (error) {
+        console.error("Failed to close cancelled terminal initialization:", error);
+      }
+    };
+
+    const preserveCancelledTerminal = async (terminalId: string) => {
+      if (
+        globalTerminalInitializationGenerations.get(sessionKey) !==
+        initializationGeneration
+      ) {
+        await closeCancelledTerminal(terminalId);
+        return;
+      }
+
+      const detachedSession = globalTerminalSessions.get(sessionKey);
+      if (!detachedSession) {
+        await closeCancelledTerminal(terminalId);
+        return;
+      }
+
+      try {
+        await invoke("pause_terminal_output", { terminalId });
+      } catch (error) {
+        console.warn("Failed to pause cancelled terminal initialization:", error);
+        if (globalTerminalSessions.get(sessionKey) === detachedSession) {
+          globalTerminalSessions.delete(sessionKey);
+        }
+        await closeCancelledTerminal(terminalId);
+        return;
+      }
+
+      if (
+        globalTerminalInitializationGenerations.get(sessionKey) !==
+          initializationGeneration ||
+        globalTerminalSessions.get(sessionKey) !== detachedSession
+      ) {
+        await closeCancelledTerminal(terminalId);
+        return;
+      }
+
+      detachedSession.terminalId = terminalId;
+      detachedSession.reuseTerminalId = terminalId;
+    };
 
     // Initialize xterm.js — read theme synchronously from DOM to avoid flash.
     const xtermTheme = getXtermTheme(themeMode);
@@ -1848,11 +2361,28 @@ const TerminalPanel = forwardRef(
       );
     });
 
-    Promise.race([initializeTerminal(term), timeoutPromise])
+    const initializationPromise = initializeTerminal(
+      term,
+      isInitializationCancelled,
+      preserveCancelledTerminal,
+    );
+
+    Promise.race([initializationPromise, timeoutPromise])
       .then((id) => {
         if (initTimeoutHandle) {
           clearTimeout(initTimeoutHandle);
           initTimeoutHandle = null;
+        }
+
+        if (
+          globalTerminalInitializationGenerations.get(sessionKey) !==
+          initializationGeneration
+        ) {
+          console.log(
+            "⚠️ Ignoring terminal result from stale initialization:",
+            sessionKey,
+          );
+          return;
         }
 
         // Check if component is still mounted before updating state
@@ -1868,7 +2398,7 @@ const TerminalPanel = forwardRef(
 
           console.log("⚠️ Terminal initialized after unmount, ignoring result");
           // Still release the creation lock so next open isn't blocked
-          globalTerminalCreationLocks.delete(sessionKey);
+          releaseInitializationLock();
           return;
         }
 
@@ -1895,6 +2425,7 @@ const TerminalPanel = forwardRef(
         }
       })
       .catch((error) => {
+        initializationCancelled = true;
         if (initTimeoutHandle) {
           clearTimeout(initTimeoutHandle);
           initTimeoutHandle = null;
@@ -1904,7 +2435,7 @@ const TerminalPanel = forwardRef(
         if (!isMounted) {
           console.log("⚠️ Terminal error after unmount, ignoring");
           // Still release the creation lock so next open isn't blocked
-          globalTerminalCreationLocks.delete(sessionKey);
+          releaseInitializationLock();
           return;
         }
 
@@ -1941,12 +2472,18 @@ const TerminalPanel = forwardRef(
         }
 
         // Release creation lock after cleanup is complete
-        globalTerminalCreationLocks.delete(sessionKey);
+        releaseInitializationLock();
       })
-      .then((result) => {
-        // Release creation lock on success
-        globalTerminalCreationLocks.delete(sessionKey);
-        return result;
+      .finally(() => {
+        releaseInitializationLock();
+        if (
+          !isMounted &&
+          isOpenRef.current &&
+          sessionKey === activeSessionKeyRef.current &&
+          globalTerminalSessions.get(sessionKey)?.terminalId
+        ) {
+          setTerminalSessionRevision((revision) => revision + 1);
+        }
       });
 
     // Fit once after resize activity settles so xterm avoids repainting while
@@ -2095,19 +2632,20 @@ const TerminalPanel = forwardRef(
         resizeObserver.disconnect();
         resizeObserver = null;
       }
-      // Release the creation lock so the next init isn't blocked.
-      globalTerminalCreationLocks.delete(sessionKey);
-
       const session = globalTerminalSessions.get(sessionKey);
       if (!session) return;
 
       if (isOpenRef.current) {
-        // Effect re-running while panel is still open (e.g. workingDir changed).
-        // Fully tear down the old backend session so the new effect iteration
-        // starts fresh for the new workspace directory.
-        cleanupTerminalSession(workspaceSessionKey).catch((err) =>
-          console.error("Cleanup error during workspace change:", err),
-        );
+        initializationCancelled = true;
+        // Effect re-running while panel is still open can mean either a
+        // workspace change (close old PTYs) or a tab switch (keep PTY alive).
+        if ((workingDirRef.current || "default") !== workspaceRootSessionKey) {
+          cleanupTerminalSessionsForWorkspace(workspaceRootSessionKey).catch((err) =>
+            console.error("Cleanup error during workspace change:", err),
+          );
+        } else {
+          detachTerminalSession(workspaceSessionKey);
+        }
       }
     };
     // Note: addOutput and initializeTerminal are memoized with useCallback and stable
@@ -2117,9 +2655,27 @@ const TerminalPanel = forwardRef(
     workingDir,
     addOutput,
     getScopedSessionKey,
+    getWorkspaceSessionKey,
     initializeTerminal,
     safeFit,
+    activeTerminalTabId,
+    terminalSessionRevision,
+    cleanupTerminalSessionsForWorkspace,
+    detachTerminalSession,
   ]);
+
+  useEffect(() => {
+    return () => {
+      const workspaceRootSessionKey = workingDirRef.current || "default";
+      Promise.all(
+        terminalTabsRef.current.map((tab) =>
+          cleanupTerminalSession(`${workspaceRootSessionKey}::${tab.id}`),
+        ),
+      ).catch((err) =>
+        console.error("Cleanup error while unmounting terminal panel:", err),
+      );
+    };
+  }, [cleanupTerminalSession]);
 
   // Update working dir when workspace changes
   useEffect(() => {
@@ -2159,13 +2715,13 @@ const TerminalPanel = forwardRef(
           return;
         }
 
-        const oldSessionKey = oldWorkingDir || "default";
-        const newSessionKey = workingDirRef.current || "default";
-        if (oldSessionKey === newSessionKey) {
+        const oldWorkspaceSessionKey = oldWorkingDir || "default";
+        const newWorkspaceSessionKey = workingDirRef.current || "default";
+        if (oldWorkspaceSessionKey === newWorkspaceSessionKey) {
           return;
         }
 
-        cleanupTerminalSession(oldSessionKey).catch((err) =>
+        cleanupTerminalSessionsForWorkspace(oldWorkspaceSessionKey).catch((err) =>
           console.error("Cleanup error during workspace change:", err),
         );
       })();
@@ -2177,7 +2733,7 @@ const TerminalPanel = forwardRef(
     return () => {
       window.removeEventListener("workspaceChanged", handleWorkspaceChange);
     };
-  }, [cleanupTerminalSession, validateAndSetPath]);
+  }, [cleanupTerminalSessionsForWorkspace, validateAndSetPath]);
 
   // Simulated terminal functions (fallback)
   useEffect(() => {
@@ -2384,7 +2940,10 @@ const TerminalPanel = forwardRef(
 
   const handleClear = async () => {
     if (useRealTerminal) {
-      const workspaceSessionKey = workingDirRef.current || workingDir || "default";
+      const workspaceSessionKey = getWorkspaceSessionKey(
+        workingDirRef.current || workingDir || "default",
+        activeTerminalTabId,
+      );
       const sessionKey = getScopedSessionKey(workspaceSessionKey);
       const session = globalTerminalSessions.get(sessionKey);
 
@@ -2414,21 +2973,114 @@ const TerminalPanel = forwardRef(
     setHistory([]);
   };
 
+  const handleNewTerminalTab = () => {
+    const nextTab = createTerminalTab();
+    setTerminalTabs((prev) => [...prev, nextTab]);
+    setSimulatedTerminalStates((prev) => ({
+      ...prev,
+      [nextTab.id]: createSimulatedTerminalState(),
+    }));
+    setActiveTerminalTabId(nextTab.id);
+  };
+
+  const handleCloseTerminalTab = (tabId: string) => {
+    if (terminalTabs.length <= 1) {
+      return;
+    }
+
+    const tabIndex = terminalTabs.findIndex((tab) => tab.id === tabId);
+    const workspaceSessionKey = getWorkspaceSessionKey(
+      workingDirRef.current || workingDir || "default",
+      tabId,
+    );
+
+    cleanupTerminalSession(workspaceSessionKey).catch((err) =>
+      console.error("Cleanup error while closing terminal tab:", err),
+    );
+
+    setTerminalTabs((prev) => prev.filter((tab) => tab.id !== tabId));
+    setSimulatedTerminalStates((prev) => {
+      const next = { ...prev };
+      delete next[tabId];
+      return next;
+    });
+
+    if (tabId === activeTerminalTabId) {
+      const fallbackTab =
+        terminalTabs[tabIndex + 1] ??
+        terminalTabs[tabIndex - 1] ??
+        terminalTabs.find((tab) => tab.id !== tabId);
+      if (fallbackTab) {
+        setActiveTerminalTabId(fallbackTab.id);
+      }
+    }
+  };
+
   return (
     <div
       className={`terminal-panel ${isOpen ? "is-open" : "is-closed"}`}
       aria-hidden={!isOpen}
     >
       <div className="terminal-header tab-base-root">
-        <div className="terminal-tabs tab-base-strip">
-          <div className="terminal-tab tab-base-item active">
-            <span className="terminal-icon">$</span>
-            <span className="terminal-tab-name">
-              {useRealTerminal ? "Terminal" : "Simulated"}
-            </span>
-          </div>
+        <div className="terminal-tabs tab-base-strip" role="tablist">
+          {terminalTabs.map((tab, index) => {
+            const isActive = tab.id === activeTerminalTab?.id;
+            const tabName = `Terminal ${index + 1}`;
+
+            return (
+              <div
+                className="terminal-tab-wrapper"
+                key={tab.id}
+                ref={(element) => {
+                  if (element) {
+                    terminalTabWrapperRefs.current.set(tab.id, element);
+                  } else {
+                    terminalTabWrapperRefs.current.delete(tab.id);
+                  }
+                }}
+              >
+                <div
+                  className={`terminal-tab tab-base-item${isActive ? " active" : ""}`}
+                  onClick={() => setActiveTerminalTabId(tab.id)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      setActiveTerminalTabId(tab.id);
+                    }
+                  }}
+                  aria-selected={isActive}
+                  role="tab"
+                  tabIndex={0}
+                >
+                  <span className="terminal-icon">$</span>
+                  <span className="terminal-tab-name">
+                    {useRealTerminal ? tabName : `${tabName} (Simulated)`}
+                  </span>
+                </div>
+                {terminalTabs.length > 1 && (
+                  <button
+                    type="button"
+                    className="terminal-tab-close"
+                    title={`Close ${tabName}`}
+                    aria-label={`Close ${tabName}`}
+                    onClick={() => handleCloseTerminalTab(tab.id)}
+                  >
+                    <Close width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
         <div className="terminal-controls">
+          <button
+            className="terminal-control-btn"
+            title="New Terminal"
+            aria-label="New terminal tab"
+            onClick={handleNewTerminalTab}
+          >
+            <PlusCircle width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+          </button>
           {!useRealTerminal && isTauri() && (
             <button
               className="terminal-control-btn"
@@ -2446,8 +3098,7 @@ const TerminalPanel = forwardRef(
               aria-label="Switch to Simulated Terminal"
               onClick={async () => {
                 // Cleanup real terminal session before switching to simulated mode
-                const workspaceSessionKey = workingDir || "default";
-                await cleanupTerminalSession(workspaceSessionKey);
+                await cleanupTerminalSessionsForWorkspace(workingDir || "default");
                 setUseRealTerminal(false);
               }}
             >

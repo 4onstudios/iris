@@ -111,6 +111,54 @@ pub struct TerminalManager {
     sessions: Arc<Mutex<HashMap<String, TerminalSession>>>,
 }
 
+fn cleanup_terminal_session(session: TerminalSession, terminal_id: String) {
+    session.stop_flag.store(true, Ordering::SeqCst);
+
+    // Close the PTY master handles before waiting so the shell and any
+    // foreground child receive hangup/EOF and the reader can leave read().
+    drop(session.writer);
+    drop(session.pty_pair);
+
+    if let Ok(mut child) = session.child.lock() {
+        if let Err(e) = child.kill() {
+            println!(
+                "[terminal] {} failed to terminate process: {}",
+                terminal_id, e
+            );
+        }
+
+        if let Err(e) = child.wait() {
+            println!(
+                "[terminal] {} failed to reap process: {} (potential zombie)",
+                terminal_id, e
+            );
+        }
+    } else {
+        println!(
+            "[terminal] {} could not lock child process for cleanup",
+            terminal_id
+        );
+    }
+
+    if let Ok(mut thread_handle) = session.reader_thread.lock() {
+        if let Some(handle) = thread_handle.take() {
+            if let Err(e) = handle.join() {
+                println!(
+                    "[terminal] {} reader thread panicked during join: {:?}",
+                    terminal_id, e
+                );
+            }
+        }
+    }
+
+    if let Err(e) = cleanup_shell_integration_dir(&terminal_id) {
+        println!(
+            "[terminal] {} failed to clean integration dir: {}",
+            terminal_id, e
+        );
+    }
+}
+
 fn shell_integration_parent_dir(base_tmp_dir: &Path) -> PathBuf {
     base_tmp_dir.join("iris-terminal-integration")
 }
@@ -693,7 +741,7 @@ impl TerminalManager {
     /// 1. Signals the reader thread to stop
     /// 2. Closes the PTY writer (sends EOF to child)
     /// 3. Kills the child process if still running
-    /// 4. Waits briefly for process exit to prevent zombies
+    /// 4. Waits for process exit to prevent zombies
     /// 5. Closes all file descriptors
     ///
     /// # Arguments
@@ -703,72 +751,52 @@ impl TerminalManager {
     /// # Returns
     ///
     /// Returns `Ok(())` even if the terminal was not found (idempotent).
-    /// Returns `Err` only if the session lock is poisoned.
+    /// Returns `Err` only if the session lock is poisoned. Process reaping
+    /// and reader-thread shutdown normally continue on a detached cleanup
+    /// thread. If that thread cannot be spawned, cleanup runs synchronously
+    /// and may block the Tauri command worker.
     pub fn close(&self, terminal_id: &str) -> Result<(), String> {
-        let mut sessions = self.sessions.lock().map_err(|e| e.to_string())?;
-        if let Some(session) = sessions.remove(terminal_id) {
-            // Signal reader thread to stop
-            session.stop_flag.store(true, Ordering::SeqCst);
+        // Remove the session atomically, then release the global registry lock
+        // before any potentially blocking process or thread cleanup. Other
+        // terminals must remain writable/resizable while this one shuts down.
+        let session = {
+            let mut sessions = self.sessions.lock().map_err(|e| e.to_string())?;
+            sessions.remove(terminal_id)
+        };
 
-            // Drop the writer to close the write end of the PTY
-            // This helps signal EOF to the child process
-            drop(session.writer);
+        if let Some(session) = session {
+            let cleanup_payload = Arc::new(Mutex::new(Some((
+                session,
+                terminal_id.to_string(),
+            ))));
+            let worker_payload = Arc::clone(&cleanup_payload);
 
-            // Explicitly terminate and reap the child process to ensure proper cleanup.
-            // Log errors but don't fail the close operation to preserve idempotent API behavior.
-            if let Ok(mut child) = session.child.lock() {
-                if let Err(e) = child.kill() {
-                    // kill() often fails if process already exited, which is expected
-                    let _ = e; // suppress unused warning
-                }
-                match child.wait() {
-                    Ok(_status) => {
-                        // reaped cleanly
+            let spawn_result = thread::Builder::new()
+                .name(format!("terminal-cleanup-{}", terminal_id))
+                .spawn(move || {
+                    let payload = match worker_payload.lock() {
+                        Ok(mut payload) => payload.take(),
+                        Err(poisoned) => poisoned.into_inner().take(),
+                    };
+                    if let Some((session, terminal_id)) = payload {
+                        cleanup_terminal_session(session, terminal_id);
                     }
-                    Err(e) => {
-                        println!(
-                            "[terminal] {} failed to reap process: {} (potential zombie)",
-                            terminal_id, e
-                        );
-                    }
-                }
-            } else {
+                });
+
+            if let Err(e) = spawn_result {
                 println!(
-                    "[terminal] {} could not lock child process for cleanup",
-                    terminal_id
-                );
-            }
-
-            // Drop the PTY pair to close file descriptors
-            drop(session.pty_pair);
-
-            // Join the reader thread to ensure it exits cleanly
-            if let Ok(mut thread_handle) = session.reader_thread.lock() {
-                if let Some(handle) = thread_handle.take() {
-                    match handle.join() {
-                        Ok(_) => {
-                            // joined cleanly
-                        }
-                        Err(e) => {
-                            println!(
-                                "[terminal] {} reader thread panicked during join: {:?}",
-                                terminal_id, e
-                            );
-                        }
-                    }
-                } else {
-                    // thread handle already consumed
-                }
-            }
-
-            if let Err(e) = cleanup_shell_integration_dir(terminal_id) {
-                println!(
-                    "[terminal] {} failed to clean integration dir: {}",
+                    "[terminal] {} failed to start cleanup thread: {}; \
+                     cleaning up synchronously",
                     terminal_id, e
                 );
+                let payload = match cleanup_payload.lock() {
+                    Ok(mut payload) => payload.take(),
+                    Err(poisoned) => poisoned.into_inner().take(),
+                };
+                if let Some((session, terminal_id)) = payload {
+                    cleanup_terminal_session(session, terminal_id);
+                }
             }
-
-            // session removed
         }
         Ok(())
     }

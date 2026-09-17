@@ -16,6 +16,10 @@ const mockFns = {
 };
 
 const terminalInstances: any[] = [];
+const terminalOutputListeners = new Map<
+  string,
+  (event: { payload: string }) => void
+>();
 
 jest.mock("xterm", () => ({
   Terminal: jest.fn().mockImplementation(() => {
@@ -86,6 +90,7 @@ jest.mock("../src/components/icons", () => ({
   Refresh: "span",
   Close: "span",
   Minimize: "span",
+  PlusCircle: "span",
 }));
 
 const cssVars: Record<string, string> = {
@@ -136,6 +141,7 @@ describe("TerminalPanel workspace changes", () => {
     mockFns.isAbsolute.mockReset();
     mockFns.exists.mockReset();
     mockFns.fit.mockReset();
+    terminalOutputListeners.clear();
 
     localStorage.clear();
     sessionStorage.clear();
@@ -144,7 +150,12 @@ describe("TerminalPanel workspace changes", () => {
 
     mockFns.isAbsolute.mockResolvedValue(true);
     mockFns.exists.mockResolvedValue(true);
-    mockFns.listen.mockResolvedValue(jest.fn());
+    mockFns.listen.mockImplementation(
+      (eventName: string, callback: (event: { payload: string }) => void) => {
+        terminalOutputListeners.set(eventName, callback);
+        return Promise.resolve(jest.fn());
+      },
+    );
 
     mockFns.invoke.mockImplementation((command: string, args?: Record<string, unknown>) => {
       if (command === "create_terminal") {
@@ -276,6 +287,250 @@ describe("TerminalPanel workspace changes", () => {
     expect(createCallsAfterReopen).toBe(1);
   });
 
+  it("does not leak output from another tab while the active tab is still initializing", async () => {
+    const terminalRef = React.createRef<any>();
+    let createTerminalCount = 0;
+    let resolveSecondTerminal: (value: string) => void = () => {};
+    const secondTerminalPromise = new Promise<string>((resolve) => {
+      resolveSecondTerminal = resolve;
+    });
+
+    mockFns.invoke.mockImplementation((command: string) => {
+      if (command === "create_terminal") {
+        createTerminalCount += 1;
+        if (createTerminalCount === 1) {
+          return Promise.resolve("terminal-1");
+        }
+        return secondTerminalPromise;
+      }
+      if (command === "close_terminal") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "resize_terminal") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "pause_terminal_output") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "resume_terminal_output") {
+        return Promise.resolve(0);
+      }
+      if (command === "write_to_terminal") {
+        return Promise.resolve(undefined);
+      }
+      return Promise.resolve(undefined);
+    });
+
+    await act(async () => {
+      root.render(
+        React.createElement(TerminalPanel, {
+          ref: terminalRef,
+          isOpen: true,
+          onClose: jest.fn(),
+          onToggle: jest.fn(),
+          uiZoom: 0,
+        }),
+      );
+    });
+    await flushPromises();
+
+    act(() => {
+      terminalOutputListeners.get("terminal-output-terminal-1")?.({
+        payload: "tab one output\r\n",
+      });
+    });
+
+    expect(terminalRef.current.getOutput()).toMatchObject({
+      output: "tab one output",
+      chunkCount: 1,
+    });
+
+    const newTabButton = container.querySelector(
+      '[aria-label="New terminal tab"]',
+    );
+    expect(newTabButton).not.toBeNull();
+
+    await act(async () => {
+      newTabButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flushPromises();
+
+    act(() => {
+      terminalOutputListeners.get("terminal-output-terminal-1")?.({
+        payload: "late tab one output\r\n",
+      });
+    });
+
+    expect(terminalRef.current.getOutput()).toMatchObject({
+      output: "",
+      chunkCount: 0,
+    });
+
+    resolveSecondTerminal("terminal-2");
+    await flushPromises();
+  });
+
+  it("reconnects a tab without duplicating a pending terminal initialization", async () => {
+    let resolveFirstTerminal: (value: string) => void = () => {};
+    const firstTerminalPromise = new Promise<string>((resolve) => {
+      resolveFirstTerminal = resolve;
+    });
+    let createTerminalCount = 0;
+
+    mockFns.invoke.mockImplementation((command: string) => {
+      if (command === "create_terminal") {
+        createTerminalCount += 1;
+        return createTerminalCount === 1
+          ? firstTerminalPromise
+          : Promise.resolve("terminal-2");
+      }
+      if (command === "close_terminal") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "resize_terminal") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "pause_terminal_output") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "resume_terminal_output") {
+        return Promise.resolve(0);
+      }
+      if (command === "write_to_terminal") {
+        return Promise.resolve(undefined);
+      }
+      return Promise.resolve(undefined);
+    });
+
+    await act(async () => {
+      root.render(
+        React.createElement(TerminalPanel, {
+          isOpen: true,
+          onClose: jest.fn(),
+          onToggle: jest.fn(),
+          uiZoom: 0,
+        }),
+      );
+    });
+
+    const pendingFirstTerminal = terminalInstances[0];
+    const newTabButton = container.querySelector(
+      '[aria-label="New terminal tab"]',
+    );
+    expect(newTabButton).not.toBeNull();
+
+    await act(async () => {
+      newTabButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flushPromises();
+
+    const firstTab = container.querySelector('[role="tab"]');
+    expect(firstTab).not.toBeNull();
+
+    await act(async () => {
+      firstTab?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    resolveFirstTerminal("terminal-1");
+    await flushPromises();
+    await flushPromises();
+
+    const createTerminalCalls = mockFns.invoke.mock.calls.filter(
+      (call: unknown[]) => call[0] === "create_terminal",
+    );
+    expect(createTerminalCalls).toHaveLength(2);
+    expect(mockFns.invoke).toHaveBeenCalledWith("pause_terminal_output", {
+      terminalId: "terminal-1",
+    });
+    expect(mockFns.invoke).toHaveBeenCalledWith("resume_terminal_output", {
+      terminalId: "terminal-1",
+    });
+    expect(pendingFirstTerminal.dispose).toHaveBeenCalled();
+    expect(pendingFirstTerminal.onData).not.toHaveBeenCalled();
+    expect(terminalInstances[terminalInstances.length - 1].onData).toHaveBeenCalled();
+  });
+
+  it("restores a tab's captured terminal output when switching back to it", async () => {
+    let createTerminalCount = 0;
+
+    mockFns.invoke.mockImplementation((command: string) => {
+      if (command === "create_terminal") {
+        createTerminalCount += 1;
+        return Promise.resolve(`terminal-${createTerminalCount}`);
+      }
+      if (command === "close_terminal") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "resize_terminal") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "pause_terminal_output") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "resume_terminal_output") {
+        return Promise.resolve(0);
+      }
+      if (command === "write_to_terminal") {
+        return Promise.resolve(undefined);
+      }
+      return Promise.resolve(undefined);
+    });
+
+    await act(async () => {
+      root.render(
+        React.createElement(TerminalPanel, {
+          isOpen: true,
+          onClose: jest.fn(),
+          onToggle: jest.fn(),
+          uiZoom: 0,
+        }),
+      );
+    });
+    await flushPromises();
+
+    act(() => {
+      terminalOutputListeners.get("terminal-output-terminal-1")?.({
+        payload: "tab one scrollback\r\n",
+      });
+    });
+
+    const newTabButton = container.querySelector(
+      '[aria-label="New terminal tab"]',
+    );
+    expect(newTabButton).not.toBeNull();
+
+    await act(async () => {
+      newTabButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flushPromises();
+
+    act(() => {
+      const tabTwoListener = terminalOutputListeners.get(
+        "terminal-output-terminal-2",
+      );
+      for (let index = 0; index < 1201; index += 1) {
+        tabTwoListener?.({ payload: `tab two noisy output ${index}\r\n` });
+      }
+    });
+
+    const firstTab = container.querySelector('[role="tab"]');
+    expect(firstTab).not.toBeNull();
+
+    await act(async () => {
+      firstTab?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flushPromises();
+
+    const restoredTerminal = terminalInstances[terminalInstances.length - 1];
+    expect(restoredTerminal.write).toHaveBeenCalledWith(
+      "tab one scrollback\r\n",
+    );
+    expect(mockFns.invoke).not.toHaveBeenCalledWith("write_to_terminal", {
+      terminalId: "terminal-1",
+      data: "\f",
+    });
+  });
+
   it("keeps the latest workspace path when switch events race", async () => {
     let resolveDelayedAbsolute: (value: boolean) => void = () => {};
     const delayedAbsoluteCheck = new Promise<boolean>((resolve) => {
@@ -334,6 +589,270 @@ describe("TerminalPanel workspace changes", () => {
     expect(workingDirs).toContain("/workspace/three");
     expect(workingDirs).not.toContain("/workspace/two");
     expect(workingDirs[workingDirs.length - 1]).toBe("/workspace/three");
+  });
+
+  it("does not delete a replacement session when workspace cleanup resolves late", async () => {
+    let createTerminalCount = 0;
+    let resolveFirstClose: () => void = () => {};
+    const delayedFirstClose = new Promise<void>((resolve) => {
+      resolveFirstClose = resolve;
+    });
+    let closeTerminalCount = 0;
+
+    mockFns.invoke.mockImplementation((command: string) => {
+      if (command === "create_terminal") {
+        createTerminalCount += 1;
+        return Promise.resolve(`terminal-${createTerminalCount}`);
+      }
+      if (command === "close_terminal") {
+        closeTerminalCount += 1;
+        return closeTerminalCount === 1
+          ? delayedFirstClose
+          : Promise.resolve(undefined);
+      }
+      if (command === "resize_terminal") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "pause_terminal_output") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "resume_terminal_output") {
+        return Promise.resolve(0);
+      }
+      if (command === "write_to_terminal") {
+        return Promise.resolve(undefined);
+      }
+      return Promise.resolve(undefined);
+    });
+
+    await act(async () => {
+      root.render(
+        React.createElement(TerminalPanel, {
+          isOpen: true,
+          onClose: jest.fn(),
+          onToggle: jest.fn(),
+          uiZoom: 0,
+        }),
+      );
+    });
+    await flushPromises();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent("workspaceChanged", {
+          detail: { path: "/workspace/two" },
+        }),
+      );
+    });
+    await flushPromises();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent("workspaceChanged", {
+          detail: { path: "/workspace/one" },
+        }),
+      );
+    });
+    await flushPromises();
+
+    expect(createTerminalCount).toBe(3);
+
+    resolveFirstClose();
+    await flushPromises();
+
+    const clearButton = container.querySelector('[title="Clear"]');
+    expect(clearButton).not.toBeNull();
+    await act(async () => {
+      clearButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flushPromises();
+
+    expect(mockFns.invoke).toHaveBeenCalledWith("write_to_terminal", {
+      terminalId: "terminal-3",
+      data: "\u0015\fpwd\n",
+    });
+  });
+
+  it("does not assign a stale terminal ID to a reopened workspace", async () => {
+    let resolveFirstTerminal: (value: string) => void = () => {};
+    const delayedFirstTerminal = new Promise<string>((resolve) => {
+      resolveFirstTerminal = resolve;
+    });
+    let resolveReplacementTerminal: (value: string) => void = () => {};
+    const delayedReplacementTerminal = new Promise<string>((resolve) => {
+      resolveReplacementTerminal = resolve;
+    });
+    let createTerminalCount = 0;
+
+    mockFns.invoke.mockImplementation((command: string) => {
+      if (command === "create_terminal") {
+        createTerminalCount += 1;
+        if (createTerminalCount === 1) {
+          return delayedFirstTerminal;
+        }
+        if (createTerminalCount === 3) {
+          return delayedReplacementTerminal;
+        }
+        return Promise.resolve(`terminal-${createTerminalCount}`);
+      }
+      if (
+        command === "close_terminal" ||
+        command === "resize_terminal" ||
+        command === "pause_terminal_output" ||
+        command === "write_to_terminal"
+      ) {
+        return Promise.resolve(undefined);
+      }
+      if (command === "resume_terminal_output") {
+        return Promise.resolve(0);
+      }
+      return Promise.resolve(undefined);
+    });
+
+    await act(async () => {
+      root.render(
+        React.createElement(TerminalPanel, {
+          isOpen: true,
+          onClose: jest.fn(),
+          onToggle: jest.fn(),
+          uiZoom: 0,
+        }),
+      );
+    });
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent("workspaceChanged", {
+          detail: { path: "/workspace/two" },
+        }),
+      );
+    });
+    await flushPromises();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent("workspaceChanged", {
+          detail: { path: "/workspace/one" },
+        }),
+      );
+    });
+    await flushPromises();
+
+    expect(createTerminalCount).toBe(3);
+
+    resolveFirstTerminal("terminal-1");
+    await flushPromises();
+
+    expect(mockFns.invoke).toHaveBeenCalledWith("close_terminal", {
+      terminalId: "terminal-1",
+    });
+
+    await act(async () => {
+      root.render(
+        React.createElement(TerminalPanel, {
+          isOpen: false,
+          onClose: jest.fn(),
+          onToggle: jest.fn(),
+          uiZoom: 0,
+        }),
+      );
+    });
+    await act(async () => {
+      root.render(
+        React.createElement(TerminalPanel, {
+          isOpen: true,
+          onClose: jest.fn(),
+          onToggle: jest.fn(),
+          uiZoom: 0,
+        }),
+      );
+    });
+    await flushPromises();
+
+    expect(createTerminalCount).toBe(3);
+
+    resolveReplacementTerminal("terminal-3");
+    await flushPromises();
+
+    const clearButton = container.querySelector('[title="Clear"]');
+    expect(clearButton).not.toBeNull();
+    await act(async () => {
+      clearButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flushPromises();
+
+    expect(mockFns.invoke).toHaveBeenCalledWith("write_to_terminal", {
+      terminalId: "terminal-3",
+      data: "\u0015\fpwd\n",
+    });
+  });
+
+  it("ignores a cancelled terminal creation failure after a workspace switch", async () => {
+    let rejectFirstTerminal: (reason?: unknown) => void = () => {};
+    const delayedFirstTerminal = new Promise<string>((_, reject) => {
+      rejectFirstTerminal = reject;
+    });
+    let createTerminalCount = 0;
+
+    mockFns.invoke.mockImplementation((command: string) => {
+      if (command === "create_terminal") {
+        createTerminalCount += 1;
+        return createTerminalCount === 1
+          ? delayedFirstTerminal
+          : Promise.resolve("terminal-2");
+      }
+      if (command === "close_terminal") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "resize_terminal") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "pause_terminal_output") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "resume_terminal_output") {
+        return Promise.resolve(0);
+      }
+      if (command === "write_to_terminal") {
+        return Promise.resolve(undefined);
+      }
+      return Promise.resolve(undefined);
+    });
+
+    await act(async () => {
+      root.render(
+        React.createElement(TerminalPanel, {
+          isOpen: true,
+          onClose: jest.fn(),
+          onToggle: jest.fn(),
+          uiZoom: 0,
+        }),
+      );
+    });
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent("workspaceChanged", {
+          detail: { path: "/workspace/two" },
+        }),
+      );
+    });
+    await flushPromises();
+
+    rejectFirstTerminal(new Error("stale create failed"));
+    await flushPromises();
+
+    const clearButton = container.querySelector('[title="Clear"]');
+    expect(clearButton).not.toBeNull();
+    await act(async () => {
+      clearButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flushPromises();
+
+    expect(mockFns.invoke).toHaveBeenCalledWith("write_to_terminal", {
+      terminalId: "terminal-2",
+      data: "\u0015\fpwd\n",
+    });
   });
 
   it("ignores non-absolute workspaceChanged paths", async () => {
