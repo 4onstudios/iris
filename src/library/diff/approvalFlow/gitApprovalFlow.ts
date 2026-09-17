@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { simpleGit, type SimpleGit } from "simple-git";
@@ -66,26 +66,70 @@ export class GitApprovalFlow {
       throw new Error("At least one file is required.");
     }
 
-    const absoluteFiles = filePaths.map((file) => resolve(file));
+    // `git rev-parse --show-toplevel` always returns a fully resolved
+    // (symlink-free) path, but `resolve()` does not — e.g. macOS's tmp
+    // directory is reached via a `/var` -> `/private/var` symlink. Resolve
+    // every input file the same way so `relative(root, file)` and the
+    // subsequent repository-root comparisons are apples-to-apples.
+    const absoluteFiles = await Promise.all(
+      filePaths.map((file) => this.realpathBestEffort(resolve(file))),
+    );
     const firstStart = await this.directoryForPath(absoluteFiles[0]);
     const root = await this.discoverRepository(firstStart);
 
-    const relativeFiles = absoluteFiles.map((file) => {
-      const relativePath = relative(root, file);
-      if (
-        relativePath === ".." ||
-        relativePath.startsWith(`..${sep}`) ||
-        isAbsolute(relativePath)
-      ) {
-        throw new Error(`File is outside Git repository: ${file}`);
-      }
-      return relativePath.replaceAll("\\", "/");
-    });
+    const relativeFiles = await Promise.all(
+      absoluteFiles.map(async (file, index) => {
+        // Lexical containment under `root` is not sufficient: a file can be
+        // lexically nested under `root` while actually belonging to a
+        // different repository root (e.g. a submodule or a nested Git
+        // repository), in which case the outer repository's diff/pathspec
+        // machinery would silently omit or reject it. Re-discover each
+        // file's own repository root (skipping the first file, whose root
+        // *is* `root` by construction) and reject the whole set if they
+        // don't all agree.
+        if (index > 0) {
+          const start = await this.directoryForPath(file);
+          const fileRoot = await this.discoverRepository(start);
+          if (fileRoot !== root) {
+            throw new Error(
+              `File belongs to a different Git repository ("${fileRoot}") than the rest of the set ("${root}"): ${file}`,
+            );
+          }
+        }
+
+        const relativePath = relative(root, file);
+        if (
+          relativePath === ".." ||
+          relativePath.startsWith(`..${sep}`) ||
+          isAbsolute(relativePath)
+        ) {
+          throw new Error(`File is outside Git repository: ${file}`);
+        }
+        return relativePath.replaceAll("\\", "/");
+      }),
+    );
 
     return this.create(root, {
       type: "files",
       files: [...new Set(relativeFiles)],
     });
+  }
+
+  /**
+   * Resolves symlinks in `path` where possible. IDEs may pass a new file
+   * that does not exist on disk yet, in which case `realpath` fails; fall
+   * back to resolving its parent directory (which should exist) and
+   * rejoining the original basename.
+   */
+  private static async realpathBestEffort(path: string): Promise<string> {
+    try {
+      return await realpath(path);
+    } catch {
+      const resolvedDir = await realpath(dirname(path)).catch(() =>
+        dirname(path),
+      );
+      return join(resolvedDir, basename(path));
+    }
   }
 
   private static create(root: string, scope: GitScope): GitApprovalFlow {

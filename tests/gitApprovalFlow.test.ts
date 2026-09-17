@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 
-import { chmod, mkdtemp, rm, writeFile } from "fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { simpleGit, type SimpleGit } from "simple-git";
@@ -303,5 +303,139 @@ describe("GitApprovalFlow.finalize", () => {
       `${result.commit}:greeting.txt`,
     ]);
     expect(committedContent).toBe("hello\nthere\n");
+  });
+
+  test("finalizes only the approved hunk from an immutable commit-range review", async () => {
+    const { root, git } = await createTestRepo();
+
+    // Build enough unchanged context lines between the two changed regions so
+    // `git diff --unified=3` parses them as two independent hunks.
+    const contextBlock = Array.from(
+      { length: 10 },
+      (_, i) => `context-${i}`,
+    ).join("\n");
+    const original = [
+      "top-line",
+      contextBlock,
+      "middle-original",
+      contextBlock,
+      "bottom-original",
+    ].join("\n");
+    const modified = [
+      "top-line",
+      contextBlock,
+      "middle-changed",
+      contextBlock,
+      "bottom-changed",
+    ].join("\n");
+
+    const baseSha = await writeFileAndCommit(
+      git,
+      root,
+      "notes.txt",
+      `${original}\n`,
+      "initial commit",
+    );
+    const candidateSha = await writeFileAndCommit(
+      git,
+      root,
+      "notes.txt",
+      `${modified}\n`,
+      "candidate commit",
+    );
+
+    const flow = await GitApprovalFlow.fromRepository(root);
+    let review = await flow.createReview(baseSha, candidateSha);
+
+    expect(review.source.type).toBe("commit");
+    expect(review.baseSha).toBe(baseSha);
+
+    const file = review.files[0];
+    expect(file.approvalMode).toBe("hunk");
+    expect(file.hunks.length).toBe(2);
+
+    review = flow.approveHunk(review, file.hunks[0].id);
+    review = flow.rejectHunk(review, file.hunks[1].id);
+
+    const result = await flow.finalize(review);
+
+    expect(result.status).toBe("partially-approved");
+    expect(result.branch).not.toBeNull();
+    expect(result.approvedHunks).toBe(1);
+
+    // The finalized branch must be built on top of `baseSha` (not the
+    // candidate commit), containing only the approved hunk.
+    const parentSha = (
+      await git.raw(["rev-parse", `${result.commit}^`])
+    ).trim();
+    expect(parentSha).toBe(baseSha);
+
+    const committedContent = await git.raw([
+      "show",
+      `${result.commit}:notes.txt`,
+    ]);
+    expect(committedContent).toContain("middle-changed");
+    expect(committedContent).toContain("bottom-original");
+    expect(committedContent).not.toContain("bottom-changed");
+  });
+});
+
+describe("GitApprovalFlow.fromFiles", () => {
+  test("rejects a file that is lexically nested under the root but belongs to a different (nested) Git repository", async () => {
+    const { root, git } = await createTestRepo();
+    await writeFileAndCommit(
+      git,
+      root,
+      "outer.txt",
+      "outer\n",
+      "initial commit",
+    );
+
+    // A nested Git repository (e.g. a submodule checkout) inside `root`.
+    // Files under it are lexically "inside" root but are not tracked by
+    // the outer repository.
+    const nestedRoot = join(root, "nested-repo");
+    await mkdir(nestedRoot);
+    const nestedGit = simpleGit({ baseDir: nestedRoot, trimmed: false });
+    await nestedGit.raw(["init", "--initial-branch=main"]);
+    await nestedGit.raw(["config", "user.name", "Test User"]);
+    await nestedGit.raw(["config", "user.email", "test@example.com"]);
+    await writeFileAndCommit(
+      nestedGit,
+      nestedRoot,
+      "inner.txt",
+      "inner\n",
+      "nested initial commit",
+    );
+
+    await expect(
+      GitApprovalFlow.fromFiles([
+        join(root, "outer.txt"),
+        join(nestedRoot, "inner.txt"),
+      ]),
+    ).rejects.toThrow(/different Git repository/);
+  });
+
+  test("accepts multiple files that all belong to the same repository", async () => {
+    const { root, git } = await createTestRepo();
+    await writeFileAndCommit(git, root, "a.txt", "a\n", "initial commit");
+    await mkdir(join(root, "sub"));
+    await writeFileAndCommit(
+      git,
+      root,
+      "sub/b.txt",
+      "b\n",
+      "second commit",
+    );
+
+    const flow = await GitApprovalFlow.fromFiles([
+      join(root, "a.txt"),
+      join(root, "sub/b.txt"),
+    ]);
+
+    expect(flow.getScope()).toEqual({
+      type: "files",
+      files: ["a.txt", "sub/b.txt"],
+    });
   });
 });

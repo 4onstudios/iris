@@ -33,7 +33,6 @@ function generateReviewId(): string {
 export interface ContentReviewOptions {
   /** Number of context lines around each change. Defaults to 3, matching `git diff`. */
   context?: number;
-  version?: number;
 }
 
 /** The portion of a hunk's line ranges that actually changed, excluding shared leading/trailing context. */
