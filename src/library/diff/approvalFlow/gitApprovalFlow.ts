@@ -587,7 +587,12 @@ export class GitApprovalFlow {
       if (!staged.trim())
         throw new Error("Approved patch produced no staged changes.");
 
-      await worktreeGit.commit(options.commitMessage);
+      // Skip pre-commit/commit-msg hooks: this flow's entire contract is
+      // that the resulting commit contains exactly the approved hunks. A
+      // pre-commit hook (e.g. lint-staged/prettier) could otherwise modify
+      // and re-stage additional, unapproved content before the commit is
+      // created.
+      await worktreeGit.commit(options.commitMessage, ["--no-verify"]);
       const commit = (await worktreeGit.raw(["rev-parse", "HEAD"])).trim();
       succeeded = true;
       return commit;

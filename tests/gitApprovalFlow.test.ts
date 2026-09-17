@@ -269,4 +269,39 @@ describe("GitApprovalFlow.finalize", () => {
     expect(review.files[0].oldPath).toBe(relativePath);
     expect(review.files[0].newPath).toBe(relativePath);
   });
+
+  test("does not run pre-commit hooks that could stage unapproved content", async () => {
+    const { root, git } = await createTestRepo();
+    await writeFileAndCommit(
+      git,
+      root,
+      "greeting.txt",
+      "hello\nworld\n",
+      "initial commit",
+    );
+
+    // Simulate a lint-staged-style pre-commit hook that mutates and
+    // re-stages tracked files. If GitApprovalFlow ran hooks during its
+    // internal commit, this would silently smuggle unapproved content
+    // into the resulting commit.
+    const hookPath = join(root, ".git", "hooks", "pre-commit");
+    await writeFile(
+      hookPath,
+      "#!/bin/sh\necho 'hacked' >> greeting.txt\ngit add greeting.txt\nexit 0\n",
+      "utf8",
+    );
+    await chmod(hookPath, 0o755);
+
+    await writeFile(join(root, "greeting.txt"), "hello\nthere\n", "utf8");
+
+    const flow = await GitApprovalFlow.fromRepository(root);
+    const review = flow.approveAll(await flow.createWorkingTreeReview());
+    const result = await flow.finalize(review);
+
+    const committedContent = await git.raw([
+      "show",
+      `${result.commit}:greeting.txt`,
+    ]);
+    expect(committedContent).toBe("hello\nthere\n");
+  });
 });
