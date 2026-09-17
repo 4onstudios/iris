@@ -1,32 +1,27 @@
-export type ReviewDecision = 'pending' | 'approved' | 'rejected';
-export type AggregateDecision = ReviewDecision | 'partial';
+export type ReviewDecision = "pending" | "approved" | "rejected";
+export type AggregateDecision = ReviewDecision | "partial";
 export type ReviewStatus =
-  | 'pending'
-  | 'approved'
-  | 'rejected'
-  | 'partially-approved'
-  | 'no-changes';
+  "pending" | "approved" | "rejected" | "partially-approved" | "no-changes";
 
-export type ApprovalMode = 'hunk' | 'file';
-export type LineType = 'context' | 'add' | 'delete' | 'meta';
+export type ApprovalMode = "hunk" | "file";
+export type LineType = "context" | "add" | "delete" | "meta";
 
 export type GitScope =
-  | { type: 'repository' }
-  | { type: 'files'; files: string[] };
+  { type: "repository" } | { type: "files"; files: string[] };
 
 export type ReviewSource =
   | {
-      type: 'commit';
+      type: "commit";
       candidateRef: string;
       candidateSha: string;
     }
   | {
-      type: 'working-tree';
+      type: "working-tree";
       /** Hash of the canonical diff at review creation time. */
       snapshotHash: string;
     }
   | {
-      type: 'content';
+      type: "content";
       /** Hash of the original (baseline) content at review creation time. */
       originalHash: string;
       /** Hash of the modified (candidate) content at review creation time. */

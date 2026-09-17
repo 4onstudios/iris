@@ -1,14 +1,14 @@
-import { randomUUID } from 'node:crypto';
-import { structuredPatch } from 'diff';
-import { hash, hashId, parseHunk } from './diff-parser';
+import { randomUUID } from "node:crypto";
+import { structuredPatch } from "diff";
+import { hash, hashId, parseHunk } from "./diff-parser";
 import {
   approveAllFiles,
   refreshReview,
   rejectAllFiles,
   setFileDecision,
   setHunkDecision,
-} from './review-decisions';
-import type { GitReview, ReviewFile, ReviewHunk, ReviewLine } from './types';
+} from "./review-decisions";
+import type { GitReview, ReviewFile, ReviewHunk, ReviewLine } from "./types";
 
 export interface ContentReviewOptions {
   /** Number of context lines around each change. Defaults to 3, matching `git diff`. */
@@ -30,9 +30,9 @@ export interface ResolvedContent {
 }
 
 export function detectEol(text: string): string {
-  if (text.includes('\r\n')) return '\r\n';
-  if (text.includes('\r')) return '\r';
-  return '\n';
+  if (text.includes("\r\n")) return "\r\n";
+  if (text.includes("\r")) return "\r";
+  return "\n";
 }
 
 export function hasTrailingNewline(text: string): boolean {
@@ -44,19 +44,31 @@ export function splitLines(text: string): string[] {
   // When text ends with a newline, split() produces a trailing empty string.
   // Strip it so joinLines + hasTrailingNewline doesn't double-add the EOL.
   const lines = text.split(/\r\n|\r|\n/);
-  if (lines.length > 0 && lines[lines.length - 1] === '' && hasTrailingNewline(text)) {
+  if (
+    lines.length > 0 &&
+    lines[lines.length - 1] === "" &&
+    hasTrailingNewline(text)
+  ) {
     lines.pop();
   }
   return lines;
 }
 
-export function joinLines(lines: string[], eol: string, trailingNewline: boolean): string {
-  if (lines.length === 0) return '';
+export function joinLines(
+  lines: string[],
+  eol: string,
+  trailingNewline: boolean,
+): string {
+  if (lines.length === 0) return "";
   const joined = lines.join(eol);
   return trailingNewline ? `${joined}${eol}` : joined;
 }
 
-export function getLineSlice(text: string, startLine: number, lineCount: number): string[] {
+export function getLineSlice(
+  text: string,
+  startLine: number,
+  lineCount: number,
+): string[] {
   if (lineCount <= 0) return [];
   const lines = splitLines(text);
   const startIndex = Math.max(0, startLine - 1);
@@ -80,7 +92,7 @@ export function replaceLineRange(
   const safeDeleteCount = Math.max(0, lineCount);
   // For an empty target (e.g. accepting into a new file) fall back to the
   // source side's EOL so CRLF content round-trips.
-  const eol = text.length > 0 ? detectEol(text) : sourceEol ?? '\n';
+  const eol = text.length > 0 ? detectEol(text) : (sourceEol ?? "\n");
 
   // When the replaced range reaches the end of the file, the trailing-newline
   // state must come from the source side of the diff — otherwise a hunk that
@@ -101,12 +113,12 @@ export function replaceLineRange(
  * decision into content without disturbing the rest of the file.
  */
 function buildRangeMetadata(hunk: ReviewHunk): ContentHunkRange {
-  const relevantLines = hunk.lines.filter((line) => line.type !== 'meta');
+  const relevantLines = hunk.lines.filter((line) => line.type !== "meta");
 
   let leadingContext = 0;
   while (
     leadingContext < relevantLines.length &&
-    relevantLines[leadingContext].type === 'context'
+    relevantLines[leadingContext].type === "context"
   ) {
     leadingContext += 1;
   }
@@ -114,18 +126,28 @@ function buildRangeMetadata(hunk: ReviewHunk): ContentHunkRange {
   let trailingContext = 0;
   while (
     trailingContext < relevantLines.length - leadingContext &&
-    relevantLines[relevantLines.length - 1 - trailingContext].type === 'context'
+    relevantLines[relevantLines.length - 1 - trailingContext].type === "context"
   ) {
     trailingContext += 1;
   }
 
   const leadingSlice = relevantLines.slice(0, leadingContext);
-  const trailingSlice = relevantLines.slice(relevantLines.length - trailingContext);
+  const trailingSlice = relevantLines.slice(
+    relevantLines.length - trailingContext,
+  );
 
-  const leadingOriginalContext = leadingSlice.filter((line) => line.type !== 'add').length;
-  const leadingModifiedContext = leadingSlice.filter((line) => line.type !== 'delete').length;
-  const trailingOriginalContext = trailingSlice.filter((line) => line.type !== 'add').length;
-  const trailingModifiedContext = trailingSlice.filter((line) => line.type !== 'delete').length;
+  const leadingOriginalContext = leadingSlice.filter(
+    (line) => line.type !== "add",
+  ).length;
+  const leadingModifiedContext = leadingSlice.filter(
+    (line) => line.type !== "delete",
+  ).length;
+  const trailingOriginalContext = trailingSlice.filter(
+    (line) => line.type !== "add",
+  ).length;
+  const trailingModifiedContext = trailingSlice.filter(
+    (line) => line.type !== "delete",
+  ).length;
 
   const originalRangeStart = hunk.oldStart + leadingOriginalContext;
   const modifiedRangeStart = hunk.newStart + leadingModifiedContext;
@@ -138,15 +160,20 @@ function buildRangeMetadata(hunk: ReviewHunk): ContentHunkRange {
     (hunk.newLines || 0) - leadingModifiedContext - trailingModifiedContext,
   );
 
-  return { originalRangeStart, originalRangeLines, modifiedRangeStart, modifiedRangeLines };
+  return {
+    originalRangeStart,
+    originalRangeLines,
+    modifiedRangeStart,
+    modifiedRangeLines,
+  };
 }
 
 /** Reconstruct the raw `+`/`-`/` `/`\` prefixed unified-diff lines for a hunk. */
 function toRawLines(lines: ReviewLine[]): string[] {
   return lines.map((line) => {
-    if (line.type === 'add') return `+${line.content}`;
-    if (line.type === 'delete') return `-${line.content}`;
-    if (line.type === 'meta') return line.content;
+    if (line.type === "add") return `+${line.content}`;
+    if (line.type === "delete") return `-${line.content}`;
+    if (line.type === "meta") return line.content;
     return ` ${line.content}`;
   });
 }
@@ -163,8 +190,8 @@ function toRawLines(lines: ReviewLine[]): string[] {
 export class ContentApprovalFlow {
   static createReview(
     filePath: string,
-    originalContent = '',
-    modifiedContent = '',
+    originalContent = "",
+    modifiedContent = "",
     options: ContentReviewOptions = {},
   ): GitReview {
     const patch = structuredPatch(
@@ -172,14 +199,26 @@ export class ContentApprovalFlow {
       filePath,
       originalContent,
       modifiedContent,
-      '',
-      '',
+      "",
+      "",
       { context: options.context ?? 3 },
-    ) as { hunks?: Array<{ oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] }> };
+    ) as {
+      hunks?: Array<{
+        oldStart: number;
+        oldLines: number;
+        newStart: number;
+        newLines: number;
+        lines: string[];
+      }>;
+    };
 
     const hunks: ReviewHunk[] = (patch.hunks ?? []).map((hunk) => {
       const header = `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`;
-      const { rawPatch: _rawPatch, ...parsed } = parseHunk([header, ...hunk.lines], filePath, filePath);
+      const { rawPatch: _rawPatch, ...parsed } = parseHunk(
+        [header, ...hunk.lines],
+        filePath,
+        filePath,
+      );
       return parsed;
     });
 
@@ -195,8 +234,8 @@ export class ContentApprovalFlow {
             additions,
             deletions,
             binary: false,
-            approvalMode: 'hunk',
-            decision: 'pending',
+            approvalMode: "hunk",
+            decision: "pending",
             hunks,
           },
         ]
@@ -204,16 +243,16 @@ export class ContentApprovalFlow {
 
     const review: GitReview = {
       id: randomUUID(),
-      baseRef: 'content:original',
+      baseRef: "content:original",
       baseSha: hash(originalContent),
       source: {
-        type: 'content',
+        type: "content",
         originalHash: hash(originalContent),
         modifiedHash: hash(modifiedContent),
       },
-      scope: { type: 'files', files: [filePath] },
+      scope: { type: "files", files: [filePath] },
       createdAt: new Date().toISOString(),
-      status: 'pending',
+      status: "pending",
       files,
     };
 
@@ -222,27 +261,27 @@ export class ContentApprovalFlow {
   }
 
   static approveHunk(review: GitReview, hunkId: string): GitReview {
-    return setHunkDecision(review, hunkId, 'approved');
+    return setHunkDecision(review, hunkId, "approved");
   }
 
   static rejectHunk(review: GitReview, hunkId: string): GitReview {
-    return setHunkDecision(review, hunkId, 'rejected');
+    return setHunkDecision(review, hunkId, "rejected");
   }
 
   static resetHunk(review: GitReview, hunkId: string): GitReview {
-    return setHunkDecision(review, hunkId, 'pending');
+    return setHunkDecision(review, hunkId, "pending");
   }
 
   static approveFile(review: GitReview, fileId: string): GitReview {
-    return setFileDecision(review, fileId, 'approved');
+    return setFileDecision(review, fileId, "approved");
   }
 
   static rejectFile(review: GitReview, fileId: string): GitReview {
-    return setFileDecision(review, fileId, 'rejected');
+    return setFileDecision(review, fileId, "rejected");
   }
 
   static resetFile(review: GitReview, fileId: string): GitReview {
-    return setFileDecision(review, fileId, 'pending');
+    return setFileDecision(review, fileId, "pending");
   }
 
   static approveAll(review: GitReview): GitReview {
@@ -260,7 +299,7 @@ export class ContentApprovalFlow {
 
   /** Render a hunk back into raw unified-diff text (used to rebuild a displayable patch). */
   static renderHunkPatch(hunk: ReviewHunk): string {
-    return [hunk.header, ...toRawLines(hunk.lines)].join('\n');
+    return [hunk.header, ...toRawLines(hunk.lines)].join("\n");
   }
 
   /**
@@ -281,9 +320,9 @@ export class ContentApprovalFlow {
     originalContent: string,
     modifiedContent: string,
     range: ContentHunkRange,
-    action: 'accept' | 'reject',
+    action: "accept" | "reject",
   ): ResolvedContent {
-    if (action === 'accept') {
+    if (action === "accept") {
       const acceptedLines = getLineSlice(
         modifiedContent,
         range.modifiedRangeStart,

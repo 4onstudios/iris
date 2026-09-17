@@ -1,5 +1,5 @@
-import { GitApprovalFlow } from './git-approval-flow';
-import type { GitReview } from './types';
+import { GitApprovalFlow } from "./git-approval-flow";
+import type { GitReview } from "./types";
 
 /** Minimal shape most IDE/editor integrations can provide. */
 export interface ActiveEditorFile {
@@ -24,17 +24,20 @@ export class GitApprovalEditorAdapter {
   }
 
   /** Review the saved file on disk against a Git base, normally HEAD. */
-  async reviewSavedFile(baseRef = 'HEAD'): Promise<GitReview> {
+  async reviewSavedFile(baseRef = "HEAD"): Promise<GitReview> {
     if (this.file.isDirty) {
       throw new Error(
-        'The editor reports unsaved changes. Save the file first or add a buffer-diff adapter.',
+        "The editor reports unsaved changes. Save the file first or add a buffer-diff adapter.",
       );
     }
     return this.flow.createWorkingTreeReview(baseRef);
   }
 
   /** Review this file between two refs/commits. */
-  async reviewCommits(baseRef: string, candidateRef: string): Promise<GitReview> {
+  async reviewCommits(
+    baseRef: string,
+    candidateRef: string,
+  ): Promise<GitReview> {
     return this.flow.createReview(baseRef, candidateRef);
   }
 }

@@ -6,11 +6,7 @@ import {
   type ReviewLine,
 } from "../diffApprovalFlow/index";
 
-export type DiffSessionHunkLineType =
-  | "context"
-  | "added"
-  | "removed"
-  | "meta";
+export type DiffSessionHunkLineType = "context" | "added" | "removed" | "meta";
 
 export type DiffSessionHunkLine = {
   type: DiffSessionHunkLineType;
@@ -111,7 +107,10 @@ function renderPatch(filePath: string, hunks: ReviewHunk[]): string {
   return output.join("\n");
 }
 
-function createDefaultSegments(content: string, changed = false): DiffSessionLineSegment[] {
+function createDefaultSegments(
+  content: string,
+  changed = false,
+): DiffSessionLineSegment[] {
   return [{ text: content, changed }];
 }
 
@@ -126,7 +125,7 @@ function buildChangedLineSegments(
   const removedSegments: DiffSessionLineSegment[] = [];
   const addedSegments: DiffSessionLineSegment[] = [];
 
-  parts.forEach((part: { value: string; added: any; removed: any; }) => {
+  parts.forEach((part: { value: string; added: any; removed: any }) => {
     const text = part.value || "";
     if (!text) {
       return;
@@ -157,16 +156,22 @@ function buildChangedLineSegments(
 }
 
 function getUnchangedCharacterCount(left: string, right: string): number {
-  return diffWordsWithSpace(left, right).reduce((count: any, part: { added: any; removed: any; value: string | any[]; }) => {
-    if (part.added || part.removed) {
-      return count;
-    }
+  return diffWordsWithSpace(left, right).reduce(
+    (count: any, part: { added: any; removed: any; value: string | any[] }) => {
+      if (part.added || part.removed) {
+        return count;
+      }
 
-    return count + (part.value?.length || 0);
-  }, 0);
+      return count + (part.value?.length || 0);
+    },
+    0,
+  );
 }
 
-function scoreChangedLinePair(removedContent: string, addedContent: string): number {
+function scoreChangedLinePair(
+  removedContent: string,
+  addedContent: string,
+): number {
   if (removedContent === addedContent) {
     return 1;
   }
@@ -197,7 +202,11 @@ function alignChangedBlock(
     Array.from({ length: added.length + 1 }, () => 0),
   );
 
-  for (let removedIndex = removed.length - 1; removedIndex >= 0; removedIndex -= 1) {
+  for (
+    let removedIndex = removed.length - 1;
+    removedIndex >= 0;
+    removedIndex -= 1
+  ) {
     for (let addedIndex = added.length - 1; addedIndex >= 0; addedIndex -= 1) {
       const similarity = scoreChangedLinePair(
         removed[removedIndex].content,
@@ -273,7 +282,9 @@ function alignChangedBlock(
   return aligned;
 }
 
-function finalizeChangedBlock(block: ParsedRawHunkLine[]): DiffSessionHunkLine[] {
+function finalizeChangedBlock(
+  block: ParsedRawHunkLine[],
+): DiffSessionHunkLine[] {
   if (!block.length) {
     return [];
   }
@@ -353,7 +364,10 @@ function buildHunkLines(lines: ReviewLine[]): DiffSessionHunkLine[] {
   return result;
 }
 
-function toDiffSessionHunk(hunk: ReviewHunk, sessionVersion: number): DiffSessionHunk {
+function toDiffSessionHunk(
+  hunk: ReviewHunk,
+  sessionVersion: number,
+): DiffSessionHunk {
   const range: ContentHunkRange = ContentApprovalFlow.getHunkRange(hunk);
 
   return {
@@ -391,12 +405,19 @@ export function createDiffSession(
   options: { version?: number } = {},
 ): DiffSession {
   const sessionVersion = options.version ?? 1;
-  const review = ContentApprovalFlow.createReview(filePath, originalContent, modifiedContent, {
-    context: 3,
-  });
+  const review = ContentApprovalFlow.createReview(
+    filePath,
+    originalContent,
+    modifiedContent,
+    {
+      context: 3,
+    },
+  );
   const reviewHunks = review.files[0]?.hunks ?? [];
 
-  const hunks = reviewHunks.map((hunk) => toDiffSessionHunk(hunk, sessionVersion));
+  const hunks = reviewHunks.map((hunk) =>
+    toDiffSessionHunk(hunk, sessionVersion),
+  );
 
   return {
     filePath,
@@ -460,10 +481,14 @@ export function getNextActiveDiffHunkId(
   }
 
   const resolvedAnchor =
-    resolvedHunk.modifiedRangeStart || resolvedHunk.newStart || resolvedHunk.oldStart;
+    resolvedHunk.modifiedRangeStart ||
+    resolvedHunk.newStart ||
+    resolvedHunk.oldStart;
 
   const nextHunk = nextSession.hunks.find(
-    (hunk) => (hunk.modifiedRangeStart || hunk.newStart || hunk.oldStart) > resolvedAnchor,
+    (hunk) =>
+      (hunk.modifiedRangeStart || hunk.newStart || hunk.oldStart) >
+      resolvedAnchor,
   );
 
   if (nextHunk) {

@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import type { ReviewHunk, ReviewLine } from './types';
+import { createHash } from "node:crypto";
+import type { ReviewHunk, ReviewLine } from "./types";
 
 /** A parsed hunk plus the raw unified-diff text it was derived from. */
 export interface ParsedHunk extends ReviewHunk {
@@ -8,7 +8,7 @@ export interface ParsedHunk extends ReviewHunk {
 
 /** SHA-256 hex digest of a string. Shared by every flow that needs stable, content-derived IDs. */
 export function hash(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
+  return createHash("sha256").update(value).digest("hex");
 }
 
 /** Shortened, still-practically-unique identifier derived from {@link hash}. */
@@ -47,25 +47,47 @@ export function parseHunk(
 
   for (let i = 1; i < lines.length; i++) {
     const raw = lines[i];
-    if (raw.startsWith('\\')) {
-      reviewLines.push({ type: 'meta', oldLine: null, newLine: null, content: raw });
-    } else if (raw.startsWith('+')) {
+    if (raw.startsWith("\\")) {
+      reviewLines.push({
+        type: "meta",
+        oldLine: null,
+        newLine: null,
+        content: raw,
+      });
+    } else if (raw.startsWith("+")) {
       additions++;
-      reviewLines.push({ type: 'add', oldLine: null, newLine, content: raw.slice(1) });
+      reviewLines.push({
+        type: "add",
+        oldLine: null,
+        newLine,
+        content: raw.slice(1),
+      });
       newLine++;
-    } else if (raw.startsWith('-')) {
+    } else if (raw.startsWith("-")) {
       deletions++;
-      reviewLines.push({ type: 'delete', oldLine, newLine: null, content: raw.slice(1) });
+      reviewLines.push({
+        type: "delete",
+        oldLine,
+        newLine: null,
+        content: raw.slice(1),
+      });
       oldLine++;
-    } else if (raw.startsWith(' ')) {
-      reviewLines.push({ type: 'context', oldLine, newLine, content: raw.slice(1) });
+    } else if (raw.startsWith(" ")) {
+      reviewLines.push({
+        type: "context",
+        oldLine,
+        newLine,
+        content: raw.slice(1),
+      });
       oldLine++;
       newLine++;
     }
   }
 
-  const rawPatch = lines.join('\n');
-  const id = hashId([oldPath ?? '', newPath ?? '', header, rawPatch].join('\0'));
+  const rawPatch = lines.join("\n");
+  const id = hashId(
+    [oldPath ?? "", newPath ?? "", header, rawPatch].join("\0"),
+  );
   return {
     id,
     header,
@@ -75,7 +97,7 @@ export function parseHunk(
     newLines,
     additions,
     deletions,
-    decision: 'pending',
+    decision: "pending",
     lines: reviewLines,
     rawPatch,
   };

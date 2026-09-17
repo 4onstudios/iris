@@ -1,28 +1,26 @@
-import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { simpleGit, type SimpleGit } from 'simple-git';
-import { hash, hashId, parseHunk, type ParsedHunk } from './diff-parser';
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { simpleGit, type SimpleGit } from "simple-git";
+import { hash, hashId, parseHunk, type ParsedHunk } from "./diff-parser";
 import {
   approveAllFiles,
   getApprovalStats,
   refreshReview,
   rejectAllFiles,
   setFileDecision,
-  setFileDecisionInternal,
   setHunkDecision,
-} from './review-decisions';
+} from "./review-decisions";
 import type {
   ApprovalMode,
   FinalizeOptions,
   FinalizeResult,
   GitReview,
   GitScope,
-  ReviewDecision,
   ReviewFile,
-} from './types';
+} from "./types";
 
 interface ParsedFile extends ReviewFile {
   rawHeader: string;
@@ -49,10 +47,12 @@ export class GitApprovalFlow {
   ) {}
 
   /** Review an entire repository. */
-  static async fromRepository(repositoryPath: string): Promise<GitApprovalFlow> {
+  static async fromRepository(
+    repositoryPath: string,
+  ): Promise<GitApprovalFlow> {
     const start = resolve(repositoryPath);
     const root = await this.discoverRepository(start);
-    return this.create(root, { type: 'repository' });
+    return this.create(root, { type: "repository" });
   }
 
   /** Review a single file; the repository root is discovered automatically. */
@@ -63,7 +63,7 @@ export class GitApprovalFlow {
   /** Review a set of files. All files must belong to the same Git repository. */
   static async fromFiles(filePaths: string[]): Promise<GitApprovalFlow> {
     if (filePaths.length === 0) {
-      throw new Error('At least one file is required.');
+      throw new Error("At least one file is required.");
     }
 
     const absoluteFiles = filePaths.map((file) => resolve(file));
@@ -73,17 +73,17 @@ export class GitApprovalFlow {
     const relativeFiles = absoluteFiles.map((file) => {
       const relativePath = relative(root, file);
       if (
-        relativePath === '..' ||
+        relativePath === ".." ||
         relativePath.startsWith(`..${sep}`) ||
         isAbsolute(relativePath)
       ) {
         throw new Error(`File is outside Git repository: ${file}`);
       }
-      return relativePath.replaceAll('\\', '/');
+      return relativePath.replaceAll("\\", "/");
     });
 
     return this.create(root, {
-      type: 'files',
+      type: "files",
       files: [...new Set(relativeFiles)],
     });
   }
@@ -99,9 +99,11 @@ export class GitApprovalFlow {
   private static async discoverRepository(startPath: string): Promise<string> {
     const git = simpleGit({ baseDir: startPath, trimmed: true });
     try {
-      return (await git.raw(['rev-parse', '--show-toplevel'])).trim();
+      return (await git.raw(["rev-parse", "--show-toplevel"])).trim();
     } catch (error) {
-      throw new Error(`No Git repository found from: ${startPath}`, { cause: error });
+      throw new Error(`No Git repository found from: ${startPath}`, {
+        cause: error,
+      });
     }
   }
 
@@ -120,7 +122,10 @@ export class GitApprovalFlow {
   }
 
   /** Compare two immutable commits/refs. */
-  async createReview(baseRef: string, candidateRef: string): Promise<GitReview> {
+  async createReview(
+    baseRef: string,
+    candidateRef: string,
+  ): Promise<GitReview> {
     const baseSha = await this.resolveCommit(baseRef);
     const candidateSha = await this.resolveCommit(candidateRef);
     const parsed = await this.createCommitParsedReview(baseSha, candidateSha);
@@ -130,13 +135,13 @@ export class GitApprovalFlow {
       baseRef,
       baseSha,
       source: {
-        type: 'commit',
+        type: "commit",
         candidateRef,
         candidateSha,
       },
       scope: this.getScope(),
       createdAt: new Date().toISOString(),
-      status: 'pending',
+      status: "pending",
       files: parsed.files.map((file) => this.toPublicFile(file)),
     };
 
@@ -149,7 +154,7 @@ export class GitApprovalFlow {
    * This includes tracked staged + unstaged changes. Untracked files are not
    * included by `git diff <base>` and should be saved/added or handled separately.
    */
-  async createWorkingTreeReview(baseRef = 'HEAD'): Promise<GitReview> {
+  async createWorkingTreeReview(baseRef = "HEAD"): Promise<GitReview> {
     const baseSha = await this.resolveCommit(baseRef);
     const parsed = await this.createWorkingTreeParsedReview(baseSha);
 
@@ -158,12 +163,12 @@ export class GitApprovalFlow {
       baseRef,
       baseSha,
       source: {
-        type: 'working-tree',
+        type: "working-tree",
         snapshotHash: hash(parsed.rawDiff),
       },
       scope: this.getScope(),
       createdAt: new Date().toISOString(),
-      status: 'pending',
+      status: "pending",
       files: parsed.files.map((file) => this.toPublicFile(file)),
     };
 
@@ -173,32 +178,32 @@ export class GitApprovalFlow {
 
   approveHunk(review: GitReview, hunkId: string): GitReview {
     this.assertScopeMatches(review);
-    return setHunkDecision(review, hunkId, 'approved');
+    return setHunkDecision(review, hunkId, "approved");
   }
 
   rejectHunk(review: GitReview, hunkId: string): GitReview {
     this.assertScopeMatches(review);
-    return setHunkDecision(review, hunkId, 'rejected');
+    return setHunkDecision(review, hunkId, "rejected");
   }
 
   resetHunk(review: GitReview, hunkId: string): GitReview {
     this.assertScopeMatches(review);
-    return setHunkDecision(review, hunkId, 'pending');
+    return setHunkDecision(review, hunkId, "pending");
   }
 
   approveFile(review: GitReview, fileId: string): GitReview {
     this.assertScopeMatches(review);
-    return setFileDecision(review, fileId, 'approved');
+    return setFileDecision(review, fileId, "approved");
   }
 
   rejectFile(review: GitReview, fileId: string): GitReview {
     this.assertScopeMatches(review);
-    return setFileDecision(review, fileId, 'rejected');
+    return setFileDecision(review, fileId, "rejected");
   }
 
   resetFile(review: GitReview, fileId: string): GitReview {
     this.assertScopeMatches(review);
-    return setFileDecision(review, fileId, 'pending');
+    return setFileDecision(review, fileId, "pending");
   }
 
   approveAll(review: GitReview): GitReview {
@@ -226,11 +231,16 @@ export class GitApprovalFlow {
    * Create an approved branch from baseSha, apply only accepted changes, and commit.
    * The caller's current checkout is never switched because a temporary worktree is used.
    */
-  async finalize(review: GitReview, options: FinalizeOptions = {}): Promise<FinalizeResult> {
+  async finalize(
+    review: GitReview,
+    options: FinalizeOptions = {},
+  ): Promise<FinalizeResult> {
     this.assertScopeMatches(review);
     const status = refreshReview(review);
-    if (status === 'pending') {
-      throw new Error('Review cannot be finalized while decisions are pending.');
+    if (status === "pending") {
+      throw new Error(
+        "Review cannot be finalized while decisions are pending.",
+      );
     }
 
     const canonical = await this.getCanonicalReviewForFinalize(review);
@@ -247,13 +257,14 @@ export class GitApprovalFlow {
         commit: null,
         approvedFiles: 0,
         approvedHunks: 0,
-        patch: '',
+        patch: "",
       };
     }
 
     const branchName = options.branchName ?? `review/${review.id}-approved`;
     const commitMessage =
-      options.commitMessage ?? `Apply approved changes from review ${review.id}`;
+      options.commitMessage ??
+      `Apply approved changes from review ${review.id}`;
 
     await this.validateBranchName(branchName);
     const commit = await this.applyInTemporaryWorktree({
@@ -274,19 +285,26 @@ export class GitApprovalFlow {
     };
   }
 
-  private async getCanonicalReviewForFinalize(review: GitReview): Promise<ParsedReview> {
-    if (review.source.type === 'commit') {
-      return this.createCommitParsedReview(review.baseSha, review.source.candidateSha);
+  private async getCanonicalReviewForFinalize(
+    review: GitReview,
+  ): Promise<ParsedReview> {
+    if (review.source.type === "commit") {
+      return this.createCommitParsedReview(
+        review.baseSha,
+        review.source.candidateSha,
+      );
     }
-    if (review.source.type !== 'working-tree') {
-      throw new Error(`GitApprovalFlow cannot finalize a "${review.source.type}" review.`);
+    if (review.source.type !== "working-tree") {
+      throw new Error(
+        `GitApprovalFlow cannot finalize a "${review.source.type}" review.`,
+      );
     }
 
     const current = await this.createWorkingTreeParsedReview(review.baseSha);
     const currentHash = hash(current.rawDiff);
     if (currentHash !== review.source.snapshotHash) {
       throw new Error(
-        'Working tree changed after this review was created. Create a new review before finalizing.',
+        "Working tree changed after this review was created. Create a new review before finalizing.",
       );
     }
     return current;
@@ -297,45 +315,47 @@ export class GitApprovalFlow {
     candidateSha: string,
   ): Promise<ParsedReview> {
     const rawDiff = await this.git.raw([
-      '-c',
-      'core.quotePath=false',
-      'diff',
-      '--full-index',
-      '--binary',
-      '--find-renames',
-      '--find-copies',
-      '--no-color',
-      '--no-ext-diff',
-      '--unified=3',
+      "-c",
+      "core.quotePath=false",
+      "diff",
+      "--full-index",
+      "--binary",
+      "--find-renames",
+      "--find-copies",
+      "--no-color",
+      "--no-ext-diff",
+      "--unified=3",
       baseSha,
       candidateSha,
-      '--',
+      "--",
       ...this.getScopePathspecs(),
     ]);
     return { rawDiff, files: this.parseDiff(rawDiff) };
   }
 
-  private async createWorkingTreeParsedReview(baseSha: string): Promise<ParsedReview> {
+  private async createWorkingTreeParsedReview(
+    baseSha: string,
+  ): Promise<ParsedReview> {
     const rawDiff = await this.git.raw([
-      '-c',
-      'core.quotePath=false',
-      'diff',
-      '--full-index',
-      '--binary',
-      '--find-renames',
-      '--find-copies',
-      '--no-color',
-      '--no-ext-diff',
-      '--unified=3',
+      "-c",
+      "core.quotePath=false",
+      "diff",
+      "--full-index",
+      "--binary",
+      "--find-renames",
+      "--find-copies",
+      "--no-color",
+      "--no-ext-diff",
+      "--unified=3",
       baseSha,
-      '--',
+      "--",
       ...this.getScopePathspecs(),
     ]);
     return { rawDiff, files: this.parseDiff(rawDiff) };
   }
 
   private getScopePathspecs(): string[] {
-    if (this.scope.type === 'repository') return [];
+    if (this.scope.type === "repository") return [];
     // Literal pathspecs prevent ':' and wildcard characters in real filenames
     // from being interpreted as Git pathspec magic.
     return this.scope.files.map((file) => `:(literal)${file}`);
@@ -343,12 +363,12 @@ export class GitApprovalFlow {
 
   private parseDiff(diff: string): ParsedFile[] {
     if (!diff.trim()) return [];
-    const lines = diff.split('\n');
+    const lines = diff.split("\n");
     const sections: string[][] = [];
     let current: string[] | null = null;
 
     for (const line of lines) {
-      if (line.startsWith('diff --git ')) {
+      if (line.startsWith("diff --git ")) {
         if (current) sections.push(current);
         current = [line];
       } else if (current) {
@@ -362,20 +382,25 @@ export class GitApprovalFlow {
   private parseFileSection(lines: string[]): ParsedFile {
     const hunkIndexes: number[] = [];
     lines.forEach((line, index) => {
-      if (/^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/.test(line)) hunkIndexes.push(index);
+      if (/^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/.test(line))
+        hunkIndexes.push(index);
     });
 
     const firstHunk = hunkIndexes[0] ?? lines.length;
     const headerLines = lines.slice(0, firstHunk);
-    const rawHeader = headerLines.join('\n');
-    const rawSection = lines.join('\n');
+    const rawHeader = headerLines.join("\n");
+    const rawSection = lines.join("\n");
     const oldPath = this.extractOldPath(headerLines);
     const newPath = this.extractNewPath(headerLines);
     const binary = lines.some(
-      (line) => line === 'GIT binary patch' || line.startsWith('Binary files '),
+      (line) => line === "GIT binary patch" || line.startsWith("Binary files "),
     );
-    const atomicReason = this.getAtomicReason(headerLines, binary, hunkIndexes.length);
-    const approvalMode: ApprovalMode = atomicReason ? 'file' : 'hunk';
+    const atomicReason = this.getAtomicReason(
+      headerLines,
+      binary,
+      hunkIndexes.length,
+    );
+    const approvalMode: ApprovalMode = atomicReason ? "file" : "hunk";
 
     const hunks: ParsedHunk[] = [];
     for (let i = 0; i < hunkIndexes.length; i++) {
@@ -386,7 +411,9 @@ export class GitApprovalFlow {
 
     const additions = hunks.reduce((sum, hunk) => sum + hunk.additions, 0);
     const deletions = hunks.reduce((sum, hunk) => sum + hunk.deletions, 0);
-    const id = hashId([oldPath ?? '', newPath ?? '', headerLines[0] ?? ''].join('\0'));
+    const id = hashId(
+      [oldPath ?? "", newPath ?? "", headerLines[0] ?? ""].join("\0"),
+    );
 
     return {
       id,
@@ -396,7 +423,7 @@ export class GitApprovalFlow {
       deletions,
       binary,
       approvalMode,
-      decision: 'pending',
+      decision: "pending",
       reason: atomicReason ?? undefined,
       hunks,
       rawHeader,
@@ -409,74 +436,104 @@ export class GitApprovalFlow {
     binary: boolean,
     hunkCount: number,
   ): string | null {
-    if (binary) return 'binary';
-    if (header.some((line) => line.startsWith('rename from ') || line.startsWith('rename to '))) {
-      return 'rename';
+    if (binary) return "binary";
+    if (
+      header.some(
+        (line) =>
+          line.startsWith("rename from ") || line.startsWith("rename to "),
+      )
+    ) {
+      return "rename";
     }
-    if (header.some((line) => line.startsWith('copy from ') || line.startsWith('copy to '))) {
-      return 'copy';
+    if (
+      header.some(
+        (line) => line.startsWith("copy from ") || line.startsWith("copy to "),
+      )
+    ) {
+      return "copy";
     }
-    if (header.some((line) => line.startsWith('new file mode '))) return 'new-file';
-    if (header.some((line) => line.startsWith('deleted file mode '))) return 'deleted-file';
-    if (header.some((line) => line.startsWith('old mode ') || line.startsWith('new mode '))) {
-      return 'mode-change';
+    if (header.some((line) => line.startsWith("new file mode ")))
+      return "new-file";
+    if (header.some((line) => line.startsWith("deleted file mode ")))
+      return "deleted-file";
+    if (
+      header.some(
+        (line) => line.startsWith("old mode ") || line.startsWith("new mode "),
+      )
+    ) {
+      return "mode-change";
     }
-    if (header.some((line) => /\b160000\b/.test(line))) return 'submodule';
-    if (hunkCount === 0) return 'metadata-only';
+    if (header.some((line) => /\b160000\b/.test(line))) return "submodule";
+    if (hunkCount === 0) return "metadata-only";
     return null;
   }
 
-  private buildApprovedPatch(review: GitReview, canonical: ParsedReview): string {
+  private buildApprovedPatch(
+    review: GitReview,
+    canonical: ParsedReview,
+  ): string {
     const sections: string[] = [];
     const submittedFiles = new Map(review.files.map((file) => [file.id, file]));
 
     for (const canonicalFile of canonical.files) {
       const submitted = submittedFiles.get(canonicalFile.id);
-      if (!submitted) throw new Error(`Missing reviewed file ${canonicalFile.id}`);
+      if (!submitted)
+        throw new Error(`Missing reviewed file ${canonicalFile.id}`);
 
-      if (canonicalFile.approvalMode === 'file') {
-        if (submitted.decision === 'approved') {
+      if (canonicalFile.approvalMode === "file") {
+        if (submitted.decision === "approved") {
           sections.push(this.removeTrailingNewlines(canonicalFile.rawSection));
         }
         continue;
       }
 
-      const submittedHunks = new Map(submitted.hunks.map((hunk) => [hunk.id, hunk]));
+      const submittedHunks = new Map(
+        submitted.hunks.map((hunk) => [hunk.id, hunk]),
+      );
       const approvedHunks = canonicalFile.hunks.filter(
-        (canonicalHunk) => submittedHunks.get(canonicalHunk.id)?.decision === 'approved',
+        (canonicalHunk) =>
+          submittedHunks.get(canonicalHunk.id)?.decision === "approved",
       );
       if (approvedHunks.length === 0) continue;
 
       sections.push(
         [
           this.removeTrailingNewlines(canonicalFile.rawHeader),
-          ...approvedHunks.map((hunk) => this.removeTrailingNewlines(hunk.rawPatch)),
-        ].join('\n'),
+          ...approvedHunks.map((hunk) =>
+            this.removeTrailingNewlines(hunk.rawPatch),
+          ),
+        ].join("\n"),
       );
     }
 
-    return sections.length ? `${sections.join('\n')}\n` : '';
+    return sections.length ? `${sections.join("\n")}\n` : "";
   }
 
-  private assertReviewMatchesCanonical(review: GitReview, canonical: ParsedReview): void {
+  private assertReviewMatchesCanonical(
+    review: GitReview,
+    canonical: ParsedReview,
+  ): void {
     if (review.files.length !== canonical.files.length) {
-      throw new Error('Review structure no longer matches canonical Git diff.');
+      throw new Error("Review structure no longer matches canonical Git diff.");
     }
 
     const reviewedFiles = new Map(review.files.map((file) => [file.id, file]));
     for (const canonicalFile of canonical.files) {
       const reviewed = reviewedFiles.get(canonicalFile.id);
-      if (!reviewed) throw new Error(`Canonical file ${canonicalFile.id} is missing.`);
+      if (!reviewed)
+        throw new Error(`Canonical file ${canonicalFile.id} is missing.`);
       if (reviewed.approvalMode !== canonicalFile.approvalMode) {
         throw new Error(`Approval mode mismatch for file ${canonicalFile.id}.`);
       }
-      if (canonicalFile.approvalMode === 'hunk') {
+      if (canonicalFile.approvalMode === "hunk") {
         const reviewedHunks = new Set(reviewed.hunks.map((hunk) => hunk.id));
         if (
           reviewed.hunks.length !== canonicalFile.hunks.length ||
           canonicalFile.hunks.some((hunk) => !reviewedHunks.has(hunk.id))
         ) {
-          throw new Error(`Canonical hunks changed for file ${canonicalFile.id}.`);
+          throw new Error(
+            `Canonical hunks changed for file ${canonicalFile.id}.`,
+          );
         }
       }
     }
@@ -484,7 +541,9 @@ export class GitApprovalFlow {
 
   private assertScopeMatches(review: GitReview): void {
     if (JSON.stringify(review.scope) !== JSON.stringify(this.scope)) {
-      throw new Error('Review scope does not match this GitApprovalFlow instance.');
+      throw new Error(
+        "Review scope does not match this GitApprovalFlow instance.",
+      );
     }
   }
 
@@ -494,17 +553,17 @@ export class GitApprovalFlow {
     patch: string;
     commitMessage: string;
   }): Promise<string> {
-    const tempRoot = await mkdtemp(join(tmpdir(), 'git-approval-'));
-    const worktreePath = join(tempRoot, 'worktree');
-    const patchPath = join(tempRoot, 'approved.patch');
+    const tempRoot = await mkdtemp(join(tmpdir(), "git-approval-"));
+    const worktreePath = join(tempRoot, "worktree");
+    const patchPath = join(tempRoot, "approved.patch");
     let worktreeCreated = false;
 
     try {
-      await writeFile(patchPath, options.patch, 'utf8');
+      await writeFile(patchPath, options.patch, "utf8");
       await this.git.raw([
-        'worktree',
-        'add',
-        '-b',
+        "worktree",
+        "add",
+        "-b",
         options.branchName,
         worktreePath,
         options.baseSha,
@@ -512,18 +571,25 @@ export class GitApprovalFlow {
       worktreeCreated = true;
 
       const worktreeGit = simpleGit({ baseDir: worktreePath, trimmed: false });
-      await worktreeGit.raw(['apply', '--check', '--index', '--binary', patchPath]);
-      await worktreeGit.raw(['apply', '--index', '--binary', patchPath]);
+      await worktreeGit.raw([
+        "apply",
+        "--check",
+        "--index",
+        "--binary",
+        patchPath,
+      ]);
+      await worktreeGit.raw(["apply", "--index", "--binary", patchPath]);
 
-      const staged = await worktreeGit.raw(['diff', '--cached', '--name-only']);
-      if (!staged.trim()) throw new Error('Approved patch produced no staged changes.');
+      const staged = await worktreeGit.raw(["diff", "--cached", "--name-only"]);
+      if (!staged.trim())
+        throw new Error("Approved patch produced no staged changes.");
 
       await worktreeGit.commit(options.commitMessage);
-      return (await worktreeGit.raw(['rev-parse', 'HEAD'])).trim();
+      return (await worktreeGit.raw(["rev-parse", "HEAD"])).trim();
     } finally {
       if (worktreeCreated) {
         await this.git
-          .raw(['worktree', 'remove', '--force', worktreePath])
+          .raw(["worktree", "remove", "--force", worktreePath])
           .catch(() => undefined);
       }
       await rm(tempRoot, { recursive: true, force: true });
@@ -531,63 +597,76 @@ export class GitApprovalFlow {
   }
 
   private async resolveCommit(ref: string): Promise<string> {
-    if (!ref || ref.startsWith('-')) throw new Error(`Invalid Git ref: "${ref}"`);
-    return (await this.git.raw(['rev-parse', '--verify', `${ref}^{commit}`])).trim();
+    if (!ref || ref.startsWith("-"))
+      throw new Error(`Invalid Git ref: "${ref}"`);
+    return (
+      await this.git.raw(["rev-parse", "--verify", `${ref}^{commit}`])
+    ).trim();
   }
 
   private async validateBranchName(branch: string): Promise<void> {
-    await this.git.raw(['check-ref-format', '--branch', branch]);
+    await this.git.raw(["check-ref-format", "--branch", branch]);
   }
 
   private extractOldPath(header: string[]): string | null {
-    const line = header.find((item) => item.startsWith('--- '));
-    if (line) return this.parsePatchPath(line.slice(4), 'a/');
-    const rename = header.find((item) => item.startsWith('rename from '));
-    if (rename) return this.decodeGitPath(rename.slice('rename from '.length));
+    const line = header.find((item) => item.startsWith("--- "));
+    if (line) return this.parsePatchPath(line.slice(4), "a/");
+    const rename = header.find((item) => item.startsWith("rename from "));
+    if (rename) return this.decodeGitPath(rename.slice("rename from ".length));
     return this.extractDiffGitPath(header[0], 0);
   }
 
   private extractNewPath(header: string[]): string | null {
-    const line = header.find((item) => item.startsWith('+++ '));
-    if (line) return this.parsePatchPath(line.slice(4), 'b/');
-    const rename = header.find((item) => item.startsWith('rename to '));
-    if (rename) return this.decodeGitPath(rename.slice('rename to '.length));
+    const line = header.find((item) => item.startsWith("+++ "));
+    if (line) return this.parsePatchPath(line.slice(4), "b/");
+    const rename = header.find((item) => item.startsWith("rename to "));
+    if (rename) return this.decodeGitPath(rename.slice("rename to ".length));
     return this.extractDiffGitPath(header[0], 1);
   }
 
   private parsePatchPath(raw: string, prefix: string): string | null {
-    if (raw === '/dev/null') return null;
+    if (raw === "/dev/null") return null;
     const decoded = this.decodeGitPath(raw);
     return decoded.startsWith(prefix) ? decoded.slice(prefix.length) : decoded;
   }
 
-  private extractDiffGitPath(line: string | undefined, index: 0 | 1): string | null {
+  private extractDiffGitPath(
+    line: string | undefined,
+    index: 0 | 1,
+  ): string | null {
     if (!line) return null;
-    const match = /^diff --git ("(?:\\.|[^"])*"|\S+) ("(?:\\.|[^"])*"|\S+)$/.exec(line);
+    const match =
+      /^diff --git ("(?:\\.|[^"])*"|\S+) ("(?:\\.|[^"])*"|\S+)$/.exec(line);
     if (!match) return null;
     const decoded = this.decodeGitPath(match[index + 1]);
-    return decoded.startsWith('a/') || decoded.startsWith('b/') ? decoded.slice(2) : decoded;
+    return decoded.startsWith("a/") || decoded.startsWith("b/")
+      ? decoded.slice(2)
+      : decoded;
   }
 
   private decodeGitPath(value: string): string {
     if (!value.startsWith('"')) return value;
     const inner = value.slice(1, -1);
-    return inner.replace(/\\([0-7]{1,3}|[abtnvfr\\"'])/g, (_, escape: string) => {
-      if (/^[0-7]{1,3}$/.test(escape)) return String.fromCharCode(parseInt(escape, 8));
-      const replacements: Record<string, string> = {
-        a: '\x07',
-        b: '\b',
-        t: '\t',
-        n: '\n',
-        v: '\v',
-        f: '\f',
-        r: '\r',
-        '\\': '\\',
-        '"': '"',
-        "'": "'",
-      };
-      return replacements[escape] ?? escape;
-    });
+    return inner.replace(
+      /\\([0-7]{1,3}|[abtnvfr\\"'])/g,
+      (_, escape: string) => {
+        if (/^[0-7]{1,3}$/.test(escape))
+          return String.fromCharCode(parseInt(escape, 8));
+        const replacements: Record<string, string> = {
+          a: "\x07",
+          b: "\b",
+          t: "\t",
+          n: "\n",
+          v: "\v",
+          f: "\f",
+          r: "\r",
+          "\\": "\\",
+          '"': '"',
+          "'": "'",
+        };
+        return replacements[escape] ?? escape;
+      },
+    );
   }
 
   private toPublicFile(file: ParsedFile): ReviewFile {
@@ -606,6 +685,6 @@ export class GitApprovalFlow {
   }
 
   private removeTrailingNewlines(value: string): string {
-    return value.replace(/\n+$/, '');
+    return value.replace(/\n+$/, "");
   }
 }

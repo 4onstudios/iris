@@ -26,20 +26,6 @@ function tryFileVariants(basePath, extensions) {
     }
   }
 
-  // ESM-style TS sources sometimes import with an explicit ".js"/".mjs"/".cjs"
-  // extension that actually refers to a sibling ".ts"/".tsx" source file (the
-  // extension is only correct once compiled). If basePath itself doesn't
-  // exist, retry after stripping a trailing JS-family extension so those
-  // imports still resolve under Jest/babel-jest.
-  const jsLikeExtensionMatch = /\.(m|c)?js$/.exec(basePath);
-  if (jsLikeExtensionMatch) {
-    const strippedPath = basePath.slice(0, -jsLikeExtensionMatch[0].length);
-    const resolved = tryFileVariants(strippedPath, extensions);
-    if (resolved) {
-      return resolved;
-    }
-  }
-
   return null;
 }
 
