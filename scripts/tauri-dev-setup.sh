@@ -14,7 +14,16 @@ required_major=22
 
 resolve_node_dir() {
   local dir
+  # Prefer a portable (statically-linked) Node over whatever's already on
+  # PATH or Homebrew's install. Homebrew's Node is dynamically linked
+  # against versioned shared libs (e.g. @rpath/libnode.*), which crashes
+  # with a dyld error once copied into src-tauri/binaries/ as the Tauri
+  # sidecar (see scripts/setup-sidecar.mjs's portability check). Checking
+  # these known-portable locations first avoids that failure without
+  # requiring the caller's shell to be preconfigured.
   for dir in \
+    "$HOME/.local/node-v22.13.0-darwin-arm64/bin" \
+    "$HOME/.local/node-v22.13.0-darwin-x64/bin" \
     "$(command -v node >/dev/null 2>&1 && dirname "$(command -v node)" || true)" \
     /opt/homebrew/bin \
     /opt/homebrew/opt/node/bin \
