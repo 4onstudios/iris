@@ -4163,7 +4163,7 @@ const ChatBot = ({
                           <span className="chatbot-session-list-title">
                             {session.title}
                           </span>
-                          <span className="chatbot-session-list-meta" aria-hidden="true">
+                          <span className="chatbot-session-list-meta">
                             {isActiveSession && composerSessionActive ? (
                               <span className="chatbot-session-list-badge chatbot-session-list-badge--active">
                                 <CliDotsSpinner
@@ -4172,16 +4172,22 @@ const ChatBot = ({
                                 />
                               </span>
                             ) : isActiveSession ? (
-                              <span className="chatbot-session-list-badge chatbot-session-list-badge--active">
+                              <span
+                                className="chatbot-session-list-badge chatbot-session-list-badge--active"
+                                aria-hidden="true"
+                              >
                                 Active
                               </span>
                             ) : null}
                             {isNewSession ? (
-                              <span className="chatbot-session-list-badge chatbot-session-list-badge--new">
+                              <span
+                                className="chatbot-session-list-badge chatbot-session-list-badge--new"
+                                aria-hidden="true"
+                              >
                                 New
                               </span>
                             ) : (
-                              <span className="chatbot-session-list-count">
+                              <span className="chatbot-session-list-count" aria-hidden="true">
                                 {session.messageCount} msg{session.messageCount === 1 ? "" : "s"}
                               </span>
                             )}
