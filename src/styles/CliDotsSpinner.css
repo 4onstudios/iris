@@ -1,0 +1,11 @@
+.cli-dots-spinner {
+    display: inline-block;
+    min-width: 1.1ch;
+    font-family: var(--app-chat-terminal-font-family, monospace);
+    font-variant-numeric: tabular-nums;
+    font-style: normal;
+    line-height: 1;
+    text-align: center;
+    color: var(--color-primary);
+    user-select: none;
+}

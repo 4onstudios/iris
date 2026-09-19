@@ -235,6 +235,10 @@
     color: color-mix(in srgb, var(--color-accent, #0078d4) 82%, var(--color-text-primary) 18%);
     background: color-mix(in srgb, var(--color-accent, #0078d4) 16%, transparent);
 }
+.chatbot-session-list-badge-dot {
+    color: inherit;
+    font-size: 11px;
+}
 .chatbot-session-list-badge--new {
     border-color: color-mix(in srgb, var(--color-success, #16a34a) 58%, var(--color-border) 42%);
     color: color-mix(in srgb, var(--color-success, #16a34a) 88%, var(--color-text-primary) 12%);
@@ -1028,6 +1032,10 @@
     font-weight: 600;
     line-height: 1;
     width: fit-content;
+}
+
+.chatbot-streaming-bar-dot {
+    color: var(--color-primary);
 }
 
 .chatbot-streaming-bar-label {
