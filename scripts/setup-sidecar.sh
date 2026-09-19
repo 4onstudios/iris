@@ -58,6 +58,40 @@ rm -f "$DEST"
 cp "$NODE_PATH" "$DEST"
 chmod +x "$DEST"
 
+# Verify the copied binary is portable (statically linked), not a Homebrew/
+# package-manager build that depends on shared libs living outside this
+# binary's directory (e.g. @rpath/libnode.<abi>.dylib on macOS). Such builds
+# crash with a dyld/dlopen error once copied elsewhere, since Tauri bundles
+# and runs this binary standalone.
+case "$OS" in
+  Darwin)
+    if otool -L "$DEST" | tail -n +2 | grep -qE '@rpath/libnode|/opt/homebrew/|/usr/local/(Cellar|opt)/'; then
+      echo ""
+      echo "Error: '$NODE_PATH' is a Homebrew (or similarly shared-lib-linked) Node build."
+      echo "It depends on shared libraries outside the sidecar binary and will crash"
+      echo "with a 'Library not loaded' dyld error once bundled by Tauri."
+      echo ""
+      echo "Install a portable, statically-linked Node.js from nodejs.org instead"
+      echo "(e.g. via nvm, or downloading the official binary to ~/.local), put it"
+      echo "first on PATH, and re-run this script."
+      rm -f "$DEST"
+      exit 1
+    fi
+    ;;
+  Linux)
+    if ldd "$DEST" 2>/dev/null | grep -qE 'libnode\.|not found'; then
+      echo ""
+      echo "Error: '$NODE_PATH' depends on a shared libnode or has unresolved shared"
+      echo "libraries. It will fail once bundled standalone by Tauri."
+      echo ""
+      echo "Install a portable, statically-linked Node.js from nodejs.org instead,"
+      echo "put it first on PATH, and re-run this script."
+      rm -f "$DEST"
+      exit 1
+    fi
+    ;;
+esac
+
 echo ""
 echo "Sidecar ready: $DEST"
 echo "Target triple: $TRIPLE"
