@@ -32,10 +32,10 @@ export default function CliDotsSpinner({ className, label }: CliDotsSpinnerProps
       className={`cli-dots-spinner${className ? ` ${className}` : ""}`}
       role={label ? "status" : undefined}
       aria-live={label ? "polite" : undefined}
-      aria-label={label}
       aria-hidden={label ? undefined : true}
     >
-      {frames[frameIndex]}
+      <span aria-hidden="true">{frames[frameIndex]}</span>
+      {label ? <span className="cli-dots-spinner-sr-label">{label}</span> : null}
     </span>
   );
 }
