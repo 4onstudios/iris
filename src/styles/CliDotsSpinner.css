@@ -1,0 +1,23 @@
+.cli-dots-spinner {
+    display: inline-block;
+    min-width: 1.1ch;
+    font-family: var(--app-chat-terminal-font-family, monospace);
+    font-variant-numeric: tabular-nums;
+    font-style: normal;
+    line-height: 1;
+    text-align: center;
+    color: var(--color-primary);
+    user-select: none;
+}
+
+.cli-dots-spinner-sr-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}

@@ -657,33 +657,11 @@
     line-height: 1;
 }
 
-.chat-message-streaming-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 999px;
-    background: var(--color-primary);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 25%, transparent);
-    animation: chat-streaming-dot-pulse 1.2s ease-in-out infinite;
-}
-
 .chat-message-streaming-label {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-}
-
-@keyframes chat-streaming-dot-pulse {
-    0%,
-    100% {
-        opacity: 1;
-        transform: scale(1);
-    }
-
-    50% {
-        opacity: 0.65;
-        transform: scale(0.88);
-    }
 }
 
 .chat-message-model-used {

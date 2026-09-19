@@ -20,6 +20,7 @@ import ChatMessage, {
 
 import ModelSelector, { getModelContextWindow } from "../components/ModelSelector";
 import AgentSelector from "../components/AgentSelector";
+import CliDotsSpinner from "../components/CliDotsSpinner";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { ContextStore } from "../agent/utils/contextStore";
 
@@ -4162,18 +4163,31 @@ const ChatBot = ({
                           <span className="chatbot-session-list-title">
                             {session.title}
                           </span>
-                          <span className="chatbot-session-list-meta" aria-hidden="true">
-                            {isActiveSession ? (
+                          <span className="chatbot-session-list-meta">
+                            {isActiveSession && composerSessionActive ? (
                               <span className="chatbot-session-list-badge chatbot-session-list-badge--active">
+                                <CliDotsSpinner
+                                  className="chatbot-session-list-badge-dot"
+                                  label="Generating response"
+                                />
+                              </span>
+                            ) : isActiveSession ? (
+                              <span
+                                className="chatbot-session-list-badge chatbot-session-list-badge--active"
+                                aria-hidden="true"
+                              >
                                 Active
                               </span>
                             ) : null}
                             {isNewSession ? (
-                              <span className="chatbot-session-list-badge chatbot-session-list-badge--new">
+                              <span
+                                className="chatbot-session-list-badge chatbot-session-list-badge--new"
+                                aria-hidden="true"
+                              >
                                 New
                               </span>
                             ) : (
-                              <span className="chatbot-session-list-count">
+                              <span className="chatbot-session-list-count" aria-hidden="true">
                                 {session.messageCount} msg{session.messageCount === 1 ? "" : "s"}
                               </span>
                             )}
@@ -4337,7 +4351,7 @@ const ChatBot = ({
         ) : null}
         {composerSessionActive ? (
           <div className="chatbot-streaming-bar" role="status" aria-live="polite">
-            <span className="chat-message-streaming-dot" aria-hidden="true" />
+            <CliDotsSpinner className="chatbot-streaming-bar-dot" />
             <span className="chatbot-streaming-bar-label">Generating response</span>
           </div>
         ) : null}
