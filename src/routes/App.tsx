@@ -133,7 +133,7 @@ import type { TerminalBridgeHandle } from "../types/terminalBridge";
 import "../styles/App.css";
 import "../styles/ImagePreview.css";
 import Sidebar from "../containers/SideBar";
-import { FolderOpen } from "../components/icons";
+import IrisLogo from "../components/IrisLogo";
 import StatusFooter from "../components/StatusFooter";
 
 const APP_VERSION = process.env.APP_VERSION || "0.18.0";
@@ -6109,28 +6109,42 @@ const App = (props: any) => {
                         currentFile.htmlUrl.trim().length > 0 ? (
                         renderHtmlPreview(currentFile)
                       ) : showEmptyWorkspaceState ? (
-                        <div className="workspace-empty-state" role="status" aria-live="polite">
-                          <div className="workspace-empty-logo" aria-hidden="true">
-                            <FolderOpen
-                              width={ICON_SIZE.illustration}
-                              height={ICON_SIZE.illustration}
-                            />
-                          </div>
-                          <div className="workspace-empty-hints">
-                            <div className="workspace-empty-title">{welcomeTitle}</div>
-                            <div className="workspace-empty-subtitle">{welcomeSubtitle}</div>
-                            <div className="workspace-empty-shortcuts">
-                              <div className="workspace-empty-shortcut-row">
-                                <span>Open Chat</span>
-                                <span className="workspace-empty-kbd">Cmd/Ctrl+J</span>
+                        <div className="workspace-empty-state">
+                          <div className="workspace-empty-card" role="status" aria-live="polite">
+                            <div className="workspace-empty-logo" aria-hidden="true">
+                              <IrisLogo
+                                width={ICON_SIZE.illustration}
+                                height={ICON_SIZE.illustration}
+                              />
+                            </div>
+                            <div className="workspace-empty-hints">
+                              <div className="workspace-empty-title">{welcomeTitle}</div>
+                              <div className="workspace-empty-subtitle">{welcomeSubtitle}</div>
+                              <div className="workspace-empty-actions">
+                                <button
+                                  type="button"
+                                  className="workspace-empty-action workspace-empty-action-primary"
+                                  onClick={() => setIsChatBotVisible(true)}
+                                >
+                                  Open chat
+                                </button>
+                                <button
+                                  type="button"
+                                  className="workspace-empty-action"
+                                  onClick={() => eventBus.emit(Events.FOCUS_FILE_QUICK_OPEN)}
+                                >
+                                  Open a file
+                                </button>
                               </div>
-                              <div className="workspace-empty-shortcut-row">
-                                <span>Quick Open</span>
-                                <span className="workspace-empty-kbd">Cmd/Ctrl+P</span>
-                              </div>
-                              <div className="workspace-empty-shortcut-row">
-                                <span>Toggle Terminal</span>
-                                <span className="workspace-empty-kbd">Cmd/Ctrl+`</span>
+                              <div className="workspace-empty-shortcuts">
+                                <div className="workspace-empty-shortcut-row">
+                                  <span>Quick Open</span>
+                                  <span className="workspace-empty-kbd">Cmd/Ctrl+P</span>
+                                </div>
+                                <div className="workspace-empty-shortcut-row">
+                                  <span>Toggle Terminal</span>
+                                  <span className="workspace-empty-kbd">Cmd/Ctrl+`</span>
+                                </div>
                               </div>
                             </div>
                           </div>
