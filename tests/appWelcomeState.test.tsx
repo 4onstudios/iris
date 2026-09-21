@@ -4,7 +4,7 @@
 
 import React from "react";
 import ReactDOM from "react-dom";
-import { act } from "react-dom/test-utils";
+import { act, Simulate } from "react-dom/test-utils";
 
 const mockReact = require("react");
 
@@ -40,7 +40,10 @@ jest.mock("../src/containers/CodeEditor", () => ({
 
 jest.mock("../src/containers/ChatBot", () => ({
   __esModule: true,
-  default: () => null,
+  default: ({ isExpanded }: { isExpanded?: boolean }) =>
+    isExpanded
+      ? mockReact.createElement("div", { "data-testid": "chatbot-visible" })
+      : null,
 }));
 
 jest.mock("../src/components/TabBar", () => ({
@@ -232,6 +235,7 @@ jest.mock("../src/components/Settings", () => ({
 }));
 
 import App from "../src/routes/App";
+import { eventBus, Events } from "../src/library/eventBus";
 
 describe("App welcome state", () => {
   let container: HTMLDivElement;
@@ -278,5 +282,78 @@ describe("App welcome state", () => {
       "No file is currently open. Open one to start editing.",
     );
     expect(container.textContent).toContain("Quick Open");
+  });
+
+  it("reveals the chat panel when the empty state's primary action is clicked", async () => {
+    // An empty folder hides the chat panel by default (see the
+    // "Default chat behavior per workspace" effect in App.tsx), so this
+    // scenario lets us observe the panel being revealed by the button.
+    (window as any).workspaceStructure = {
+      type: "folder",
+      path: "/workspace/empty",
+      children: [],
+    };
+    (window as any).workspaceRoot = "/workspace/empty";
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(App, {
+          auth: {
+            isAuthenticated: false,
+            loginWithRedirect: jest.fn(),
+          },
+        }),
+        container,
+      );
+    });
+
+    expect(container.textContent).toContain("Empty folder opened");
+    expect(
+      container.querySelector("[data-testid=\"chatbot-visible\"]"),
+    ).toBeNull();
+
+    const openChatButton = container.querySelector(
+      ".workspace-empty-action-primary",
+    ) as HTMLButtonElement;
+    expect(openChatButton).not.toBeNull();
+    expect(openChatButton.textContent).toBe("Open chat");
+
+    await act(async () => {
+      Simulate.click(openChatButton);
+    });
+
+    expect(
+      container.querySelector("[data-testid=\"chatbot-visible\"]"),
+    ).not.toBeNull();
+  });
+
+  it("emits the quick open event when the empty state's secondary action is clicked", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(App, {
+          auth: {
+            isAuthenticated: false,
+            loginWithRedirect: jest.fn(),
+          },
+        }),
+        container,
+      );
+    });
+
+    const openFileButton = Array.from(
+      container.querySelectorAll(".workspace-empty-action"),
+    ).find(
+      (button) => !button.classList.contains("workspace-empty-action-primary"),
+    ) as HTMLButtonElement;
+    expect(openFileButton).not.toBeUndefined();
+    expect(openFileButton.textContent).toBe("Open a file");
+
+    expect(eventBus.emit).not.toHaveBeenCalledWith(Events.FOCUS_FILE_QUICK_OPEN);
+
+    await act(async () => {
+      Simulate.click(openFileButton);
+    });
+
+    expect(eventBus.emit).toHaveBeenCalledWith(Events.FOCUS_FILE_QUICK_OPEN);
   });
 });
