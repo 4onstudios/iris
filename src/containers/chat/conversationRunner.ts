@@ -425,7 +425,9 @@ type RunConversationLoopParams<T extends AnyRecord> = {
   markConfirmationPending: (confirmation: AnyRecord) => string[];
   markResolvedFromKeys: (keys: string[]) => void;
   clearPendingFromKeys: (keys: string[]) => void;
-  confirmationFlowActiveRef: MutableRefObject<boolean>;
+  // 0 when no confirmation flow is active; otherwise the token identifying
+  // the currently active flow (see commandConfirmationFlow.ts).
+  confirmationFlowActiveRef: MutableRefObject<number>;
 };
 
 export async function runConversationLoop<T extends AnyRecord>({

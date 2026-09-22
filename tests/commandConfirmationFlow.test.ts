@@ -32,7 +32,7 @@ describe("startSequentialCommandConfirmations", () => {
       markResolvedFromKeys: () => undefined,
       saveTerminalAutoApproveRule: () => undefined,
       executeCommandConfirmation: async () => ({ result: { success: true } }),
-      confirmationFlowActiveRef: { current: false },
+      confirmationFlowActiveRef: { current: 0 },
     });
 
     expect(result).toEqual({ success: true, requiresConfirmation: true });
@@ -87,7 +87,7 @@ describe("startSequentialCommandConfirmations", () => {
       markResolvedFromKeys: () => undefined,
       saveTerminalAutoApproveRule: () => undefined,
       executeCommandConfirmation: async () => ({ result: { success: true } }),
-      confirmationFlowActiveRef: { current: false },
+      confirmationFlowActiveRef: { current: 0 },
     });
 
     const firstConfirmation = messages[0] as Record<string, unknown>;
@@ -154,7 +154,7 @@ describe("startSequentialCommandConfirmations", () => {
       markResolvedFromKeys: () => undefined,
       saveTerminalAutoApproveRule: () => undefined,
       executeCommandConfirmation: async () => ({ result: { success: true } }),
-      confirmationFlowActiveRef: { current: false },
+      confirmationFlowActiveRef: { current: 0 },
     });
 
     expect(messages.some((message) => message.id === "addressed-assistant")).toBe(false);
@@ -198,7 +198,7 @@ describe("startSequentialCommandConfirmations", () => {
         markResolvedFromKeys: () => undefined,
         saveTerminalAutoApproveRule: () => undefined,
         executeCommandConfirmation: async () => ({ result: { success: true } }),
-        confirmationFlowActiveRef: { current: false },
+        confirmationFlowActiveRef: { current: 0 },
       });
 
       expect(messages).toContainEqual(expect.objectContaining({ id: "addressed-assistant" }));

@@ -37,12 +37,48 @@ type StartSequentialCommandConfirmationsArgs = {
   executeCommandConfirmation: ExecuteCommandConfirmationFn;
   terminalRef?: any;
   onOpenTerminal?: () => void;
-  // Held true from the moment a confirmation card is shown until the
-  // entire chain (approve/skip -> execute -> continuation) settles, so
-  // callers can block new sends across the full window, not just while
-  // the card's approve/skip handlers are still attached.
-  confirmationFlowActiveRef: MutableRefObject<boolean>;
+  // Holds 0 when no confirmation flow is active, or the token identifying
+  // whichever flow is currently active from the moment its first card is
+  // shown until the entire chain (approve/skip -> execute -> continuation)
+  // settles. Callers can block new sends across the full window by checking
+  // this ref, and a flow can tell whether it has been superseded/invalidated
+  // (e.g. by force-end or a session switch) by comparing its own token
+  // against the ref's current value before updating messages or resuming.
+  confirmationFlowActiveRef: MutableRefObject<number>;
 };
+
+// Monotonically increasing seed used to mint unique flow tokens. Kept at
+// module scope (rather than threaded through as a ref) since uniqueness,
+// not per-component isolation, is all that's required here.
+let confirmationFlowTokenSeed = 0;
+
+function beginConfirmationFlow(
+  confirmationFlowActiveRef: MutableRefObject<number>,
+): number {
+  confirmationFlowTokenSeed += 1;
+  const token = confirmationFlowTokenSeed;
+  confirmationFlowActiveRef.current = token;
+  return token;
+}
+
+function isConfirmationFlowCurrent(
+  confirmationFlowActiveRef: MutableRefObject<number>,
+  token: number,
+): boolean {
+  return confirmationFlowActiveRef.current === token;
+}
+
+// Only clears the guard if it still belongs to this flow. If the guard was
+// already reassigned to a newer flow (or invalidated by force-end/session
+// switch), leave it untouched so this stale flow can't clobber it.
+function endConfirmationFlowIfCurrent(
+  confirmationFlowActiveRef: MutableRefObject<number>,
+  token: number,
+): void {
+  if (confirmationFlowActiveRef.current === token) {
+    confirmationFlowActiveRef.current = 0;
+  }
+}
 
 function setConfirmationRunningMessage(
   setMessages: SetMessagesFn,
@@ -196,12 +232,23 @@ export function startSequentialCommandConfirmations({
   // Set as soon as the first card is queued for display and only cleared
   // once the whole chain (including the post-confirmation continuation
   // send) has settled, so a new turn can never overlap with an
-  // approved-but-still-executing (or still-continuing) command.
-  confirmationFlowActiveRef.current = true;
+  // approved-but-still-executing (or still-continuing) command. The token
+  // identifies this specific flow so it can detect being superseded or
+  // invalidated (force-end, session switch) instead of blindly clobbering
+  // whatever the guard holds by the time this chain settles.
+  const flowToken = beginConfirmationFlow(confirmationFlowActiveRef);
 
   const resumeAfterConfirmations = async () => {
     try {
       if (resolvedConfirmationResults.length === 0) {
+        return;
+      }
+
+      // If this flow was invalidated (force-ended, or the session was
+      // switched/deleted/created) while the approved command was still
+      // executing, abandon the continuation instead of starting a new
+      // turn that could overlap with whatever runs next.
+      if (!isConfirmationFlowCurrent(confirmationFlowActiveRef, flowToken)) {
         return;
       }
 
@@ -218,7 +265,7 @@ export function startSequentialCommandConfirmations({
         toolResults: resolvedConfirmationResults,
       });
     } finally {
-      confirmationFlowActiveRef.current = false;
+      endConfirmationFlowIfCurrent(confirmationFlowActiveRef, flowToken);
     }
   };
 
@@ -236,6 +283,14 @@ export function startSequentialCommandConfirmations({
         : `confirm-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 11)}`;
 
     const queueNext = async () => {
+      // If this flow was invalidated (force-ended, or the session was
+      // switched/deleted/created) while a prior card in the chain was being
+      // resolved, stop advancing: don't surface another card and don't
+      // resume, since either would risk overlapping with whatever runs next.
+      if (!isConfirmationFlowCurrent(confirmationFlowActiveRef, flowToken)) {
+        return;
+      }
+
       const nextIndex = index + 1;
       if (nextIndex < confirmationsToHandle.length) {
         showConfirmationAtIndex(nextIndex);
@@ -267,6 +322,13 @@ export function startSequentialCommandConfirmations({
           result: execData.result,
         });
 
+        // Skip overwriting the message if this flow was invalidated while
+        // the command was executing (e.g. force-end already marked it
+        // aborted); only a still-current flow should update it.
+        if (!isConfirmationFlowCurrent(confirmationFlowActiveRef, flowToken)) {
+          return;
+        }
+
         setConfirmationCompletedMessage(
           setMessages,
           confirmationId,
@@ -289,11 +351,16 @@ export function startSequentialCommandConfirmations({
           },
         });
 
-        setConfirmationFailedMessage(
-          setMessages,
-          confirmationId,
-          String(err.message || "Command execution failed"),
-        );
+        // Skip overwriting the message if this flow was invalidated while
+        // the command was executing (e.g. force-end already marked it
+        // aborted); only a still-current flow should update it.
+        if (isConfirmationFlowCurrent(confirmationFlowActiveRef, flowToken)) {
+          setConfirmationFailedMessage(
+            setMessages,
+            confirmationId,
+            String(err.message || "Command execution failed"),
+          );
+        }
       } finally {
         markResolvedFromKeys(sourceConfirmationKeys);
         await queueNext();
@@ -336,7 +403,13 @@ export function startSequentialCommandConfirmations({
             },
           });
 
-          setConfirmationSkippedMessage(setMessages, confirmationId);
+          // Skip overwriting the message if this flow was invalidated
+          // (e.g. force-end already marked it aborted); queueNext() is
+          // still called so the (already-invalidated) chain unwinds
+          // cleanly without advancing or resuming.
+          if (isConfirmationFlowCurrent(confirmationFlowActiveRef, flowToken)) {
+            setConfirmationSkippedMessage(setMessages, confirmationId);
+          }
           await queueNext();
         },
         isUserSubmitted: false,

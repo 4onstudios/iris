@@ -1591,10 +1591,13 @@ const ChatBot = ({
     onStopGeneration();
     setQueuedPrompts([]);
     setActiveQueuedPromptIndex(0);
-    // Force-ending abandons any in-flight confirmation execution/continuation;
-    // clear the guard so the composer and queue draining don't stay blocked
-    // for the remainder of the mounted ChatBot.
-    confirmationFlowActiveRef.current = false;
+    // Force-ending abandons any in-flight confirmation execution/continuation.
+    // Setting the guard to 0 both re-enables the composer immediately and
+    // invalidates the flow's token: if its execution/continuation is still
+    // in flight, it will see the guard no longer matches its token and skip
+    // resuming or overwriting this abort, instead of starting an overlapping
+    // turn once it eventually settles.
+    confirmationFlowActiveRef.current = 0;
 
     setMessages((prev) => {
       const next = [...prev];
@@ -2429,11 +2432,13 @@ const ChatBot = ({
             requestScrollToLatest();
           }
           // Switching sessions abandons any in-flight run and confirmation
-          // execution/continuation for the session being left; without this
-          // reset the guard would stay latched true for the rest of the
-          // mounted ChatBot, permanently disabling the composer.
+          // execution/continuation for the session being left. Setting the
+          // guard to 0 both re-enables the composer immediately and
+          // invalidates the old flow's token, so its still-in-flight
+          // execution/continuation (if any) sees it no longer owns the
+          // guard and skips resuming into whatever session is now active.
           onStopGeneration();
-          confirmationFlowActiveRef.current = false;
+          confirmationFlowActiveRef.current = 0;
           applySessionResultToView({
             result,
             setActiveChatSessionId,
@@ -2471,8 +2476,12 @@ const ChatBot = ({
           }
           // Starting a new session abandons any in-flight run and
           // confirmation execution/continuation for the previous session.
+          // Setting the guard to 0 both re-enables the composer immediately
+          // and invalidates the old flow's token, so its still-in-flight
+          // execution/continuation (if any) sees it no longer owns the
+          // guard and skips resuming into the new session.
           onStopGeneration();
-          confirmationFlowActiveRef.current = false;
+          confirmationFlowActiveRef.current = 0;
           setActiveChatSessionId(result.activeSessionId);
           setSelectedChatSessionId(result.activeSessionId);
           setChatSessionSummaries(result.sessions);
@@ -2504,9 +2513,13 @@ const ChatBot = ({
             requestScrollToLatest();
           }
           // Deleting the active session abandons any in-flight run and
-          // confirmation execution/continuation it was showing.
+          // confirmation execution/continuation it was showing. Setting the
+          // guard to 0 both re-enables the composer immediately and
+          // invalidates the old flow's token, so its still-in-flight
+          // execution/continuation (if any) sees it no longer owns the
+          // guard and skips resuming after deletion.
           onStopGeneration();
-          confirmationFlowActiveRef.current = false;
+          confirmationFlowActiveRef.current = 0;
           applySessionResultToView({
             result,
             setActiveChatSessionId,
@@ -4527,7 +4540,7 @@ const ChatBot = ({
           disabled={
             Boolean(activeCommandConfirmation) ||
             Boolean(activeRunningCommand) ||
-            confirmationFlowActiveRef.current
+            Boolean(confirmationFlowActiveRef.current)
           }
           containerClassName="chatbot-composer"
           areaClassName={composerAreaClassName}

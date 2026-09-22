@@ -79,10 +79,11 @@ type UseChatConversationControllerResult = {
   onStopGeneration: () => void;
   handleQueuedPromptSelect: (index: number) => void;
   handleQueuedPromptRemove: (index: number) => void;
-  // True while a command confirmation is displayed, executing, or its
-  // post-approval continuation is being sent. Callers should treat this as
-  // an additional send-blocking signal alongside isGenerating.
-  confirmationFlowActiveRef: MutableRefObject<boolean>;
+  // Holds 0 when no confirmation flow is active, or the token identifying
+  // the currently active flow (see commandConfirmationFlow.ts). Callers
+  // should treat any nonzero value as an additional send-blocking signal
+  // alongside isGenerating.
+  confirmationFlowActiveRef: MutableRefObject<number>;
 };
 
 export const registerActiveRunController = (
@@ -551,13 +552,16 @@ export const useChatConversationController = ({
   const [queuedPrompts, setQueuedPrompts] = useState<string[]>([]);
   const [activeQueuedPromptIndex, setActiveQueuedPromptIndex] = useState(0);
   const activeRunControllersRef = useRef<Map<string, AbortController>>(new Map());
-  // True from the moment a command confirmation card is shown until the
-  // full chain (approve/skip -> execute -> continuation send) settles.
-  // Unlike isGenerating (which drops as soon as the run yields a pending
-  // confirmation) this stays true across the entire window, so it can gate
-  // new sends even while an approved command is still executing or its
-  // continuation hasn't started yet.
-  const confirmationFlowActiveRef = useRef(false);
+  // 0 when no confirmation flow is active, or the token identifying
+  // whichever flow is currently active — from the moment a command
+  // confirmation card is shown until the full chain (approve/skip ->
+  // execute -> continuation send) settles. Unlike isGenerating (which drops
+  // as soon as the run yields a pending confirmation) this stays nonzero
+  // across the entire window, so it can gate new sends even while an
+  // approved command is still executing or its continuation hasn't started
+  // yet. The token identity also lets a flow detect whether it has been
+  // superseded or invalidated before it clears the guard or resumes.
+  const confirmationFlowActiveRef = useRef(0);
 
   // currentFile / filesInContext change on every file click (auto-add to
   // context). They are only read at send time, so route them through refs —
