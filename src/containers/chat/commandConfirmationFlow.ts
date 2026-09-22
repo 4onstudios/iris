@@ -43,7 +43,6 @@ function setConfirmationRunningMessage(
   setMessages: SetMessagesFn,
   confirmationId: string,
   command: string,
-  savedRule?: { ruleKey: string; strategy: "exact" | "narrow" },
 ) {
   setMessages((messagesPrev: AnyRecord[]) =>
     messagesPrev.map((msg: AnyRecord) =>
@@ -51,22 +50,18 @@ function setConfirmationRunningMessage(
         ? {
             ...msg,
             type: undefined,
-            command: undefined,
+            // Keep `command` (rather than clearing it) so the message renderer
+            // can show a VS Code terminal-style "running command" row (prompt
+            // icon + spinner + command text) instead of a static text line.
+            // Any saved auto-approve rule is surfaced in the completed message.
+            command,
             confirmationMode: undefined,
             onApprove: undefined,
             onSkip: undefined,
             onAlwaysAllow: undefined,
-            message: `Running command: \`${command}\`${
-              savedRule
-                ? `\n\n${
-                    savedRule.strategy === "narrow"
-                      ? `Auto-approve rule saved: \`${savedRule.ruleKey}\``
-                      : "Auto-approve rule saved."
-                  }`
-                : ""
-            }`,
+            message: "",
             isLoading: true,
-            isStreaming: false,
+            isStreaming: true,
             isComplete: false,
           }
         : msg,
@@ -239,7 +234,7 @@ export function startSequentialCommandConfirmations({
         ? saveTerminalAutoApproveRule(confirmation.command)
         : undefined;
 
-      setConfirmationRunningMessage(setMessages, confirmationId, confirmation.command, savedRule);
+      setConfirmationRunningMessage(setMessages, confirmationId, confirmation.command);
 
       try {
         const execData = await executeCommandConfirmation({

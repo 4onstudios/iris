@@ -17,6 +17,7 @@ import ChatMessage, {
   type ChatTurnState,
   type ChatTimelineEvent,
 } from "./ChatMessage";
+import { CommandConfirmationMessage } from "../components/CommandConfirmation";
 
 import ModelSelector, { getModelContextWindow } from "../components/ModelSelector";
 import AgentSelector from "../components/AgentSelector";
@@ -1471,6 +1472,64 @@ const ChatBot = ({
 
   const composerSessionActive = isGenerating || hasActiveAssistantSession;
 
+  const activeRunningCommand = useMemo(() => {
+    const lastMessage = messages[messages.length - 1];
+    if (
+      !lastMessage ||
+      lastMessage.isUserSubmitted === true ||
+      lastMessage.isComplete === true ||
+      (lastMessage.isLoading !== true && lastMessage.isStreaming !== true) ||
+      typeof lastMessage.command !== "string"
+    ) {
+      return null;
+    }
+
+    const command = lastMessage.command.trim();
+    return command.length > 0 ? command : null;
+  }, [messages]);
+
+  const activeCommandConfirmation = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const messagePayload = messages[index];
+      if (
+        messagePayload?.type !== "command_confirmation" ||
+        typeof messagePayload.command !== "string"
+      ) {
+        continue;
+      }
+
+      return {
+        command: messagePayload.command,
+        onApprove:
+          typeof messagePayload.onApprove === "function"
+            ? messagePayload.onApprove
+            : async () => undefined,
+        onSkip:
+          typeof messagePayload.onSkip === "function"
+            ? messagePayload.onSkip
+            : () => undefined,
+        onAlwaysAllow:
+          typeof messagePayload.onAlwaysAllow === "function"
+            ? messagePayload.onAlwaysAllow
+            : undefined,
+        description:
+          typeof messagePayload.description === "string"
+            ? messagePayload.description
+            : undefined,
+        pendingCount:
+          typeof messagePayload.pendingCount === "number"
+            ? messagePayload.pendingCount
+            : undefined,
+        mode:
+          messagePayload.confirmationMode === "question"
+            ? ("question" as const)
+            : ("command" as const),
+      } as const;
+    }
+
+    return null;
+  }, [messages]);
+
   const handleForceEndSession = useCallback(() => {
     onStopGeneration();
     setQueuedPrompts([]);
@@ -2631,85 +2690,41 @@ const ChatBot = ({
       toolResults,
       codeReferences,
       type,
-      command,
-      onApprove,
-      onSkip,
-      confirmationMode,
     } = messagePayload;
+
+    if (type === "command_confirmation") {
+      return null;
+    }
 
     let element: React.ReactElement;
 
-    if (type === "command_confirmation") {
-      const safeCommand = typeof command === "string" ? command : "";
-      const safeOnApprove =
-        typeof onApprove === "function" ? onApprove : async () => undefined;
-      const safeOnSkip = typeof onSkip === "function" ? onSkip : () => undefined;
-      const safeOnAlwaysAllow =
-        typeof messagePayload.onAlwaysAllow === "function"
-          ? messagePayload.onAlwaysAllow
-          : undefined;
-      const confirmationData = {
-        type: "command_confirmation",
-        command: safeCommand,
-        onApprove: safeOnApprove,
-        onSkip: safeOnSkip,
-        onAlwaysAllow: safeOnAlwaysAllow,
-        description:
-          typeof messagePayload.description === "string"
-            ? messagePayload.description
-            : undefined,
-        pendingCount:
-          typeof messagePayload.pendingCount === "number"
-            ? messagePayload.pendingCount
-            : undefined,
-        mode: confirmationMode,
-      } as const;
-
-      element = (
-        <MessageByIndexProvider key={`scope-${messageKey}`} index={index}>
-          <ChatMessage
-            key={messageKey}
-            turn={turn}
-            modelId={messagePayload.modelId}
-            usage={messagePayload.usage}
-            isUserSubmitted={isUserSubmitted}
-            isComplete={isComplete}
-            isLastMessage={isLastMessage}
-            onFileClick={handleFileClick}
-          >
-            {confirmationData}
-          </ChatMessage>
-        </MessageByIndexProvider>
-      );
-    } else {
-      element = (
-        <MessageByIndexProvider key={`scope-${messageKey}`} index={index}>
-          <ChatMessage
-            key={messageKey}
-            turn={turn}
-            modelId={messagePayload.modelId}
-            usage={messagePayload.usage}
-            isUserSubmitted={isUserSubmitted}
-            isComplete={isComplete}
-            isLastMessage={isLastMessage}
-            isLoading={isLoading}
-            thoughtSteps={thoughtSteps}
-            autoFixAttempted={autoFixAttempted}
-            autoFixFailureCount={autoFixFailureCount}
-            reflectionAttemptCount={reflectionAttemptCount}
-            gitSafety={gitSafety}
-            onRegenerateResponse={onRegenerateResponse}
-            toolResults={toolResults}
-            codeReferences={codeReferences}
-            streamRecovery={messagePayload.streamRecovery}
-            onFileClick={handleFileClick}
-            isStreaming={isStreaming}
-          >
-            {message}
-          </ChatMessage>
-        </MessageByIndexProvider>
-      );
-    }
+    element = (
+      <MessageByIndexProvider key={`scope-${messageKey}`} index={index}>
+        <ChatMessage
+          key={messageKey}
+          turn={turn}
+          modelId={messagePayload.modelId}
+          usage={messagePayload.usage}
+          isUserSubmitted={isUserSubmitted}
+          isComplete={isComplete}
+          isLastMessage={isLastMessage}
+          isLoading={isLoading}
+          thoughtSteps={thoughtSteps}
+          autoFixAttempted={autoFixAttempted}
+          autoFixFailureCount={autoFixFailureCount}
+          reflectionAttemptCount={reflectionAttemptCount}
+          gitSafety={gitSafety}
+          onRegenerateResponse={onRegenerateResponse}
+          toolResults={toolResults}
+          codeReferences={codeReferences}
+          streamRecovery={messagePayload.streamRecovery}
+          onFileClick={handleFileClick}
+          isStreaming={isStreaming}
+        >
+          {message}
+        </ChatMessage>
+      </MessageByIndexProvider>
+    );
 
     cache.set(messageKey, {
       payloadRef: messagePayload,
@@ -4348,6 +4363,35 @@ const ChatBot = ({
             onClose={handleCloseTodoPanel}
             onPrefill={handleTodoPrefill}
           />
+        ) : null}
+        {activeRunningCommand ? (
+          <div
+            className="chatbot-running-command-bar"
+            role="status"
+            aria-live="polite"
+            aria-label={`Running command: ${activeRunningCommand}`}
+          >
+            <CliDotsSpinner className="chatbot-running-command-spinner" />
+            <code
+              className="chatbot-running-command-text"
+              title={activeRunningCommand}
+            >
+              {activeRunningCommand}
+            </code>
+          </div>
+        ) : null}
+        {activeCommandConfirmation ? (
+          <div className="chatbot-composer-confirmation">
+            <CommandConfirmationMessage
+              command={activeCommandConfirmation.command}
+              onApprove={activeCommandConfirmation.onApprove}
+              onSkip={activeCommandConfirmation.onSkip}
+              onAlwaysAllow={activeCommandConfirmation.onAlwaysAllow}
+              description={activeCommandConfirmation.description}
+              pendingCount={activeCommandConfirmation.pendingCount}
+              mode={activeCommandConfirmation.mode}
+            />
+          </div>
         ) : null}
         {composerSessionActive ? (
           <div className="chatbot-streaming-bar" role="status" aria-live="polite">
