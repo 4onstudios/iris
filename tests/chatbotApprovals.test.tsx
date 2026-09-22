@@ -337,7 +337,7 @@ describe("ChatBot approval modes", () => {
     await flush();
 
     expect(container.querySelector('[data-testid="confirmation-message"]')?.textContent).toContain("echo hello");
-    expect(container.querySelector('[data-testid="send"]')).toBeDisabled();
+    expect((container.querySelector('[data-testid="send"]') as HTMLButtonElement).disabled).toBe(true);
 
     const calledUrls = fetchMock.mock.calls.map((call) => String(call[0]));
     expect(calledUrls).toContain("/api/agent/chat");
@@ -1143,7 +1143,7 @@ describe("ChatBot approval modes", () => {
     expect(String(lastHistoryEntry.content)).toContain("approved");
   });
 
-  it("keeps newer chat turns when approving an older confirmation", async () => {
+  it("blocks newer chat turns while a confirmation is pending", async () => {
     let chatRequestCount = 0;
     fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {
       const requestUrl = String(url);
@@ -1226,15 +1226,16 @@ describe("ChatBot approval modes", () => {
       "echo from old turn",
     );
 
-    // Newer turn while old confirmation is still visible.
+    // A newer turn must be blocked while the old confirmation is pending.
     await act(async () => {
       sendButton.click();
     });
     await flush(6);
 
-    expect(container.textContent).toContain("Second response");
+    expect(chatRequestCount).toBe(1);
+    expect(container.textContent).not.toContain("Second response");
 
-    // Approve old confirmation; this must NOT wipe newer turns.
+    // Approve the pending confirmation, then the original turn can continue.
     const allowButton = container.querySelector('[data-testid="confirm-allow"]') as HTMLButtonElement;
     expect(allowButton).toBeTruthy();
 
@@ -1244,7 +1245,7 @@ describe("ChatBot approval modes", () => {
     await flush(8);
 
     expect(container.textContent).toContain("Second response");
-    expect(container.textContent).toContain("Continuation after old confirmation");
+    expect(container.textContent).not.toContain("Continuation after old confirmation");
   });
 
   it("continues agent turn with skip result when confirmation is skipped", async () => {
