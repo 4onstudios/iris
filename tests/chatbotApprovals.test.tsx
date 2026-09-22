@@ -45,37 +45,41 @@ jest.mock("../src/containers/TextField", () => ({
   ),
 }));
 
+jest.mock("../src/components/CommandConfirmation", () => ({
+  __esModule: true,
+  CommandConfirmationMessage: ({
+    command,
+    onApprove,
+    onAlwaysAllow,
+    onSkip,
+  }: {
+    command: string;
+    onApprove: () => void;
+    onAlwaysAllow?: () => void;
+    onSkip: () => void;
+  }) => (
+    <div data-testid="confirmation-message">
+      <div data-testid="confirmation-command">{command}</div>
+      <button data-testid="confirm-allow" onClick={() => void onApprove()}>
+        Allow
+      </button>
+      {typeof onAlwaysAllow === "function" ? (
+        <button data-testid="confirm-always-allow" onClick={() => void onAlwaysAllow()}>
+          Always Allow
+        </button>
+      ) : null}
+      <button data-testid="confirm-skip" onClick={() => void onSkip()}>
+        Skip
+      </button>
+    </div>
+  ),
+}));
+
 jest.mock("../src/containers/ChatMessage", () => ({
   __esModule: true,
-  default: ({ children }: { children?: any }) => {
-    if (children && typeof children === "object" && children.type === "command_confirmation") {
-      return (
-        <div data-testid="confirmation-message">
-          <div data-testid="confirmation-command">{children.command}</div>
-          {typeof children.onApprove === "function" ? (
-            <button data-testid="confirm-allow" onClick={() => void children.onApprove()}>
-              Allow
-            </button>
-          ) : null}
-          {typeof children.onAlwaysAllow === "function" ? (
-            <button
-              data-testid="confirm-always-allow"
-              onClick={() => void children.onAlwaysAllow()}
-            >
-              Always Allow
-            </button>
-          ) : null}
-          {typeof children.onSkip === "function" ? (
-            <button data-testid="confirm-skip" onClick={() => children.onSkip()}>
-              Skip
-            </button>
-          ) : null}
-        </div>
-      );
-    }
-
-    return <div data-testid="chat-message">{typeof children === "string" ? children : ""}</div>;
-  },
+  default: ({ children }: { children?: any }) => (
+    <div data-testid="chat-message">{typeof children === "string" ? children : ""}</div>
+  ),
 }));
 
 jest.mock("../src/components/ModelSelector", () => ({
