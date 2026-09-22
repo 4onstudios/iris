@@ -51,6 +51,7 @@ type UseChatConversationControllerArgs = {
   markConfirmationPending: (confirmation: AnyRecord) => string[];
   markResolvedFromKeys: (keys: string[]) => void;
   clearPendingFromKeys: (keys: string[]) => void;
+  pendingCommandConfirmationRef: MutableRefObject<boolean>;
   buildQuestionKnowledgeContext: (args: {
     question: string;
     anchorId?: string;
@@ -537,6 +538,7 @@ export const useChatConversationController = ({
   markConfirmationPending,
   markResolvedFromKeys,
   clearPendingFromKeys,
+  pendingCommandConfirmationRef,
   buildQuestionKnowledgeContext,
   setComposerValue,
   consumeContextEntries,
@@ -1273,7 +1275,11 @@ export const useChatConversationController = ({
   );
 
   useEffect(() => {
-    if (isGenerating || queuedPrompts.length === 0) {
+    if (
+      isGenerating ||
+      pendingCommandConfirmationRef.current ||
+      queuedPrompts.length === 0
+    ) {
       return;
     }
 

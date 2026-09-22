@@ -1396,6 +1396,8 @@ const ChatBot = ({
     [allSkills, skillsLoading],
   );
 
+  const pendingCommandConfirmationRef = useRef(false);
+
   const {
     isGenerating,
     queuedPrompts,
@@ -1428,6 +1430,7 @@ const ChatBot = ({
     markConfirmationPending,
     markResolvedFromKeys,
     clearPendingFromKeys,
+    pendingCommandConfirmationRef,
     buildQuestionKnowledgeContext: buildQuestionKnowledgeGraphContext,
     setComposerValue,
     consumeContextEntries,
@@ -1566,6 +1569,7 @@ const ChatBot = ({
 
     return null;
   }, [messages]);
+  pendingCommandConfirmationRef.current = Boolean(activeCommandConfirmation);
 
   const sendMessageIfAllowed = useCallback(
     (value: string, isRegeneration?: boolean) => {
@@ -1694,7 +1698,9 @@ const ChatBot = ({
         if (Array.isArray(boot.messages) && boot.messages.length > 0) {
           requestScrollToLatest();
         }
-        setMessages(boot.messages as ChatMessagePayload[]);
+        setMessages(
+          normalizeRestoredChatMessages(boot.messages as AnyRecord[]) as ChatMessagePayload[],
+        );
         restoreTimelineState(boot.timelineState);
       } catch (error) {
         console.error("Failed to bootstrap chat sessions:", error);
