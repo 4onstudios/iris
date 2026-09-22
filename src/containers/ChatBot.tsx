@@ -1538,6 +1538,17 @@ const ChatBot = ({
     return null;
   }, [messages]);
 
+  const sendMessageIfAllowed = useCallback(
+    (value: string, isRegeneration?: boolean) => {
+      if (activeCommandConfirmation) {
+        return;
+      }
+
+      onSendMessage(value, isRegeneration);
+    },
+    [activeCommandConfirmation, onSendMessage],
+  );
+
   const handleForceEndSession = useCallback(() => {
     onStopGeneration();
     setQueuedPrompts([]);
@@ -2267,10 +2278,6 @@ const ChatBot = ({
   }, []);
 
   const handleComposerSubmit = useCallback((value: string) => {
-    if (activeCommandConfirmation) {
-      return;
-    }
-
     if (userScrollIntentTimeoutRef.current !== null) {
       window.clearTimeout(userScrollIntentTimeoutRef.current);
       userScrollIntentTimeoutRef.current = null;
@@ -2284,8 +2291,8 @@ const ChatBot = ({
       lock: false,
       target: "last-user",
     });
-    void onSendMessage(value);
-  }, [activeCommandConfirmation, onSendMessage, requestScrollToLatest]);
+    void sendMessageIfAllowed(value);
+  }, [requestScrollToLatest, sendMessageIfAllowed]);
 
   const handleMessagesScroll = useCallback((event?: React.UIEvent<HTMLDivElement>) => {
     if (programmaticScrollRef.current) {
@@ -2567,8 +2574,8 @@ const ChatBot = ({
       return;
     }
 
-    onSendMessage(latestUserQueryForRegeneration, true);
-  }, [canRegenerateLatestResponse, latestUserQueryForRegeneration, onSendMessage]); // onSendMessage is stable via useCallback
+    sendMessageIfAllowed(latestUserQueryForRegeneration, true);
+  }, [canRegenerateLatestResponse, latestUserQueryForRegeneration, sendMessageIfAllowed]);
 
   const onClearChat = useCallback(async () => {
     try {
@@ -2705,6 +2712,22 @@ const ChatBot = ({
     } = messagePayload;
 
     if (type === "command_confirmation") {
+      return null;
+    }
+
+    // Approved confirmations keep their command while execution is in flight
+    // so the sticky footer can display it. They do not represent transcript
+    // content and must not render as an empty "Thinking" assistant turn.
+    if (
+      !isUserSubmitted &&
+      typeof messagePayload.command === "string" &&
+      messagePayload.command.trim().length > 0 &&
+      typeof message === "string" &&
+      message.trim().length === 0 &&
+      isLoading === true &&
+      isStreaming === true &&
+      isComplete !== true
+    ) {
       return null;
     }
 
@@ -3575,7 +3598,7 @@ const ChatBot = ({
   const compactCommandName = compactSlashCommand?.name || null;
   const canCompactConversation = messages.length > 1 && typeof compactCommandName === "string";
   const handleCompactConversation = useCallback(() => {
-    if (!canCompactConversation || !compactCommandName) {
+    if (!canCompactConversation || !compactCommandName || activeCommandConfirmation) {
       return;
     }
 
@@ -3594,8 +3617,14 @@ const ChatBot = ({
       target: "last-user",
     });
 
-    void onSendMessage(`/${compactCommandName}`);
-  }, [canCompactConversation, compactCommandName, onSendMessage, requestScrollToLatest]);
+    void sendMessageIfAllowed(`/${compactCommandName}`);
+  }, [
+    activeCommandConfirmation,
+    canCompactConversation,
+    compactCommandName,
+    requestScrollToLatest,
+    sendMessageIfAllowed,
+  ]);
   const slashSuggestions =
     slashPrefix === null
       ? []
