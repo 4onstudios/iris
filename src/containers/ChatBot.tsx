@@ -1591,6 +1591,10 @@ const ChatBot = ({
     onStopGeneration();
     setQueuedPrompts([]);
     setActiveQueuedPromptIndex(0);
+    // Force-ending abandons any in-flight confirmation execution/continuation;
+    // clear the guard so the composer and queue draining don't stay blocked
+    // for the remainder of the mounted ChatBot.
+    confirmationFlowActiveRef.current = false;
 
     setMessages((prev) => {
       const next = [...prev];
@@ -2424,6 +2428,12 @@ const ChatBot = ({
           if (Array.isArray(result?.messages) && result.messages.length > 0) {
             requestScrollToLatest();
           }
+          // Switching sessions abandons any in-flight run and confirmation
+          // execution/continuation for the session being left; without this
+          // reset the guard would stay latched true for the rest of the
+          // mounted ChatBot, permanently disabling the composer.
+          onStopGeneration();
+          confirmationFlowActiveRef.current = false;
           applySessionResultToView({
             result,
             setActiveChatSessionId,
@@ -2444,6 +2454,7 @@ const ChatBot = ({
     }
   }, [
     loadSessionContextFiles,
+    onStopGeneration,
     requestScrollToLatest,
     resetChatEditingUi,
     restoreTimelineState,
@@ -2458,6 +2469,10 @@ const ChatBot = ({
           if (Array.isArray(result?.messages) && result.messages.length > 0) {
             requestScrollToLatest();
           }
+          // Starting a new session abandons any in-flight run and
+          // confirmation execution/continuation for the previous session.
+          onStopGeneration();
+          confirmationFlowActiveRef.current = false;
           setActiveChatSessionId(result.activeSessionId);
           setSelectedChatSessionId(result.activeSessionId);
           setChatSessionSummaries(result.sessions);
@@ -2470,7 +2485,7 @@ const ChatBot = ({
     } catch (error) {
       console.error("Failed to create chat session:", error);
     }
-  }, [requestScrollToLatest, resetChatEditingUi, restoreTimelineState]);
+  }, [onStopGeneration, requestScrollToLatest, resetChatEditingUi, restoreTimelineState]);
 
   const handleDeleteChatSessionById = useCallback(async (targetSessionId: string | null) => {
     const store = chatSessionStoreRef.current;
@@ -2488,6 +2503,10 @@ const ChatBot = ({
           if (Array.isArray(result?.messages) && result.messages.length > 0) {
             requestScrollToLatest();
           }
+          // Deleting the active session abandons any in-flight run and
+          // confirmation execution/continuation it was showing.
+          onStopGeneration();
+          confirmationFlowActiveRef.current = false;
           applySessionResultToView({
             result,
             setActiveChatSessionId,
@@ -2516,6 +2535,7 @@ const ChatBot = ({
   }, [
     chatSessionSummaries,
     loadSessionContextFiles,
+    onStopGeneration,
     requestScrollToLatest,
     resetChatEditingUi,
     restoreTimelineState,
