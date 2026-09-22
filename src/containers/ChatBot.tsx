@@ -1489,7 +1489,15 @@ const ChatBot = ({
   }, [messages]);
 
   const activeCommandConfirmation = useMemo(() => {
+    let latestUserMessageIndex = -1;
     for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (messages[index]?.isUserSubmitted === true) {
+        latestUserMessageIndex = index;
+        break;
+      }
+    }
+
+    for (let index = messages.length - 1; index > latestUserMessageIndex; index -= 1) {
       const messagePayload = messages[index];
       if (
         messagePayload?.type !== "command_confirmation" ||
@@ -2259,6 +2267,10 @@ const ChatBot = ({
   }, []);
 
   const handleComposerSubmit = useCallback((value: string) => {
+    if (activeCommandConfirmation) {
+      return;
+    }
+
     if (userScrollIntentTimeoutRef.current !== null) {
       window.clearTimeout(userScrollIntentTimeoutRef.current);
       userScrollIntentTimeoutRef.current = null;
@@ -2273,7 +2285,7 @@ const ChatBot = ({
       target: "last-user",
     });
     void onSendMessage(value);
-  }, [onSendMessage, requestScrollToLatest]);
+  }, [activeCommandConfirmation, onSendMessage, requestScrollToLatest]);
 
   const handleMessagesScroll = useCallback((event?: React.UIEvent<HTMLDivElement>) => {
     if (programmaticScrollRef.current) {
@@ -4417,7 +4429,7 @@ const ChatBot = ({
               : "Describe what to build next"
           }
           submitLabel={<Send className="svg-color-stroke-primary" />}
-          disabled={false}
+          disabled={Boolean(activeCommandConfirmation)}
           containerClassName="chatbot-composer"
           areaClassName={composerAreaClassName}
           textareaClassName="chatbot-composer-textarea"

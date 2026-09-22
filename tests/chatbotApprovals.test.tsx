@@ -40,8 +40,20 @@ jest.mock("../src/components/WelcomeBackdrop", () => ({
 
 jest.mock("../src/containers/TextField", () => ({
   __esModule: true,
-  default: ({ onSubmit }: { onSubmit: (value: string) => void }) => (
-    <button data-testid="send" onClick={() => onSubmit("test prompt")}>Send</button>
+  default: ({
+    onSubmit,
+    disabled,
+  }: {
+    onSubmit: (value: string) => void;
+    disabled?: boolean;
+  }) => (
+    <button
+      data-testid="send"
+      disabled={disabled}
+      onClick={() => onSubmit("test prompt")}
+    >
+      Send
+    </button>
   ),
 }));
 
@@ -325,6 +337,7 @@ describe("ChatBot approval modes", () => {
     await flush();
 
     expect(container.querySelector('[data-testid="confirmation-message"]')?.textContent).toContain("echo hello");
+    expect(container.querySelector('[data-testid="send"]')).toBeDisabled();
 
     const calledUrls = fetchMock.mock.calls.map((call) => String(call[0]));
     expect(calledUrls).toContain("/api/agent/chat");
