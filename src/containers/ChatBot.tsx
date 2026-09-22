@@ -223,6 +223,31 @@ const getMsUntilNextLocalMidnight = (timestamp: number = Date.now()): number => 
   return Math.max(80, nextMidnight.getTime() - now.getTime());
 };
 
+const normalizeRestoredChatMessages = (entries: AnyRecord[]): AnyRecord[] =>
+  entries.map((entry) => {
+    if (
+      entry?.type !== "command_confirmation" ||
+      typeof entry.onApprove === "function" ||
+      typeof entry.onSkip === "function"
+    ) {
+      return entry;
+    }
+
+    return {
+      ...entry,
+      type: undefined,
+      command: undefined,
+      onApprove: undefined,
+      onSkip: undefined,
+      onAlwaysAllow: undefined,
+      message: "Command confirmation expired after reopening this chat.",
+      isLoading: false,
+      isStreaming: false,
+      isComplete: true,
+      waitingForUserInput: false,
+    };
+  });
+
 type FileChange = ChatEditingModifiedDocumentEntry;
 
 type RenderedChatMessageCacheEntry = {
@@ -1323,6 +1348,8 @@ const ChatBot = ({
       if (
         messagePayload?.type === "command_confirmation" &&
         typeof messagePayload.command === "string" &&
+        typeof messagePayload.onApprove === "function" &&
+        typeof messagePayload.onSkip === "function" &&
         typeof messagePayload.onAlwaysAllow === "function"
       ) {
         return {
@@ -1501,7 +1528,9 @@ const ChatBot = ({
       const messagePayload = messages[index];
       if (
         messagePayload?.type !== "command_confirmation" ||
-        typeof messagePayload.command !== "string"
+        typeof messagePayload.command !== "string" ||
+        typeof messagePayload.onApprove !== "function" ||
+        typeof messagePayload.onSkip !== "function"
       ) {
         continue;
       }
@@ -2389,7 +2418,10 @@ const ChatBot = ({
             setActiveChatSessionId,
             setSelectedChatSessionId,
             setChatSessionSummaries,
-            setMessages: (value) => setMessages(value as ChatMessagePayload[]),
+            setMessages: (value) =>
+              setMessages(
+                normalizeRestoredChatMessages(value) as ChatMessagePayload[],
+              ),
             restoreTimelineState,
             resetChatEditingUi,
           });
@@ -2450,7 +2482,10 @@ const ChatBot = ({
             setActiveChatSessionId,
             setSelectedChatSessionId,
             setChatSessionSummaries,
-            setMessages: (value) => setMessages(value as ChatMessagePayload[]),
+            setMessages: (value) =>
+              setMessages(
+                normalizeRestoredChatMessages(value) as ChatMessagePayload[],
+              ),
             restoreTimelineState,
             resetChatEditingUi,
           });

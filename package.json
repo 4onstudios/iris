@@ -52,7 +52,7 @@
   },
   "scripts": {
     "version:sync": "node scripts/sync-version.mjs",
-    "prepare": "npm run version:sync && patch-package && node -e \"const fs=require('fs'); const cp=require('child_process'); if (fs.existsSync('scripts/install-git-hooks.mjs')) cp.execFileSync(process.execPath, ['scripts/install-git-hooks.mjs'], { stdio: 'inherit' });\"",
+    "prepare": "npm run version:sync && node -e \"const fs=require('fs'); const cp=require('child_process'); if (fs.existsSync('scripts/install-git-hooks.mjs')) cp.execFileSync(process.execPath, ['scripts/install-git-hooks.mjs'], { stdio: 'inherit' });\"",
     "local": "cross-env NODE_OPTIONS=\"--require=./scripts/polyfill-modern-js.cjs --import=tsx\" webpack serve --config ./webpack.config.ts --mode development --open",
     "lint": "eslint",
     "pretty": "prettier --write \"./**/*.{js,jsx,ts,tsx,json}\"",
@@ -133,7 +133,6 @@
     "jest-environment-jsdom": "^30.5.1",
     "mini-css-extract-plugin": "^2.9.4",
     "monaco-editor-webpack-plugin": "^7.1.1",
-    "patch-package": "^8.0.1",
     "prettier": "^3.9.6",
     "style-loader": "^4.0.0",
     "tsx": "^4.23.13",
