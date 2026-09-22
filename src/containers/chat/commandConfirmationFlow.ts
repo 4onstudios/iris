@@ -1,4 +1,4 @@
-import type { Dispatch, SetStateAction } from "react";
+import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import type { AnyRecord, ChatToolResult } from "./core";
 
 type SetMessagesFn = Dispatch<SetStateAction<AnyRecord[]>>;
@@ -37,6 +37,11 @@ type StartSequentialCommandConfirmationsArgs = {
   executeCommandConfirmation: ExecuteCommandConfirmationFn;
   terminalRef?: any;
   onOpenTerminal?: () => void;
+  // Held true from the moment a confirmation card is shown until the
+  // entire chain (approve/skip -> execute -> continuation) settles, so
+  // callers can block new sends across the full window, not just while
+  // the card's approve/skip handlers are still attached.
+  confirmationFlowActiveRef: MutableRefObject<boolean>;
 };
 
 function setConfirmationRunningMessage(
@@ -184,26 +189,37 @@ export function startSequentialCommandConfirmations({
   executeCommandConfirmation,
   terminalRef,
   onOpenTerminal,
+  confirmationFlowActiveRef,
 }: StartSequentialCommandConfirmationsArgs): { success: true; requiresConfirmation: true } {
   const resolvedConfirmationResults: ChatToolResult[] = [];
 
+  // Set as soon as the first card is queued for display and only cleared
+  // once the whole chain (including the post-confirmation continuation
+  // send) has settled, so a new turn can never overlap with an
+  // approved-but-still-executing (or still-continuing) command.
+  confirmationFlowActiveRef.current = true;
+
   const resumeAfterConfirmations = async () => {
-    if (resolvedConfirmationResults.length === 0) {
-      return;
+    try {
+      if (resolvedConfirmationResults.length === 0) {
+        return;
+      }
+
+      // Fresh id so the continuation response renders in a new assistant
+      // message instead of overwriting the resolved confirmation card.
+      const continuationMessageId =
+        typeof crypto !== "undefined" && crypto.randomUUID
+          ? `confirm-resume-${crypto.randomUUID()}`
+          : `confirm-resume-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+
+      await onSendMessage("", true, {
+        preserveLastMessage: true,
+        continuationMessageId,
+        toolResults: resolvedConfirmationResults,
+      });
+    } finally {
+      confirmationFlowActiveRef.current = false;
     }
-
-    // Fresh id so the continuation response renders in a new assistant
-    // message instead of overwriting the resolved confirmation card.
-    const continuationMessageId =
-      typeof crypto !== "undefined" && crypto.randomUUID
-        ? `confirm-resume-${crypto.randomUUID()}`
-        : `confirm-resume-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
-
-    await onSendMessage("", true, {
-      preserveLastMessage: true,
-      continuationMessageId,
-      toolResults: resolvedConfirmationResults,
-    });
   };
 
   const showConfirmationAtIndex = (index: number) => {

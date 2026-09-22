@@ -79,6 +79,10 @@ type UseChatConversationControllerResult = {
   onStopGeneration: () => void;
   handleQueuedPromptSelect: (index: number) => void;
   handleQueuedPromptRemove: (index: number) => void;
+  // True while a command confirmation is displayed, executing, or its
+  // post-approval continuation is being sent. Callers should treat this as
+  // an additional send-blocking signal alongside isGenerating.
+  confirmationFlowActiveRef: MutableRefObject<boolean>;
 };
 
 export const registerActiveRunController = (
@@ -547,6 +551,13 @@ export const useChatConversationController = ({
   const [queuedPrompts, setQueuedPrompts] = useState<string[]>([]);
   const [activeQueuedPromptIndex, setActiveQueuedPromptIndex] = useState(0);
   const activeRunControllersRef = useRef<Map<string, AbortController>>(new Map());
+  // True from the moment a command confirmation card is shown until the
+  // full chain (approve/skip -> execute -> continuation send) settles.
+  // Unlike isGenerating (which drops as soon as the run yields a pending
+  // confirmation) this stays true across the entire window, so it can gate
+  // new sends even while an approved command is still executing or its
+  // continuation hasn't started yet.
+  const confirmationFlowActiveRef = useRef(false);
 
   // currentFile / filesInContext change on every file click (auto-add to
   // context). They are only read at send time, so route them through refs —
@@ -1047,6 +1058,7 @@ export const useChatConversationController = ({
           markConfirmationPending,
           markResolvedFromKeys,
           clearPendingFromKeys,
+          confirmationFlowActiveRef,
         });
         const resultData = result as AnyRecord;
         const responseModelId =
@@ -1278,6 +1290,7 @@ export const useChatConversationController = ({
     if (
       isGenerating ||
       pendingCommandConfirmationRef.current ||
+      confirmationFlowActiveRef.current ||
       queuedPrompts.length === 0
     ) {
       return;
@@ -1327,5 +1340,6 @@ export const useChatConversationController = ({
     onStopGeneration,
     handleQueuedPromptSelect,
     handleQueuedPromptRemove,
+    confirmationFlowActiveRef,
   };
 };

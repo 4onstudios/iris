@@ -425,6 +425,7 @@ type RunConversationLoopParams<T extends AnyRecord> = {
   markConfirmationPending: (confirmation: AnyRecord) => string[];
   markResolvedFromKeys: (keys: string[]) => void;
   clearPendingFromKeys: (keys: string[]) => void;
+  confirmationFlowActiveRef: MutableRefObject<boolean>;
 };
 
 export async function runConversationLoop<T extends AnyRecord>({
@@ -457,6 +458,7 @@ export async function runConversationLoop<T extends AnyRecord>({
   markConfirmationPending,
   markResolvedFromKeys,
   clearPendingFromKeys,
+  confirmationFlowActiveRef,
 }: RunConversationLoopParams<T>): Promise<AnyRecord> {
   let continueLoop = true;
   let emptyPostToolResponseRetries = 0;
@@ -966,6 +968,7 @@ export async function runConversationLoop<T extends AnyRecord>({
           executeCommandConfirmation,
           terminalRef,
           onOpenTerminal,
+          confirmationFlowActiveRef,
         });
       };
 

@@ -1408,6 +1408,7 @@ const ChatBot = ({
     onStopGeneration,
     handleQueuedPromptSelect,
     handleQueuedPromptRemove,
+    confirmationFlowActiveRef,
   } = useChatConversationController({
     auth,
     chatSessionId: activeChatSessionId,
@@ -1573,13 +1574,17 @@ const ChatBot = ({
 
   const sendMessageIfAllowed = useCallback(
     (value: string, isRegeneration?: boolean) => {
-      if (activeCommandConfirmation) {
+      if (
+        activeCommandConfirmation ||
+        activeRunningCommand ||
+        confirmationFlowActiveRef.current
+      ) {
         return;
       }
 
       onSendMessage(value, isRegeneration);
     },
-    [activeCommandConfirmation, onSendMessage],
+    [activeCommandConfirmation, activeRunningCommand, onSendMessage],
   );
 
   const handleForceEndSession = useCallback(() => {
@@ -4499,7 +4504,11 @@ const ChatBot = ({
               : "Describe what to build next"
           }
           submitLabel={<Send className="svg-color-stroke-primary" />}
-          disabled={Boolean(activeCommandConfirmation)}
+          disabled={
+            Boolean(activeCommandConfirmation) ||
+            Boolean(activeRunningCommand) ||
+            confirmationFlowActiveRef.current
+          }
           containerClassName="chatbot-composer"
           areaClassName={composerAreaClassName}
           textareaClassName="chatbot-composer-textarea"
