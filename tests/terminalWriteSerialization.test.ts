@@ -1,4 +1,7 @@
-import { runSerializedTerminalOperation } from "../src/components/TerminalPanel";
+import {
+  pruneSettledCommandTasks,
+  runSerializedTerminalOperation,
+} from "../src/components/TerminalPanel";
 
 describe("runSerializedTerminalOperation", () => {
   it("orders a newer terminal claim after an in-flight interrupt write", async () => {
@@ -63,5 +66,66 @@ describe("runSerializedTerminalOperation", () => {
       "command-marker",
       "command-write",
     ]);
+  });
+});
+
+describe("pruneSettledCommandTasks", () => {
+  it("retains active and timed-out tasks while pruning the oldest settled tasks", () => {
+    const makeTask = (
+      taskId: string,
+      status: "running" | "timed_out" | "completed" | "failed",
+      updatedAt: number,
+    ) => ({
+      taskId,
+      command: taskId,
+      commandMarkerId: updatedAt,
+      terminalId: "terminal-1",
+      status,
+      startedAt: updatedAt,
+      updatedAt,
+    });
+    const tasks = new Map([
+      ["completed-old", makeTask("completed-old", "completed", 1)],
+      ["failed-newer", makeTask("failed-newer", "failed", 2)],
+      ["running", makeTask("running", "running", 3)],
+      ["timed-out", makeTask("timed-out", "timed_out", 4)],
+    ]);
+
+    pruneSettledCommandTasks(tasks, 2);
+
+    expect(Array.from(tasks.keys())).toEqual(["running", "timed-out"]);
+  });
+
+  it("allows the registry to exceed its soft limit rather than evict active tasks", () => {
+    const tasks = new Map([
+      [
+        "running-1",
+        {
+          taskId: "running-1",
+          command: "one",
+          commandMarkerId: 1,
+          terminalId: "terminal-1",
+          status: "running" as const,
+          startedAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      [
+        "running-2",
+        {
+          taskId: "running-2",
+          command: "two",
+          commandMarkerId: 2,
+          terminalId: "terminal-2",
+          status: "running" as const,
+          startedAt: 2,
+          updatedAt: 2,
+        },
+      ],
+    ]);
+
+    pruneSettledCommandTasks(tasks, 1);
+
+    expect(tasks.size).toBe(2);
   });
 });

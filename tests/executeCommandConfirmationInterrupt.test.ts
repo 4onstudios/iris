@@ -65,7 +65,10 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(executeInTerminal).toHaveBeenCalledWith("sleep 100");
+    expect(executeInTerminal).toHaveBeenCalledWith(
+      "sleep 100",
+      expect.objectContaining({ signal: abortController.signal }),
+    );
     expect(waitForCommandOutput).toHaveBeenCalledWith(
       expect.objectContaining({ sinceChunkId: 5, taskId: "task-1" }),
     );
@@ -164,7 +167,10 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
     await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
-    expect(executeInTerminal).toHaveBeenCalledWith("sleep 100");
+    expect(executeInTerminal).toHaveBeenCalledWith(
+      "sleep 100",
+      expect.objectContaining({ signal: abortController.signal }),
+    );
 
     abortController.abort();
     resolveLaunch?.({
@@ -182,6 +188,59 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
         taskId: "task-launch-race",
       }),
     );
+  });
+
+  it("passes cancellation into a queued launch so it can stop before writing", async () => {
+    let releaseQueuedLaunch: (() => void) | undefined;
+    const queuedLaunchBarrier = new Promise<void>((resolve) => {
+      releaseQueuedLaunch = resolve;
+    });
+    const executeInTerminal = jest.fn(
+      async (_command: string, options?: { signal?: AbortSignal }) => {
+        await queuedLaunchBarrier;
+        if (options?.signal?.aborted) {
+          return { success: false, error: "Terminal command launch was cancelled" };
+        }
+        return {
+          success: true,
+          commandMarkerId: 10,
+          taskId: "task-should-not-launch",
+        };
+      },
+    );
+    const interruptCommand = jest.fn(async () => ({ success: true }));
+    const waitForCommandOutput = jest.fn();
+    const abortController = new AbortController();
+    const terminalRef = {
+      current: {
+        isTerminalReady: () => true,
+        executeInTerminal,
+        waitForCommandOutput,
+        interruptCommand,
+        getOutput: jest.fn(() => ({ output: "", chunkCount: 0 })),
+      },
+    };
+
+    const resultPromise = executeCommandConfirmation({
+      confirmation: { command: "echo must-not-run", toolArgs: {} },
+      terminalRef,
+      abortSignal: abortController.signal,
+    });
+    resultPromise.catch(() => undefined);
+
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    abortController.abort();
+    releaseQueuedLaunch?.();
+
+    await expect(resultPromise).rejects.toMatchObject({ name: "AbortError" });
+    expect(executeInTerminal).toHaveBeenCalledWith(
+      "echo must-not-run",
+      expect.objectContaining({ signal: abortController.signal }),
+    );
+    expect(interruptCommand).not.toHaveBeenCalled();
+    expect(waitForCommandOutput).not.toHaveBeenCalled();
   });
 
   it("interrupts a timed-out task and keeps waiting for actual completion", async () => {

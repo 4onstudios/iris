@@ -63,7 +63,10 @@ export type InterruptCommandResult = {
 };
 
 export type TerminalBridgeHandle = {
-  executeInTerminal: (command: string) => Promise<ExecuteInTerminalResult>;
+  executeInTerminal: (
+    command: string,
+    options?: { signal?: AbortSignal },
+  ) => Promise<ExecuteInTerminalResult>;
   waitForCommandOutput: (
     params: WaitForCommandOutputParams,
   ) => Promise<WaitForCommandOutputResult>;

@@ -173,6 +173,28 @@ const TERMINAL_WORKSPACE_SIGNAL_IDLE_MS = 500;
 
 type TerminalCommandTask = CommandTaskInfo;
 
+const globalTerminalCommandTasks = new Map<string, TerminalCommandTask>();
+const globalTerminalActiveTaskIds = new Map<string, string>();
+const globalTerminalInputGenerations = new Map<string, number>();
+const globalTerminalWriteQueues = new Map<string, Promise<void>>();
+
+export const pruneSettledCommandTasks = (
+  tasks: Map<string, TerminalCommandTask>,
+  maxTasks = MAX_TRACKED_COMMAND_TASKS,
+): void => {
+  if (tasks.size <= maxTasks) {
+    return;
+  }
+
+  const settledTasks = Array.from(tasks.values())
+    .filter((task) => task.status === "completed" || task.status === "failed")
+    .sort((a, b) => a.updatedAt - b.updatedAt);
+  const removalCount = Math.min(tasks.size - maxTasks, settledTasks.length);
+  for (let index = 0; index < removalCount; index += 1) {
+    tasks.delete(settledTasks[index].taskId);
+  }
+};
+
 type TerminalTab = {
   id: string;
 };
@@ -785,21 +807,21 @@ const TerminalPanel = forwardRef(
   const terminalCwdByTerminalIdRef = useRef<Map<string, string>>(new Map());
   const terminalCwdSignalBufferByTerminalIdRef = useRef<Map<string, string>>(new Map());
   const activeSessionKeyRef = useRef<string>("");
-  const terminalCommandTasksRef = useRef<Map<string, TerminalCommandTask>>(new Map());
+  const terminalCommandTasksRef = useRef(globalTerminalCommandTasks);
   // Tracks, per terminalId, the taskId of the most recently started command
   // for that PTY. interruptCommand uses this to refuse sending Ctrl+C when
   // the caller's taskId is no longer the terminal's current foreground
   // command — e.g. it already completed and a newer, unrelated command has
   // since started in the same tab — instead of only checking that some
   // (possibly stale) task entry exists for that terminalId.
-  const terminalActiveTaskIdByTerminalIdRef = useRef<Map<string, string>>(new Map());
+  const terminalActiveTaskIdByTerminalIdRef = useRef(globalTerminalActiveTaskIds);
   // The per-terminal write queue serializes ownership changes with PTY
   // writes. This generation additionally protects the short gap after a
   // queued command write resolves but before executeInTerminal records its
   // taskId: if the next queued operation claims the terminal first, the
   // older command must not overwrite that newer ownership marker.
-  const terminalInputGenerationByTerminalIdRef = useRef<Map<string, number>>(new Map());
-  const terminalWriteQueueByTerminalIdRef = useRef<Map<string, Promise<void>>>(new Map());
+  const terminalInputGenerationByTerminalIdRef = useRef(globalTerminalInputGenerations);
+  const terminalWriteQueueByTerminalIdRef = useRef(globalTerminalWriteQueues);
   const claimTerminalForNewInput = (terminalId: string): number => {
     const nextGeneration =
       (terminalInputGenerationByTerminalIdRef.current.get(terminalId) ?? 0) + 1;
@@ -884,21 +906,7 @@ const TerminalPanel = forwardRef(
   }, []);
 
   const cleanupTrackedTasks = useCallback(() => {
-    const tasks = terminalCommandTasksRef.current;
-    if (tasks.size <= MAX_TRACKED_COMMAND_TASKS) {
-      return;
-    }
-
-    const sorted = Array.from(tasks.values()).sort(
-      (a, b) => a.updatedAt - b.updatedAt,
-    );
-    const overflow = sorted.length - MAX_TRACKED_COMMAND_TASKS;
-    for (let i = 0; i < overflow; i++) {
-      const task = sorted[i];
-      if (task) {
-        tasks.delete(task.taskId);
-      }
-    }
+    pruneSettledCommandTasks(terminalCommandTasksRef.current);
   }, []);
 
   const upsertCommandTask = useCallback(
@@ -1281,7 +1289,10 @@ const TerminalPanel = forwardRef(
   useImperativeHandle(
     ref,
     (): TerminalBridgeHandle => ({
-      executeInTerminal: async (command: string): Promise<ExecuteInTerminalResult> => {
+      executeInTerminal: async (
+        command: string,
+        options?: { signal?: AbortSignal },
+      ): Promise<ExecuteInTerminalResult> => {
         console.log("📡 executeInTerminal called with command:", command);
         console.log("📡 useRealTerminal:", useRealTerminal, "isOpen:", isOpen);
 
@@ -1317,6 +1328,12 @@ const TerminalPanel = forwardRef(
             terminalWriteQueueByTerminalIdRef.current,
             terminalId,
             async () => {
+              if (options?.signal?.aborted) {
+                const abortError = new Error("Terminal command launch was cancelled");
+                abortError.name = "AbortError";
+                throw abortError;
+              }
+
               // The output marker, synthetic command chunk, ownership claim,
               // task registration, and PTY write must be ordered together.
               // Otherwise an already-queued manual command can execute first
@@ -1368,7 +1385,7 @@ const TerminalPanel = forwardRef(
           return { success: true, commandMarkerId, taskId };
         } catch (error) {
           console.error("❌ Failed to execute command in terminal:", error);
-          if (taskId) {
+          if (taskId && terminalCommandTasksRef.current.has(taskId)) {
             if (terminalId && commandMarkerId !== undefined) {
               upsertCommandTask(taskId, {}, {
                 command,

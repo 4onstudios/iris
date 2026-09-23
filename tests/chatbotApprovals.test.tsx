@@ -614,7 +614,10 @@ describe("ChatBot approval modes", () => {
     expect(container.textContent).not.toContain("build ok");
     expect(container.textContent).not.toContain("all tests passed");
 
-    expect(executeInTerminal).toHaveBeenCalledWith("npm test");
+    expect(executeInTerminal).toHaveBeenCalledWith(
+      "npm test",
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     expect(waitForCommandOutput).toHaveBeenCalledWith(
       expect.objectContaining({ sinceChunkId: 17 }),
     );

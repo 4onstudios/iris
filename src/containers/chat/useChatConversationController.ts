@@ -441,18 +441,21 @@ export const executeCommandConfirmation = async ({
 
     try {
       const terminalExecutionResult =
-        await terminalRef.current?.executeInTerminal(confirmation.command);
-
-      if (!terminalExecutionResult?.success) {
-        throw new Error(
-          terminalExecutionResult?.error || "Failed to execute in terminal",
-        );
-      }
+        await terminalRef.current?.executeInTerminal(confirmation.command, {
+          signal: abortSignal,
+        });
 
       const commandMarkerId = terminalExecutionResult?.commandMarkerId;
       taskId = terminalExecutionResult?.taskId;
       if (abortRequested) {
         await interruptLaunchedTask();
+      }
+
+      if (!terminalExecutionResult?.success) {
+        throwIfAborted(abortSignal);
+        throw new Error(
+          terminalExecutionResult?.error || "Failed to execute in terminal",
+        );
       }
 
       const waitForCommandOutput = terminalRef.current?.waitForCommandOutput;
