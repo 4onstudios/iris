@@ -312,6 +312,30 @@ export const countSubmittedTerminalLines = (data: string): number => {
 // interruptCommand could still send Ctrl+C to that unrelated manual command.
 export const MANUAL_TERMINAL_INPUT_TASK_MARKER = "manual-terminal-input";
 
+export async function runSerializedTerminalOperation<T>(
+  queue: Map<string, Promise<void>>,
+  terminalId: string,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const previousOperation = queue.get(terminalId) ?? Promise.resolve();
+  const operationResult = previousOperation
+    .catch(() => undefined)
+    .then(operation);
+  const queueTail = operationResult.then(
+    () => undefined,
+    () => undefined,
+  );
+  queue.set(terminalId, queueTail);
+
+  try {
+    return await operationResult;
+  } finally {
+    if (queue.get(terminalId) === queueTail) {
+      queue.delete(terminalId);
+    }
+  }
+}
+
 type CompletionSignalParseResult = {
   completionSignalBuffer: string;
   completed: boolean;
@@ -735,20 +759,13 @@ const TerminalPanel = forwardRef(
   // since started in the same tab — instead of only checking that some
   // (possibly stale) task entry exists for that terminalId.
   const terminalActiveTaskIdByTerminalIdRef = useRef<Map<string, string>>(new Map());
-  // A monotonically increasing per-terminal counter, bumped synchronously
-  // (before any await) whenever something is about to claim ownership of a
-  // terminal's foreground process — either executeInTerminal about to write
-  // a command, or the user's own onData handler about to submit one.
-  // executeInTerminal's PTY write is asynchronous, so between the moment it
-  // decides to claim the terminal and the moment that write resolves, the
-  // user can type a command of their own; without this, the async
-  // executeInTerminal write's completion would blindly overwrite
-  // terminalActiveTaskIdByTerminalIdRef with its own (now-stale) taskId,
-  // clobbering the user's newer manual claim. Recording the generation at
-  // claim time and only applying the ownership update if it's still current
-  // when the write resolves means whichever claim happened *last* wins,
-  // regardless of which async write resolves last.
+  // The per-terminal write queue serializes ownership changes with PTY
+  // writes. This generation additionally protects the short gap after a
+  // queued command write resolves but before executeInTerminal records its
+  // taskId: if the next queued operation claims the terminal first, the
+  // older command must not overwrite that newer ownership marker.
   const terminalInputGenerationByTerminalIdRef = useRef<Map<string, number>>(new Map());
+  const terminalWriteQueueByTerminalIdRef = useRef<Map<string, Promise<void>>>(new Map());
   const claimTerminalForNewInput = (terminalId: string): number => {
     const nextGeneration =
       (terminalInputGenerationByTerminalIdRef.current.get(terminalId) ?? 0) + 1;
@@ -888,6 +905,7 @@ const TerminalPanel = forwardRef(
     terminalCwdSignalBufferByTerminalIdRef.current.delete(terminalId);
     terminalActiveTaskIdByTerminalIdRef.current.delete(terminalId);
     terminalInputGenerationByTerminalIdRef.current.delete(terminalId);
+    terminalWriteQueueByTerminalIdRef.current.delete(terminalId);
   }, []);
 
   const appendTerminalOutputChunk = useCallback((
@@ -1271,23 +1289,27 @@ const TerminalPanel = forwardRef(
           taskStartedAt = Date.now();
           const terminalInput = `${command}\n`;
           const submittedLineCount = countSubmittedTerminalLines(terminalInput);
-          // Claim the terminal synchronously, before awaiting the write
-          // below — see terminalInputGenerationByTerminalIdRef's comment.
-          // If the user types their own command while this write is still
-          // in flight, their claim will bump the generation past this one,
-          // so the ownership update after the await can detect it lost the
-          // race and skip overwriting the user's marker.
-          const inputGeneration = claimTerminalForNewInput(terminalId);
+          // Claim and write as one serialized operation. The generation check
+          // below still protects the gap after this write resolves but before
+          // this task's ownership marker is applied.
           // Increment before awaiting the write because the PTY can flush a
           // completion before invoke() resolves. Count each submission so a
           // multi-line command reserves one slot per completion.
           pendingWorkspaceSignalRef.current += submittedLineCount;
+          let inputGeneration: number;
           try {
-            // Write the command to the terminal with newline to execute it
-            await invoke("write_to_terminal", {
+            inputGeneration = await runSerializedTerminalOperation(
+              terminalWriteQueueByTerminalIdRef.current,
               terminalId,
-              data: terminalInput,
-            });
+              async () => {
+                const claimedGeneration = claimTerminalForNewInput(terminalId);
+                await invoke("write_to_terminal", {
+                  terminalId,
+                  data: terminalInput,
+                });
+                return claimedGeneration;
+              },
+            );
           } catch (writeError) {
             pendingWorkspaceSignalRef.current = Math.max(
               0,
@@ -1488,25 +1510,32 @@ const TerminalPanel = forwardRef(
           // actually running AND is still the most recently started command
           // on that terminalId — otherwise sending Ctrl+C could interrupt
           // whatever unrelated work has since taken over that terminal.
-          const isTaskFinished =
-            trackedTask.status === "completed" ||
-            trackedTask.status === "failed";
-          const currentTaskIdForTerminal =
-            terminalActiveTaskIdByTerminalIdRef.current.get(trackedTask.terminalId);
-          const stillOwnsTerminal = currentTaskIdForTerminal === taskId;
-          if (isTaskFinished || !stillOwnsTerminal) {
-            return {
-              success: false,
-              error: `Task ${taskId} is no longer the active command on its terminal; refusing to interrupt an unrelated terminal`,
-            };
-          }
-
           try {
-            await invoke("write_to_terminal", {
-              terminalId: trackedTask.terminalId,
-              data: "\x03",
-            });
-            return { success: true };
+            return await runSerializedTerminalOperation(
+              terminalWriteQueueByTerminalIdRef.current,
+              trackedTask.terminalId,
+              async () => {
+                const currentTask = terminalCommandTasksRef.current.get(taskId);
+                const isTaskFinished =
+                  currentTask?.status === "completed" ||
+                  currentTask?.status === "failed";
+                const stillOwnsTerminal =
+                  currentTask?.terminalId === trackedTask.terminalId &&
+                  terminalActiveTaskIdByTerminalIdRef.current.get(trackedTask.terminalId) === taskId;
+                if (isTaskFinished || !stillOwnsTerminal) {
+                  return {
+                    success: false,
+                    error: `Task ${taskId} is no longer the active command on its terminal; refusing to interrupt an unrelated terminal`,
+                  };
+                }
+
+                await invoke("write_to_terminal", {
+                  terminalId: trackedTask.terminalId,
+                  data: "\x03",
+                });
+                return { success: true };
+              },
+            );
           } catch (error) {
             console.error("❌ Failed to interrupt terminal command:", error);
             return {
@@ -1530,7 +1559,11 @@ const TerminalPanel = forwardRef(
           // user pressing Ctrl+C in the terminal would send — so an
           // approved-but-cancelled command is actually asked to stop
           // running instead of merely being abandoned by the JS-side wait.
-          await invoke("write_to_terminal", { terminalId, data: "\x03" });
+          await runSerializedTerminalOperation(
+            terminalWriteQueueByTerminalIdRef.current,
+            terminalId,
+            () => invoke("write_to_terminal", { terminalId, data: "\x03" }),
+          );
           return { success: true };
         } catch (error) {
           console.error("❌ Failed to interrupt terminal command:", error);
@@ -1842,30 +1875,25 @@ const TerminalPanel = forwardRef(
           if (submittedLineCount > 0) {
             pendingWorkspaceSignalRef.current += submittedLineCount;
           }
-          if (id && submittedLineCount > 0) {
-            // The user just submitted their own command line by typing
-            // directly into the terminal. This takes over the PTY's
-            // foreground process the same way an executeInTerminal call
-            // would, but it never gets a taskId of its own, so without this
-            // the map would still show a stale (possibly already-finished)
-            // approved task as "current" — letting a late interruptCommand
-            // for that old task send Ctrl+C to this unrelated manual one.
-            // Bumping the generation here (synchronously, before this
-            // handler's own write below) ensures this claim always wins
-            // over any executeInTerminal write that's still in flight, even
-            // if that write's async resolution happens afterwards.
-            claimTerminalForNewInput(id);
-            terminalActiveTaskIdByTerminalIdRef.current.set(
-              id,
-              MANUAL_TERMINAL_INPUT_TASK_MARKER,
-            );
-          }
           if (id) {
             try {
-              await invoke("write_to_terminal", {
-                terminalId: id,
-                data: data,
-              });
+              await runSerializedTerminalOperation(
+                terminalWriteQueueByTerminalIdRef.current,
+                id,
+                async () => {
+                if (submittedLineCount > 0) {
+                  claimTerminalForNewInput(id);
+                  terminalActiveTaskIdByTerminalIdRef.current.set(
+                    id,
+                    MANUAL_TERMINAL_INPUT_TASK_MARKER,
+                  );
+                }
+                await invoke("write_to_terminal", {
+                  terminalId: id,
+                  data,
+                });
+              },
+              );
             } catch (writeError) {
               pendingWorkspaceSignalRef.current = Math.max(
                 0,
@@ -3113,10 +3141,21 @@ const TerminalPanel = forwardRef(
 
       if (session?.terminalId) {
         try {
-          await invoke("write_to_terminal", {
-            terminalId: session.terminalId,
-            data: "\u0015\fpwd\n",
-          });
+          await runSerializedTerminalOperation(
+            terminalWriteQueueByTerminalIdRef.current,
+            session.terminalId,
+            async () => {
+              claimTerminalForNewInput(session.terminalId);
+              terminalActiveTaskIdByTerminalIdRef.current.set(
+                session.terminalId,
+                MANUAL_TERMINAL_INPUT_TASK_MARKER,
+              );
+              await invoke("write_to_terminal", {
+                terminalId: session.terminalId,
+                data: "\u0015\fpwd\n",
+              });
+            },
+          );
           return;
         } catch (error) {
           console.warn("Failed to clear backend terminal:", error);

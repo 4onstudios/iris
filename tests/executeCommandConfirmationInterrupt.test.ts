@@ -231,4 +231,41 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
       timedOut: false,
     });
   });
+
+  it("fails after the bounded post-interrupt wait when completion never arrives", async () => {
+    const executeInTerminal = jest.fn(async () => ({
+      success: true,
+      commandMarkerId: 15,
+      taskId: "task-stuck",
+    }));
+    const interruptCommand = jest.fn(async () => ({ success: true }));
+    const timedOutResult = {
+      success: true,
+      output: "still running",
+      chunkCount: 1,
+      completed: false,
+      timedOut: true,
+    };
+    const waitForCommandOutput = jest.fn(async () => timedOutResult);
+    const terminalRef = {
+      current: {
+        isTerminalReady: () => true,
+        executeInTerminal,
+        waitForCommandOutput,
+        interruptCommand,
+        getOutput: jest.fn(() => ({ output: "", chunkCount: 0 })),
+      },
+    };
+
+    await expect(
+      executeCommandConfirmation({
+        confirmation: { command: "trap '' INT; sleep 100", toolArgs: { timeout: 1 } },
+        terminalRef,
+        abortSignal: new AbortController().signal,
+      }),
+    ).rejects.toThrow("did not finish after interruption");
+
+    expect(interruptCommand).toHaveBeenCalledTimes(1);
+    expect(waitForCommandOutput).toHaveBeenCalledTimes(2);
+  });
 });

@@ -23,6 +23,7 @@ const TERMINAL_REF_TIMEOUT = 6000;
 const TERMINAL_READY_TIMEOUT = 15000;
 const DEFAULT_TERMINAL_OUTPUT_WAIT_MS = 25000;
 const MAX_TERMINAL_OUTPUT_WAIT_MS = 10 * 60 * 1000;
+const POST_INTERRUPT_COMPLETION_WAIT_MS = 5000;
 const ATTACHMENT_PREVIEW_MAX_EDGE_PX = 240;
 const MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH = 180_000;
 
@@ -413,19 +414,25 @@ export const executeCommandConfirmation = async ({
     let taskId: string | undefined;
     let abortRequested = false;
     let interruptRequested = false;
-    const interruptLaunchedTask = () => {
+    let interruptPromise: Promise<void> | null = null;
+    const interruptLaunchedTask = (): Promise<void> => {
       abortRequested = true;
       const interrupt = terminalRef.current?.interruptCommand;
       if (
-        interruptRequested ||
         typeof interrupt !== "function" ||
         !taskId
       ) {
-        return;
+        return interruptPromise ?? Promise.resolve();
       }
 
-      interruptRequested = true;
-      interrupt(taskId).catch(() => undefined);
+      if (!interruptRequested) {
+        interruptRequested = true;
+        interruptPromise = interrupt(taskId).then(
+          () => undefined,
+          () => undefined,
+        );
+      }
+      return interruptPromise ?? Promise.resolve();
     };
     const removeAbortInterruptListener = registerAbortListener(
       abortSignal,
@@ -445,7 +452,7 @@ export const executeCommandConfirmation = async ({
       const commandMarkerId = terminalExecutionResult?.commandMarkerId;
       taskId = terminalExecutionResult?.taskId;
       if (abortRequested) {
-        interruptLaunchedTask();
+        await interruptLaunchedTask();
       }
 
       const waitForCommandOutput = terminalRef.current?.waitForCommandOutput;
@@ -470,23 +477,31 @@ export const executeCommandConfirmation = async ({
           // it away — so the guard is only released once the command's own
           // output reflects that it actually finished (or this wait's own
           // timeout elapses), not the moment cancellation was requested.
-          let polledOutput: AnyRecord;
-          do {
+          let polledOutput: AnyRecord = await waitForCommandOutput({
+            sinceChunkId: commandMarkerId,
+            taskId,
+            timeoutMs: waitTimeoutMs,
+          });
+
+          if (polledOutput?.timedOut === true && polledOutput?.completed !== true) {
+            // A wait timeout is not process completion. Interrupt the task
+            // while ownership is still verified, then allow a bounded grace
+            // wait for its completion signal. If the process ignores SIGINT
+            // or the signal never arrives, fail explicitly instead of keeping
+            // the confirmation/session guard active forever.
+            await interruptLaunchedTask();
             polledOutput = await waitForCommandOutput({
               sinceChunkId: commandMarkerId,
               taskId,
-              timeoutMs: waitTimeoutMs,
+              timeoutMs: POST_INTERRUPT_COMPLETION_WAIT_MS,
             });
+          }
 
-            if (polledOutput?.timedOut === true && polledOutput?.completed !== true) {
-              // A wait timeout is not process completion. Interrupt the task
-              // while ownership is still verified, then continue observing
-              // the same task until its completion signal arrives. Releasing
-              // the confirmation guard on the first timeout would allow a new
-              // turn to overlap the still-running PTY process.
-              interruptLaunchedTask();
-            }
-          } while (polledOutput?.timedOut === true && polledOutput?.completed !== true);
+          if (polledOutput?.timedOut === true && polledOutput?.completed !== true) {
+            throw new Error(
+              `Terminal command ${taskId || "unknown"} did not finish after interruption`,
+            );
+          }
 
           throwIfAborted(abortSignal);
 
