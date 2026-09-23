@@ -40,7 +40,7 @@ export const AgentConfigSchema = z.object({
   maxSteps: z.number().int().positive().default(50),
 
   // Tool permissions
-  tools: z.record(z.boolean()).default({}),
+  tools: z.record(z.string(), z.boolean()).default({}),
 
   // Permission system
   permission: z
@@ -51,7 +51,7 @@ export const AgentConfigSchema = z.object({
       fileWrite: PermissionLevel.default("allow"),
       fileDelete: PermissionLevel.default("ask"),
     })
-    .default({}),
+    .prefault({}),
 
   // Custom prompt
   prompt: z.string().optional(),
