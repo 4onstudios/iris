@@ -344,6 +344,7 @@ describe("startSequentialCommandConfirmations", () => {
     // Nothing was executing (the card was merely displayed), so the guard
     // should be released right away rather than waiting for anything.
     expect(confirmationFlowActiveRef.current).toBe(0);
+    expect(invalidatedConfirmationFlowTokensRef.current.size).toBe(0);
   });
 
   it("aborts the flow's execution controller so an approved command can be cancelled", async () => {

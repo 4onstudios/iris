@@ -127,4 +127,60 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
     expect(executeInTerminal).not.toHaveBeenCalled();
     expect(interruptCommand).not.toHaveBeenCalled();
   });
+
+  it("interrupts when abort occurs after the PTY write but before launch metadata resolves", async () => {
+    let resolveLaunch: ((value: unknown) => void) | undefined;
+    const executeInTerminal = jest.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveLaunch = resolve;
+        }),
+    );
+    const interruptCommand = jest.fn(async () => ({ success: true }));
+    const waitForCommandOutput = jest.fn(async () => ({
+      success: true,
+      output: "",
+      chunkCount: 0,
+      timedOut: false,
+    }));
+    const terminalRef = {
+      current: {
+        isTerminalReady: () => true,
+        executeInTerminal,
+        waitForCommandOutput,
+        interruptCommand,
+        getOutput: jest.fn(() => ({ output: "", chunkCount: 0 })),
+      },
+    };
+    const abortController = new AbortController();
+
+    const resultPromise = executeCommandConfirmation({
+      confirmation: { command: "sleep 100", toolArgs: {} },
+      terminalRef,
+      abortSignal: abortController.signal,
+    });
+    resultPromise.catch(() => undefined);
+
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(executeInTerminal).toHaveBeenCalledWith("sleep 100");
+
+    abortController.abort();
+    resolveLaunch?.({
+      success: true,
+      commandMarkerId: 9,
+      taskId: "task-launch-race",
+    });
+
+    await expect(resultPromise).rejects.toMatchObject({ name: "AbortError" });
+    expect(interruptCommand).toHaveBeenCalledTimes(1);
+    expect(interruptCommand).toHaveBeenCalledWith("task-launch-race");
+    expect(waitForCommandOutput).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sinceChunkId: 9,
+        taskId: "task-launch-race",
+      }),
+    );
+  });
 });

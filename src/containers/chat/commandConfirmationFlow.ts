@@ -179,6 +179,7 @@ export function invalidateActiveConfirmationFlow(
   invalidatedConfirmationFlowTokensRef.current.add(activeToken);
 
   if (!confirmationFlowExecutingRef.current) {
+    invalidatedConfirmationFlowTokensRef.current.delete(activeToken);
     confirmationFlowActiveRef.current = 0;
     notifyConfirmationFlowChanged();
   }

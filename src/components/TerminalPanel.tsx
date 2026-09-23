@@ -1494,9 +1494,8 @@ const TerminalPanel = forwardRef(
             trackedTask.status === "failed";
           const currentTaskIdForTerminal =
             terminalActiveTaskIdByTerminalIdRef.current.get(trackedTask.terminalId);
-          const isSupersededByNewerCommand =
-            currentTaskIdForTerminal !== undefined && currentTaskIdForTerminal !== taskId;
-          if (isTaskFinished || isSupersededByNewerCommand) {
+          const stillOwnsTerminal = currentTaskIdForTerminal === taskId;
+          if (isTaskFinished || !stillOwnsTerminal) {
             return {
               success: false,
               error: `Task ${taskId} is no longer the active command on its terminal; refusing to interrupt an unrelated terminal`,

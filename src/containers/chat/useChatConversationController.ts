@@ -410,107 +410,119 @@ export const executeCommandConfirmation = async ({
 
     throwIfAborted(abortSignal);
 
-    const terminalExecutionResult =
-      await terminalRef.current?.executeInTerminal(confirmation.command);
+    let taskId: string | undefined;
+    let abortRequested = false;
+    let interruptRequested = false;
+    const interruptLaunchedTask = () => {
+      abortRequested = true;
+      const interrupt = terminalRef.current?.interruptCommand;
+      if (
+        interruptRequested ||
+        typeof interrupt !== "function" ||
+        !taskId
+      ) {
+        return;
+      }
 
-    if (!terminalExecutionResult?.success) {
-      throw new Error(
-        terminalExecutionResult?.error || "Failed to execute in terminal",
-      );
-    }
+      interruptRequested = true;
+      interrupt(taskId).catch(() => undefined);
+    };
+    const removeAbortInterruptListener = registerAbortListener(
+      abortSignal,
+      interruptLaunchedTask,
+    );
 
-    const commandMarkerId = terminalExecutionResult?.commandMarkerId;
-    const taskId = terminalExecutionResult?.taskId;
-    const waitForCommandOutput = terminalRef.current?.waitForCommandOutput;
-    const getOutput = terminalRef.current?.getOutput;
-    const toolTimeoutMsRaw =
-      typeof confirmation?.toolArgs?.timeout === "number"
-        ? Number(confirmation.toolArgs.timeout)
-        : NaN;
-    const waitTimeoutMs = Number.isFinite(toolTimeoutMsRaw)
-      ? Math.max(DEFAULT_TERMINAL_OUTPUT_WAIT_MS, Math.min(toolTimeoutMsRaw + 2000, MAX_TERMINAL_OUTPUT_WAIT_MS))
-      : DEFAULT_TERMINAL_OUTPUT_WAIT_MS;
+    try {
+      const terminalExecutionResult =
+        await terminalRef.current?.executeInTerminal(confirmation.command);
 
-    if (typeof commandMarkerId === "number") {
-      if (typeof waitForCommandOutput === "function") {
-        // The command has already been written to the PTY at this point, so
-        // unlike the earlier waits above, abandoning this one early would
-        // only stop the JS side from watching it — the underlying process
-        // would keep running with nothing left guarding against a new turn
-        // overlapping with it. Instead, on abort we (a) send a best-effort
-        // terminal interrupt (Ctrl+C) so the command is actually asked to
-        // stop, and (b) keep awaiting this same wait — rather than racing
-        // it away — so the guard is only released once the command's own
-        // output reflects that it actually finished (or this wait's own
-        // timeout elapses), not the moment cancellation was requested.
-        const interruptOnAbort = () => {
-          // Only invoke the interrupt when both the bridge method and a
-          // concrete taskId are present: `interruptCommand` is optional on
-          // the bridge (older/other terminal implementations may omit it),
-          // and TerminalPanel's implementation falls back to whatever
-          // terminal is currently active when taskId is missing — sending
-          // Ctrl+C there could hit a completely unrelated command instead
-          // of this one.
-          const interrupt = terminalRef.current?.interruptCommand;
-          if (typeof interrupt !== "function" || !taskId) {
-            return;
-          }
-          interrupt(taskId).catch(() => undefined);
-        };
-        const removeAbortInterruptListener = registerAbortListener(abortSignal, interruptOnAbort);
-        let polledOutput: AnyRecord;
-        try {
-          polledOutput = await waitForCommandOutput({
+      if (!terminalExecutionResult?.success) {
+        throw new Error(
+          terminalExecutionResult?.error || "Failed to execute in terminal",
+        );
+      }
+
+      const commandMarkerId = terminalExecutionResult?.commandMarkerId;
+      taskId = terminalExecutionResult?.taskId;
+      if (abortRequested) {
+        interruptLaunchedTask();
+      }
+
+      const waitForCommandOutput = terminalRef.current?.waitForCommandOutput;
+      const getOutput = terminalRef.current?.getOutput;
+      const toolTimeoutMsRaw =
+        typeof confirmation?.toolArgs?.timeout === "number"
+          ? Number(confirmation.toolArgs.timeout)
+          : NaN;
+      const waitTimeoutMs = Number.isFinite(toolTimeoutMsRaw)
+        ? Math.max(DEFAULT_TERMINAL_OUTPUT_WAIT_MS, Math.min(toolTimeoutMsRaw + 2000, MAX_TERMINAL_OUTPUT_WAIT_MS))
+        : DEFAULT_TERMINAL_OUTPUT_WAIT_MS;
+
+      if (typeof commandMarkerId === "number") {
+        if (typeof waitForCommandOutput === "function") {
+          // The command has already been written to the PTY at this point, so
+          // unlike the earlier waits above, abandoning this one early would
+          // only stop the JS side from watching it — the underlying process
+          // would keep running with nothing left guarding against a new turn
+          // overlapping with it. Instead, on abort we (a) send a best-effort
+          // terminal interrupt (Ctrl+C) so the command is actually asked to
+          // stop, and (b) keep awaiting this same wait — rather than racing
+          // it away — so the guard is only released once the command's own
+          // output reflects that it actually finished (or this wait's own
+          // timeout elapses), not the moment cancellation was requested.
+          const polledOutput: AnyRecord = await waitForCommandOutput({
             sinceChunkId: commandMarkerId,
             taskId,
             timeoutMs: waitTimeoutMs,
           });
-        } finally {
-          removeAbortInterruptListener();
-        }
 
-        throwIfAborted(abortSignal);
+          throwIfAborted(abortSignal);
 
-        if (!polledOutput?.output && typeof getOutput === "function") {
-          const fallback = getOutput({ sinceChunkId: commandMarkerId });
+          if (!polledOutput?.output && typeof getOutput === "function") {
+            const fallback = getOutput({ sinceChunkId: commandMarkerId });
+            return {
+              result: {
+                ...(typeof taskId === "string" ? { taskId } : {}),
+                commandMarkerId,
+                ...polledOutput,
+                output: fallback.output || polledOutput.output,
+              },
+            };
+          }
           return {
             result: {
               ...(typeof taskId === "string" ? { taskId } : {}),
               commandMarkerId,
-              ...polledOutput,
-              output: fallback.output || polledOutput.output,
+              ...(polledOutput || {}),
             },
           };
         }
-        return {
-          result: {
-            ...(typeof taskId === "string" ? { taskId } : {}),
-            commandMarkerId,
-            ...(polledOutput || {}),
-          },
-        };
+
+        if (typeof getOutput === "function") {
+          throwIfAborted(abortSignal);
+          const snapshot = getOutput({ sinceChunkId: commandMarkerId });
+          return {
+            result: {
+              ...(typeof taskId === "string" ? { taskId } : {}),
+              commandMarkerId,
+              output: snapshot.output,
+              chunkCount: snapshot.chunkCount,
+            },
+          };
+        }
       }
 
-      if (typeof getOutput === "function") {
-        const snapshot = getOutput({ sinceChunkId: commandMarkerId });
-        return {
-          result: {
-            ...(typeof taskId === "string" ? { taskId } : {}),
-            commandMarkerId,
-            output: snapshot.output,
-            chunkCount: snapshot.chunkCount,
-          },
-        };
-      }
+      throwIfAborted(abortSignal);
+      return {
+        result: {
+          output: "Command sent to terminal",
+          ...(typeof taskId === "string" ? { taskId } : {}),
+          ...(typeof commandMarkerId === "number" ? { commandMarkerId } : {}),
+        },
+      };
+    } finally {
+      removeAbortInterruptListener();
     }
-
-    return {
-      result: {
-        output: "Command sent to terminal",
-        ...(typeof taskId === "string" ? { taskId } : {}),
-        ...(typeof commandMarkerId === "number" ? { commandMarkerId } : {}),
-      },
-    };
   }
 
   const execRes = await fetch(resolveApiUrl("/api/agent/command-confirmation"), {
