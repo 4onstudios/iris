@@ -950,6 +950,14 @@ export async function runConversationLoop<T extends AnyRecord>({
               });
               markResolvedFromKeys(confirmationKeys);
             } catch (error) {
+              if (
+                abortSignal.aborted ||
+                (error instanceof Error && error.name === "AbortError")
+              ) {
+                markResolvedFromKeys(confirmationKeys);
+                throw error;
+              }
+
               failedApprovals++;
               autoExecutedToolResults.push({
                 tool: confirmation.toolName,
@@ -1473,6 +1481,14 @@ export async function runConversationLoop<T extends AnyRecord>({
       };
     } catch (error: unknown) {
       const err = error as AnyRecord;
+      if (
+        abortSignal.aborted ||
+        err.name === "AbortError" ||
+        err.name === "CanceledError"
+      ) {
+        throw error;
+      }
+
       console.error("❌ Error in conversation loop:", error);
       console.error("🔍 Error details:");
       console.error("  - error.message:", err.message);

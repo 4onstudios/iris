@@ -186,6 +186,35 @@ describe("runConversationLoop", () => {
     });
   });
 
+  it("propagates cancellation while auto-executing pending confirmations", async () => {
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: {
+        get: jest.fn(() => "application/json"),
+      },
+      json: jest.fn().mockResolvedValue({
+        success: true,
+        requiresConfirmation: true,
+        pendingConfirmations: [
+          {
+            toolName: "runTerminalCommand",
+            toolArgs: { command: "sleep 30" },
+          },
+        ],
+      }),
+    });
+
+    const cancellation = new DOMException("Command execution cancelled", "AbortError");
+    const { params } = createParams({});
+    params.approvalMode = "Bypass Approvals" as any;
+    params.executeCommandConfirmation = jest.fn().mockRejectedValue(cancellation);
+
+    await expect(runConversationLoop(params as any)).rejects.toBe(cancellation);
+    expect(params.markResolvedFromKeys).toHaveBeenCalledWith(["pending-key"]);
+    expect(params.clearPendingFromKeys).toHaveBeenCalledWith(["pending-key"]);
+  });
+
   it("returns the assistant response when no tool calls are requested", async () => {
     (global.fetch as jest.Mock).mockResolvedValue({
       ok: true,

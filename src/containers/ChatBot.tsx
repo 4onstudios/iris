@@ -1622,6 +1622,11 @@ const ChatBot = ({
       confirmationFlowExecutingRef,
       notifyConfirmationFlowChanged,
     );
+    cancelDanglingConfirmationMessages(
+      setMessages,
+      "⚠️ Cancelled: active session ended.",
+      markConfirmationResolved,
+    );
 
     setMessages((prev) => {
       const next = [...prev];
@@ -1654,7 +1659,17 @@ const ChatBot = ({
 
       return prev;
     });
-  }, [onStopGeneration, setActiveQueuedPromptIndex, setMessages, setQueuedPrompts]);
+  }, [
+    confirmationFlowActiveRef,
+    confirmationFlowExecutingRef,
+    invalidatedConfirmationFlowTokensRef,
+    markConfirmationResolved,
+    notifyConfirmationFlowChanged,
+    onStopGeneration,
+    setActiveQueuedPromptIndex,
+    setMessages,
+    setQueuedPrompts,
+  ]);
 
   const applyComposerState = useCallback((state: ChatEditingComposerState) => {
     setCurrentFileChanges(state.changes);
