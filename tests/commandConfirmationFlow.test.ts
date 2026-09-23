@@ -294,6 +294,65 @@ describe("startSequentialCommandConfirmations", () => {
     expect(confirmationFlowActiveRef.current).toBe(0);
   });
 
+  it("keeps the send guard set while the final continuation is pending", async () => {
+    let messages: Record<string, unknown>[] = [];
+    let resolveContinuation: (() => void) | undefined;
+    const continuationPromise = new Promise<void>((resolve) => {
+      resolveContinuation = resolve;
+    });
+    const confirmationFlowActiveRef = { current: 0 };
+    const invalidatedConfirmationFlowTokensRef = { current: new Set<number>() };
+    const confirmationFlowExecutingRef = { current: false };
+    const confirmationExecutionControllerRef: { current: AbortController | null } = {
+      current: null,
+    };
+
+    startSequentialCommandConfirmations({
+      confirmationsToHandle: [
+        {
+          confirmationId: "conf-continuation",
+          command: "echo continue",
+          toolName: "runTerminalCommand",
+          toolArgs: { command: "echo continue" },
+        },
+      ],
+      assistantMessageId: "assistant-1",
+      setMessages: (updater) => {
+        messages = typeof updater === "function" ? updater(messages) : updater;
+      },
+      onSendMessage: async () => continuationPromise,
+      markConfirmationPending: () => ["id:conf-continuation"],
+      markResolvedFromKeys: () => undefined,
+      saveTerminalAutoApproveRule: () => undefined,
+      executeCommandConfirmation: async () => ({ result: { success: true } }),
+      confirmationFlowActiveRef,
+      invalidatedConfirmationFlowTokensRef,
+      confirmationFlowExecutingRef,
+      confirmationExecutionControllerRef,
+      notifyConfirmationFlowChanged: () => undefined,
+    });
+
+    const confirmation = messages[0] as Record<string, unknown>;
+    const approvePromise = (confirmation.onApprove as () => Promise<void>)();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(confirmationFlowExecutingRef.current).toBe(true);
+    const activeToken = confirmationFlowActiveRef.current;
+    invalidateActiveConfirmationFlow(
+      confirmationFlowActiveRef,
+      invalidatedConfirmationFlowTokensRef,
+      confirmationFlowExecutingRef,
+      () => undefined,
+    );
+    expect(confirmationFlowActiveRef.current).toBe(activeToken);
+
+    resolveContinuation?.();
+    await approvePromise;
+    expect(confirmationFlowExecutingRef.current).toBe(false);
+    expect(confirmationFlowActiveRef.current).toBe(0);
+  });
+
   it("clears the send guard immediately when invalidated while merely awaiting approval", () => {
     let messages: Record<string, unknown>[] = [];
 

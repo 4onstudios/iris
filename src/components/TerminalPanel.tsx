@@ -1490,7 +1490,6 @@ const TerminalPanel = forwardRef(
           // whatever unrelated work has since taken over that terminal.
           const isTaskFinished =
             trackedTask.status === "completed" ||
-            trackedTask.status === "timed_out" ||
             trackedTask.status === "failed";
           const currentTaskIdForTerminal =
             terminalActiveTaskIdByTerminalIdRef.current.get(trackedTask.terminalId);

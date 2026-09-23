@@ -597,12 +597,18 @@ export function startSequentialCommandConfirmations({
           );
         }
       } finally {
-        // Execution has settled (success, failure, or cancellation) —
-        // invalidateActiveConfirmationFlow may now safely clear the guard
-        // once queueNext() below determines whether that's still pending.
-        confirmationFlowExecutingRef.current = false;
         markResolvedFromKeys(sourceConfirmationKeys);
-        await queueNext();
+        try {
+          // Keep the busy flag set through queueNext: for the final card this
+          // includes the async continuation send, so a session transition
+          // cannot release the guard before that continuation has registered
+          // and settled. If another approval card is queued, queueNext returns
+          // synchronously after displaying it and the flag becomes false,
+          // allowing that merely-pending card to be invalidated immediately.
+          await queueNext();
+        } finally {
+          confirmationFlowExecutingRef.current = false;
+        }
       }
     };
 

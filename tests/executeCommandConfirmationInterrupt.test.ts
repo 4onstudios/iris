@@ -183,4 +183,52 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
       }),
     );
   });
+
+  it("interrupts a timed-out task and keeps waiting for actual completion", async () => {
+    const executeInTerminal = jest.fn(async () => ({
+      success: true,
+      commandMarkerId: 12,
+      taskId: "task-timeout",
+    }));
+    const interruptCommand = jest.fn(async () => ({ success: true }));
+    const waitForCommandOutput = jest
+      .fn()
+      .mockResolvedValueOnce({
+        success: true,
+        output: "still running",
+        chunkCount: 1,
+        completed: false,
+        timedOut: true,
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        output: "interrupted",
+        chunkCount: 2,
+        completed: true,
+        timedOut: false,
+      });
+    const terminalRef = {
+      current: {
+        isTerminalReady: () => true,
+        executeInTerminal,
+        waitForCommandOutput,
+        interruptCommand,
+        getOutput: jest.fn(() => ({ output: "", chunkCount: 0 })),
+      },
+    };
+
+    const result = await executeCommandConfirmation({
+      confirmation: { command: "sleep 100", toolArgs: { timeout: 1 } },
+      terminalRef,
+      abortSignal: new AbortController().signal,
+    });
+
+    expect(interruptCommand).toHaveBeenCalledWith("task-timeout");
+    expect(waitForCommandOutput).toHaveBeenCalledTimes(2);
+    expect(result.result).toMatchObject({
+      taskId: "task-timeout",
+      completed: true,
+      timedOut: false,
+    });
+  });
 });

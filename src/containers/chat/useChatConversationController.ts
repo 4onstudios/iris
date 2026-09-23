@@ -470,11 +470,23 @@ export const executeCommandConfirmation = async ({
           // it away — so the guard is only released once the command's own
           // output reflects that it actually finished (or this wait's own
           // timeout elapses), not the moment cancellation was requested.
-          const polledOutput: AnyRecord = await waitForCommandOutput({
-            sinceChunkId: commandMarkerId,
-            taskId,
-            timeoutMs: waitTimeoutMs,
-          });
+          let polledOutput: AnyRecord;
+          do {
+            polledOutput = await waitForCommandOutput({
+              sinceChunkId: commandMarkerId,
+              taskId,
+              timeoutMs: waitTimeoutMs,
+            });
+
+            if (polledOutput?.timedOut === true && polledOutput?.completed !== true) {
+              // A wait timeout is not process completion. Interrupt the task
+              // while ownership is still verified, then continue observing
+              // the same task until its completion signal arrives. Releasing
+              // the confirmation guard on the first timeout would allow a new
+              // turn to overlap the still-running PTY process.
+              interruptLaunchedTask();
+            }
+          } while (polledOutput?.timedOut === true && polledOutput?.completed !== true);
 
           throwIfAborted(abortSignal);
 

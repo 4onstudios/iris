@@ -1161,6 +1161,27 @@ const ChatBot = ({
   );
   const [isChatSessionReady, setIsChatSessionReady] = useState(false);
   const [isSessionListView, setIsSessionListView] = useState(true);
+  const [isSessionTransitioning, setIsSessionTransitioning] = useState(false);
+  const sessionTransitionDepthRef = useRef(0);
+  const beginSessionTransition = useCallback(() => {
+    sessionTransitionDepthRef.current += 1;
+    setIsSessionTransitioning(true);
+
+    let ended = false;
+    return () => {
+      if (ended) {
+        return;
+      }
+      ended = true;
+      sessionTransitionDepthRef.current = Math.max(
+        0,
+        sessionTransitionDepthRef.current - 1,
+      );
+      if (sessionTransitionDepthRef.current === 0) {
+        setIsSessionTransitioning(false);
+      }
+    };
+  }, []);
 
   const loadSessionContextFiles = useCallback((sessionId: string | null): AnyRecord[] => {
     if (!sessionId || typeof window === "undefined") {
@@ -1494,7 +1515,7 @@ const ChatBot = ({
     thread: ExternalThread({
       messages: assistantThreadMessages,
       isRunning: isGenerating,
-      isSendDisabled: false,
+      isSendDisabled: isSessionTransitioning,
     }),
   });
 
@@ -1593,6 +1614,7 @@ const ChatBot = ({
   const sendMessageIfAllowed = useCallback(
     (value: string, isRegeneration?: boolean) => {
       if (
+        sessionTransitionDepthRef.current > 0 ||
         activeCommandConfirmation ||
         activeRunningCommand ||
         isConfirmationFlowActive
@@ -2462,6 +2484,7 @@ const ChatBot = ({
 
   const handleOpenChatSession = useCallback(async (sessionId: string) => {
     const store = chatSessionStoreRef.current;
+    let endSessionTransition = () => undefined;
     try {
       await openChatSessionAction({
         store,
@@ -2472,6 +2495,7 @@ const ChatBot = ({
         // settle and send its continuation into the old session for the
         // entire duration of that await.
         onBeforeSwitch: () => {
+          endSessionTransition = beginSessionTransition();
           onStopGeneration();
           resetQueuedPrompts(setQueuedPrompts, setActiveQueuedPromptIndex);
           invalidateActiveConfirmationFlow(
@@ -2526,10 +2550,17 @@ const ChatBot = ({
         "⚠️ Cancelled: switching chat sessions failed.",
         markConfirmationResolved,
       );
+    } finally {
+      endSessionTransition();
     }
   }, [
+    beginSessionTransition,
+    confirmationFlowActiveRef,
+    confirmationFlowExecutingRef,
+    invalidatedConfirmationFlowTokensRef,
     loadSessionContextFiles,
     markConfirmationResolved,
+    notifyConfirmationFlowChanged,
     onStopGeneration,
     requestScrollToLatest,
     resetChatEditingUi,
@@ -2540,11 +2571,13 @@ const ChatBot = ({
 
   const handleCreateChatSession = useCallback(async () => {
     const store = chatSessionStoreRef.current;
+    let endSessionTransition = () => undefined;
     try {
       await createChatSessionAction({
         store,
         // See handleOpenChatSession's onBeforeSwitch for rationale.
         onBeforeSwitch: () => {
+          endSessionTransition = beginSessionTransition();
           onStopGeneration();
           resetQueuedPrompts(setQueuedPrompts, setActiveQueuedPromptIndex);
           invalidateActiveConfirmationFlow(
@@ -2579,9 +2612,16 @@ const ChatBot = ({
         "⚠️ Cancelled: creating a new chat session failed.",
         markConfirmationResolved,
       );
+    } finally {
+      endSessionTransition();
     }
   }, [
+    beginSessionTransition,
+    confirmationFlowActiveRef,
+    confirmationFlowExecutingRef,
+    invalidatedConfirmationFlowTokensRef,
     markConfirmationResolved,
+    notifyConfirmationFlowChanged,
     onStopGeneration,
     requestScrollToLatest,
     resetChatEditingUi,
@@ -2592,6 +2632,7 @@ const ChatBot = ({
 
   const handleDeleteChatSessionById = useCallback(async (targetSessionId: string | null) => {
     const store = chatSessionStoreRef.current;
+    let endSessionTransition = () => undefined;
 
     try {
       await deleteChatSessionAction({
@@ -2615,6 +2656,7 @@ const ChatBot = ({
           if (targetSessionId !== activeChatSessionId) {
             return;
           }
+          endSessionTransition = beginSessionTransition();
           onStopGeneration();
           resetQueuedPrompts(setQueuedPrompts, setActiveQueuedPromptIndex);
           invalidateActiveConfirmationFlow(
@@ -2664,12 +2706,19 @@ const ChatBot = ({
           markConfirmationResolved,
         );
       }
+    } finally {
+      endSessionTransition();
     }
   }, [
     activeChatSessionId,
+    beginSessionTransition,
     chatSessionSummaries,
+    confirmationFlowActiveRef,
+    confirmationFlowExecutingRef,
+    invalidatedConfirmationFlowTokensRef,
     loadSessionContextFiles,
     markConfirmationResolved,
+    notifyConfirmationFlowChanged,
     onStopGeneration,
     requestScrollToLatest,
     resetChatEditingUi,
@@ -2769,6 +2818,7 @@ const ChatBot = ({
 
   const canRegenerateLatestResponse =
     !composerSessionActive &&
+    !isSessionTransitioning &&
     typeof latestUserQueryForRegeneration === "string" &&
     latestUserQueryForRegeneration.trim().length > 0;
 
@@ -2781,28 +2831,29 @@ const ChatBot = ({
   }, [canRegenerateLatestResponse, latestUserQueryForRegeneration, sendMessageIfAllowed]);
 
   const onClearChat = useCallback(async () => {
-    // Mirrors handleOpenChatSession's onBeforeSwitch: stop generation and
-    // invalidate any active confirmation flow before clearing, not after —
-    // otherwise the composer stays disabled forever if nothing else ever
-    // releases the guard once its messages are gone.
-    onStopGeneration();
-    resetQueuedPrompts(setQueuedPrompts, setActiveQueuedPromptIndex);
-    invalidateActiveConfirmationFlow(
-      confirmationFlowActiveRef,
-      invalidatedConfirmationFlowTokensRef,
-      confirmationFlowExecutingRef,
-      notifyConfirmationFlowChanged,
-    );
-    // invalidateActiveConfirmationFlow only covers the token-based
-    // command-execution flow; question confirmations have no token and
-    // would otherwise stay live (approvable) through the clear.
-    cancelDanglingConfirmationMessages(
-      setMessages,
-      "⚠️ Cancelled: clearing the chat.",
-      markConfirmationResolved,
-    );
-
+    const endSessionTransition = beginSessionTransition();
     try {
+      // Mirrors handleOpenChatSession's onBeforeSwitch: stop generation and
+      // invalidate any active confirmation flow before clearing, not after —
+      // otherwise the composer stays disabled forever if nothing else ever
+      // releases the guard once its messages are gone.
+      onStopGeneration();
+      resetQueuedPrompts(setQueuedPrompts, setActiveQueuedPromptIndex);
+      invalidateActiveConfirmationFlow(
+        confirmationFlowActiveRef,
+        invalidatedConfirmationFlowTokensRef,
+        confirmationFlowExecutingRef,
+        notifyConfirmationFlowChanged,
+      );
+      // invalidateActiveConfirmationFlow only covers the token-based
+      // command-execution flow; question confirmations have no token and
+      // would otherwise stay live (approvable) through the clear.
+      cancelDanglingConfirmationMessages(
+        setMessages,
+        "⚠️ Cancelled: clearing the chat.",
+        markConfirmationResolved,
+      );
+
       await clearActiveChatAction({
         activeChatSessionId,
         store: chatSessionStoreRef.current,
@@ -2823,10 +2874,17 @@ const ChatBot = ({
         "⚠️ Cancelled: clearing the chat failed.",
         markConfirmationResolved,
       );
+    } finally {
+      endSessionTransition();
     }
   }, [
     activeChatSessionId,
+    beginSessionTransition,
+    confirmationFlowActiveRef,
+    confirmationFlowExecutingRef,
+    invalidatedConfirmationFlowTokensRef,
     markConfirmationResolved,
+    notifyConfirmationFlowChanged,
     onStopGeneration,
     restoreTimelineState,
     setActiveQueuedPromptIndex,
@@ -3832,7 +3890,10 @@ const ChatBot = ({
     [availableSlashCommands],
   );
   const compactCommandName = compactSlashCommand?.name || null;
-  const canCompactConversation = messages.length > 1 && typeof compactCommandName === "string";
+  const canCompactConversation =
+    !isSessionTransitioning &&
+    messages.length > 1 &&
+    typeof compactCommandName === "string";
   const handleCompactConversation = useCallback(() => {
     if (!canCompactConversation || !compactCommandName || activeCommandConfirmation) {
       return;
@@ -4695,6 +4756,7 @@ const ChatBot = ({
           }
           submitLabel={<Send className="svg-color-stroke-primary" />}
           disabled={
+            isSessionTransitioning ||
             Boolean(activeCommandConfirmation) ||
             Boolean(activeRunningCommand) ||
             isConfirmationFlowActive
