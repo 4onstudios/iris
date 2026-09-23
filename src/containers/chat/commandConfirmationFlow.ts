@@ -24,6 +24,7 @@ type ExecuteCommandConfirmationFn = (args: {
   confirmation: AnyRecord;
   terminalRef?: any;
   onOpenTerminal?: () => void;
+  abortSignal?: AbortSignal;
 }) => Promise<{ result: AnyRecord }>;
 
 type StartSequentialCommandConfirmationsArgs = {
@@ -45,6 +46,24 @@ type StartSequentialCommandConfirmationsArgs = {
   // (e.g. by force-end or a session switch) by comparing its own token
   // against the ref's current value before updating messages or resuming.
   confirmationFlowActiveRef: MutableRefObject<number>;
+  // Tokens of flows that were invalidated (force-end, session switch) while
+  // still executing a command, so their finally/continuation can tell they
+  // were abandoned even though they still technically own the guard (see
+  // confirmationFlowExecutingRef below for why the guard isn't cleared
+  // immediately in that case).
+  invalidatedConfirmationFlowTokensRef: MutableRefObject<Set<number>>;
+  // True only for the span of an actual executeCommandConfirmation() call
+  // (i.e. a command is genuinely running/awaiting network or terminal
+  // output right now). invalidateActiveConfirmationFlow uses this to decide
+  // whether it's safe to clear the guard immediately on invalidation, or
+  // whether it must wait for the in-flight execution to settle first.
+  confirmationFlowExecutingRef: MutableRefObject<boolean>;
+  // AbortController scoped to this flow's command execution. Threaded into
+  // executeCommandConfirmation so an invalidation site that also stops
+  // generation (onStopGeneration) can cancel the network request for an
+  // approved-but-still-running command instead of only suppressing its
+  // eventual result.
+  confirmationExecutionControllerRef: MutableRefObject<AbortController | null>;
 };
 
 // Monotonically increasing seed used to mint unique flow tokens. Kept at
@@ -54,18 +73,25 @@ let confirmationFlowTokenSeed = 0;
 
 function beginConfirmationFlow(
   confirmationFlowActiveRef: MutableRefObject<number>,
-): number {
+  confirmationExecutionControllerRef: MutableRefObject<AbortController | null>,
+): { token: number; controller: AbortController } {
   confirmationFlowTokenSeed += 1;
   const token = confirmationFlowTokenSeed;
   confirmationFlowActiveRef.current = token;
-  return token;
+  const controller = new AbortController();
+  confirmationExecutionControllerRef.current = controller;
+  return { token, controller };
 }
 
-function isConfirmationFlowCurrent(
+function isConfirmationFlowValid(
   confirmationFlowActiveRef: MutableRefObject<number>,
+  invalidatedConfirmationFlowTokensRef: MutableRefObject<Set<number>>,
   token: number,
 ): boolean {
-  return confirmationFlowActiveRef.current === token;
+  return (
+    confirmationFlowActiveRef.current === token &&
+    !invalidatedConfirmationFlowTokensRef.current.has(token)
+  );
 }
 
 // Only clears the guard if it still belongs to this flow. If the guard was
@@ -73,9 +99,38 @@ function isConfirmationFlowCurrent(
 // switch), leave it untouched so this stale flow can't clobber it.
 function endConfirmationFlowIfCurrent(
   confirmationFlowActiveRef: MutableRefObject<number>,
+  invalidatedConfirmationFlowTokensRef: MutableRefObject<Set<number>>,
+  confirmationExecutionControllerRef: MutableRefObject<AbortController | null>,
   token: number,
 ): void {
+  invalidatedConfirmationFlowTokensRef.current.delete(token);
   if (confirmationFlowActiveRef.current === token) {
+    confirmationFlowActiveRef.current = 0;
+    confirmationExecutionControllerRef.current = null;
+  }
+}
+
+// Called by force-end/session-switch sites instead of clearing the guard
+// directly. Marks the currently active flow's token as invalidated so its
+// message updates/continuation are skipped, and only releases the guard
+// immediately if nothing is actually executing right now (e.g. a card is
+// merely being displayed, awaiting approval). If a command IS currently
+// executing, the guard is left in place — it is released by the flow's own
+// cleanup (endConfirmationFlowIfCurrent) once that execution settles, so a
+// new turn can never overlap with a still-running approved command.
+export function invalidateActiveConfirmationFlow(
+  confirmationFlowActiveRef: MutableRefObject<number>,
+  invalidatedConfirmationFlowTokensRef: MutableRefObject<Set<number>>,
+  confirmationFlowExecutingRef: MutableRefObject<boolean>,
+): void {
+  const activeToken = confirmationFlowActiveRef.current;
+  if (activeToken === 0) {
+    return;
+  }
+
+  invalidatedConfirmationFlowTokensRef.current.add(activeToken);
+
+  if (!confirmationFlowExecutingRef.current) {
     confirmationFlowActiveRef.current = 0;
   }
 }
@@ -226,6 +281,9 @@ export function startSequentialCommandConfirmations({
   terminalRef,
   onOpenTerminal,
   confirmationFlowActiveRef,
+  invalidatedConfirmationFlowTokensRef,
+  confirmationFlowExecutingRef,
+  confirmationExecutionControllerRef,
 }: StartSequentialCommandConfirmationsArgs): { success: true; requiresConfirmation: true } {
   const resolvedConfirmationResults: ChatToolResult[] = [];
 
@@ -236,7 +294,21 @@ export function startSequentialCommandConfirmations({
   // identifies this specific flow so it can detect being superseded or
   // invalidated (force-end, session switch) instead of blindly clobbering
   // whatever the guard holds by the time this chain settles.
-  const flowToken = beginConfirmationFlow(confirmationFlowActiveRef);
+  const { token: flowToken, controller: flowAbortController } = beginConfirmationFlow(
+    confirmationFlowActiveRef,
+    confirmationExecutionControllerRef,
+  );
+
+  const isFlowValid = () =>
+    isConfirmationFlowValid(confirmationFlowActiveRef, invalidatedConfirmationFlowTokensRef, flowToken);
+
+  const settleFlow = () =>
+    endConfirmationFlowIfCurrent(
+      confirmationFlowActiveRef,
+      invalidatedConfirmationFlowTokensRef,
+      confirmationExecutionControllerRef,
+      flowToken,
+    );
 
   const resumeAfterConfirmations = async () => {
     try {
@@ -248,7 +320,7 @@ export function startSequentialCommandConfirmations({
       // switched/deleted/created) while the approved command was still
       // executing, abandon the continuation instead of starting a new
       // turn that could overlap with whatever runs next.
-      if (!isConfirmationFlowCurrent(confirmationFlowActiveRef, flowToken)) {
+      if (!isFlowValid()) {
         return;
       }
 
@@ -265,7 +337,7 @@ export function startSequentialCommandConfirmations({
         toolResults: resolvedConfirmationResults,
       });
     } finally {
-      endConfirmationFlowIfCurrent(confirmationFlowActiveRef, flowToken);
+      settleFlow();
     }
   };
 
@@ -287,7 +359,13 @@ export function startSequentialCommandConfirmations({
       // switched/deleted/created) while a prior card in the chain was being
       // resolved, stop advancing: don't surface another card and don't
       // resume, since either would risk overlapping with whatever runs next.
-      if (!isConfirmationFlowCurrent(confirmationFlowActiveRef, flowToken)) {
+      // This is also the moment (right after the previous command's own
+      // execution settled, see runApprovedConfirmation's finally) that an
+      // invalidated-but-still-executing flow finally releases the guard, so
+      // it must call settleFlow() itself since resumeAfterConfirmations
+      // (whose finally normally does this) is never reached in this branch.
+      if (!isFlowValid()) {
+        settleFlow();
         return;
       }
 
@@ -307,11 +385,18 @@ export function startSequentialCommandConfirmations({
 
       setConfirmationRunningMessage(setMessages, confirmationId, confirmation.command);
 
+      // Marks the window during which a command is genuinely
+      // executing/awaiting output, so invalidateActiveConfirmationFlow knows
+      // it must leave the send guard in place until this settles rather than
+      // clearing it immediately.
+      confirmationFlowExecutingRef.current = true;
+
       try {
         const execData = await executeCommandConfirmation({
           confirmation,
           terminalRef,
           onOpenTerminal,
+          abortSignal: flowAbortController.signal,
         });
 
         resolvedConfirmationResults.push({
@@ -325,7 +410,7 @@ export function startSequentialCommandConfirmations({
         // Skip overwriting the message if this flow was invalidated while
         // the command was executing (e.g. force-end already marked it
         // aborted); only a still-current flow should update it.
-        if (!isConfirmationFlowCurrent(confirmationFlowActiveRef, flowToken)) {
+        if (!isFlowValid()) {
           return;
         }
 
@@ -354,7 +439,7 @@ export function startSequentialCommandConfirmations({
         // Skip overwriting the message if this flow was invalidated while
         // the command was executing (e.g. force-end already marked it
         // aborted); only a still-current flow should update it.
-        if (isConfirmationFlowCurrent(confirmationFlowActiveRef, flowToken)) {
+        if (isFlowValid()) {
           setConfirmationFailedMessage(
             setMessages,
             confirmationId,
@@ -362,6 +447,10 @@ export function startSequentialCommandConfirmations({
           );
         }
       } finally {
+        // Execution has settled (success, failure, or cancellation) —
+        // invalidateActiveConfirmationFlow may now safely clear the guard
+        // once queueNext() below determines whether that's still pending.
+        confirmationFlowExecutingRef.current = false;
         markResolvedFromKeys(sourceConfirmationKeys);
         await queueNext();
       }
@@ -407,7 +496,7 @@ export function startSequentialCommandConfirmations({
           // (e.g. force-end already marked it aborted); queueNext() is
           // still called so the (already-invalidated) chain unwinds
           // cleanly without advancing or resuming.
-          if (isConfirmationFlowCurrent(confirmationFlowActiveRef, flowToken)) {
+          if (isFlowValid()) {
             setConfirmationSkippedMessage(setMessages, confirmationId);
           }
           await queueNext();

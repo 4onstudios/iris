@@ -428,6 +428,9 @@ type RunConversationLoopParams<T extends AnyRecord> = {
   // 0 when no confirmation flow is active; otherwise the token identifying
   // the currently active flow (see commandConfirmationFlow.ts).
   confirmationFlowActiveRef: MutableRefObject<number>;
+  invalidatedConfirmationFlowTokensRef: MutableRefObject<Set<number>>;
+  confirmationFlowExecutingRef: MutableRefObject<boolean>;
+  confirmationExecutionControllerRef: MutableRefObject<AbortController | null>;
 };
 
 export async function runConversationLoop<T extends AnyRecord>({
@@ -461,6 +464,9 @@ export async function runConversationLoop<T extends AnyRecord>({
   markResolvedFromKeys,
   clearPendingFromKeys,
   confirmationFlowActiveRef,
+  invalidatedConfirmationFlowTokensRef,
+  confirmationFlowExecutingRef,
+  confirmationExecutionControllerRef,
 }: RunConversationLoopParams<T>): Promise<AnyRecord> {
   let continueLoop = true;
   let emptyPostToolResponseRetries = 0;
@@ -971,6 +977,9 @@ export async function runConversationLoop<T extends AnyRecord>({
           terminalRef,
           onOpenTerminal,
           confirmationFlowActiveRef,
+          invalidatedConfirmationFlowTokensRef,
+          confirmationFlowExecutingRef,
+          confirmationExecutionControllerRef,
         });
       };
 

@@ -39,17 +39,27 @@ export const applySessionResultToView = ({
 type OpenChatSessionParams = {
   store: AnyRecord | null;
   sessionId: string;
+  // Invoked synchronously right before the (possibly slow, remote-preferring)
+  // store call starts, rather than after it resolves. This lets callers
+  // abandon any in-flight run/confirmation flow for the session being left
+  // as soon as the switch actually begins, instead of leaving it able to
+  // resolve and send into the old session for the whole duration of the
+  // await below.
+  onBeforeSwitch?: () => void;
   onApplyResult: (result: SessionResultLike) => void;
 };
 
 export const openChatSessionAction = async ({
   store,
   sessionId,
+  onBeforeSwitch,
   onApplyResult,
 }: OpenChatSessionParams): Promise<void> => {
   if (!store || !sessionId) {
     return;
   }
+
+  onBeforeSwitch?.();
 
   const result = (await store.openSession(sessionId, {
     preferRemote: true,
@@ -60,16 +70,21 @@ export const openChatSessionAction = async ({
 
 type CreateChatSessionParams = {
   store: AnyRecord | null;
+  // See openChatSessionAction's onBeforeSwitch for rationale.
+  onBeforeSwitch?: () => void;
   onApplyResult: (result: SessionResultLike) => void;
 };
 
 export const createChatSessionAction = async ({
   store,
+  onBeforeSwitch,
   onApplyResult,
 }: CreateChatSessionParams): Promise<void> => {
   if (!store) {
     return;
   }
+
+  onBeforeSwitch?.();
 
   const result = (await store.createSession()) as SessionResultLike;
   onApplyResult(result);
@@ -80,6 +95,10 @@ type DeleteChatSessionParams = {
   targetSessionId: string | null;
   chatSessionSummaries: ChatSessionSummary[];
   confirmDelete: (title: string) => Promise<boolean>;
+  // Invoked once the user has confirmed the deletion but before the store
+  // call starts (never on cancel), so an in-flight run/confirmation flow
+  // for the session isn't abandoned unless the delete actually proceeds.
+  onBeforeSwitch?: () => void;
   onApplyResult: (result: SessionResultLike) => void;
 };
 
@@ -88,6 +107,7 @@ export const deleteChatSessionAction = async ({
   targetSessionId,
   chatSessionSummaries,
   confirmDelete,
+  onBeforeSwitch,
   onApplyResult,
 }: DeleteChatSessionParams): Promise<void> => {
   if (!store || !targetSessionId) {
@@ -103,6 +123,8 @@ export const deleteChatSessionAction = async ({
   if (!confirmed) {
     return;
   }
+
+  onBeforeSwitch?.();
 
   const result = (await store.deleteSession(targetSessionId)) as SessionResultLike;
   onApplyResult(result);

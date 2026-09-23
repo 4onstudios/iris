@@ -1,4 +1,7 @@
-import { startSequentialCommandConfirmations } from "../src/containers/chat/commandConfirmationFlow";
+import {
+  startSequentialCommandConfirmations,
+  invalidateActiveConfirmationFlow,
+} from "../src/containers/chat/commandConfirmationFlow";
 
 describe("startSequentialCommandConfirmations", () => {
   it("clears all confirmation handlers when a command is skipped", async () => {
@@ -33,6 +36,9 @@ describe("startSequentialCommandConfirmations", () => {
       saveTerminalAutoApproveRule: () => undefined,
       executeCommandConfirmation: async () => ({ result: { success: true } }),
       confirmationFlowActiveRef: { current: 0 },
+      invalidatedConfirmationFlowTokensRef: { current: new Set<number>() },
+      confirmationFlowExecutingRef: { current: false },
+      confirmationExecutionControllerRef: { current: null },
     });
 
     expect(result).toEqual({ success: true, requiresConfirmation: true });
@@ -88,6 +94,9 @@ describe("startSequentialCommandConfirmations", () => {
       saveTerminalAutoApproveRule: () => undefined,
       executeCommandConfirmation: async () => ({ result: { success: true } }),
       confirmationFlowActiveRef: { current: 0 },
+      invalidatedConfirmationFlowTokensRef: { current: new Set<number>() },
+      confirmationFlowExecutingRef: { current: false },
+      confirmationExecutionControllerRef: { current: null },
     });
 
     const firstConfirmation = messages[0] as Record<string, unknown>;
@@ -155,6 +164,9 @@ describe("startSequentialCommandConfirmations", () => {
       saveTerminalAutoApproveRule: () => undefined,
       executeCommandConfirmation: async () => ({ result: { success: true } }),
       confirmationFlowActiveRef: { current: 0 },
+      invalidatedConfirmationFlowTokensRef: { current: new Set<number>() },
+      confirmationFlowExecutingRef: { current: false },
+      confirmationExecutionControllerRef: { current: null },
     });
 
     expect(messages.some((message) => message.id === "addressed-assistant")).toBe(false);
@@ -199,9 +211,187 @@ describe("startSequentialCommandConfirmations", () => {
         saveTerminalAutoApproveRule: () => undefined,
         executeCommandConfirmation: async () => ({ result: { success: true } }),
         confirmationFlowActiveRef: { current: 0 },
+        invalidatedConfirmationFlowTokensRef: { current: new Set<number>() },
+        confirmationFlowExecutingRef: { current: false },
+        confirmationExecutionControllerRef: { current: null },
       });
 
       expect(messages).toContainEqual(expect.objectContaining({ id: "addressed-assistant" }));
     }
+  });
+
+  it("keeps the send guard set when invalidated while a command is still executing", async () => {
+    let messages: Record<string, unknown>[] = [];
+    let resolveExecution: (() => void) | undefined;
+    const executionPromise = new Promise<{ result: Record<string, unknown> }>((resolve) => {
+      resolveExecution = () => resolve({ result: { success: true } });
+    });
+
+    const confirmationFlowActiveRef = { current: 0 };
+    const invalidatedConfirmationFlowTokensRef = { current: new Set<number>() };
+    const confirmationFlowExecutingRef = { current: false };
+    const confirmationExecutionControllerRef: { current: AbortController | null } = {
+      current: null,
+    };
+
+    startSequentialCommandConfirmations({
+      confirmationsToHandle: [
+        {
+          confirmationId: "conf-1",
+          command: "echo pending",
+          action: "run",
+          target: "terminal",
+          toolName: "runTerminalCommand",
+          toolArgs: { command: "echo pending" },
+        },
+      ],
+      assistantMessageId: "assistant-1",
+      setMessages: (updater) => {
+        messages = typeof updater === "function" ? updater(messages) : updater;
+      },
+      onSendMessage: async () => undefined,
+      markConfirmationPending: () => ["id:conf-1"],
+      markResolvedFromKeys: () => undefined,
+      saveTerminalAutoApproveRule: () => undefined,
+      executeCommandConfirmation: async () => executionPromise,
+      confirmationFlowActiveRef,
+      invalidatedConfirmationFlowTokensRef,
+      confirmationFlowExecutingRef,
+      confirmationExecutionControllerRef,
+    });
+
+    const activeToken = confirmationFlowActiveRef.current;
+    expect(activeToken).not.toBe(0);
+
+    const confirmation = messages.find((msg) => msg.id !== "assistant-1") as Record<
+      string,
+      unknown
+    >;
+    const approvePromise = (confirmation.onApprove as () => Promise<void>)();
+
+    // Command is genuinely executing now; invalidating should NOT clear the
+    // guard immediately, since a stale flow must not overlap with a new send.
+    expect(confirmationFlowExecutingRef.current).toBe(true);
+    invalidateActiveConfirmationFlow(
+      confirmationFlowActiveRef,
+      invalidatedConfirmationFlowTokensRef,
+      confirmationFlowExecutingRef,
+    );
+    expect(confirmationFlowActiveRef.current).toBe(activeToken);
+    expect(invalidatedConfirmationFlowTokensRef.current.has(activeToken)).toBe(true);
+
+    resolveExecution?.();
+    await approvePromise;
+
+    // Once the in-flight execution settled, the flow's own cleanup should
+    // have released the guard.
+    expect(confirmationFlowActiveRef.current).toBe(0);
+  });
+
+  it("clears the send guard immediately when invalidated while merely awaiting approval", () => {
+    let messages: Record<string, unknown>[] = [];
+
+    const confirmationFlowActiveRef = { current: 0 };
+    const invalidatedConfirmationFlowTokensRef = { current: new Set<number>() };
+    const confirmationFlowExecutingRef = { current: false };
+    const confirmationExecutionControllerRef: { current: AbortController | null } = {
+      current: null,
+    };
+
+    startSequentialCommandConfirmations({
+      confirmationsToHandle: [
+        {
+          confirmationId: "conf-1",
+          command: "echo idle",
+          action: "run",
+          target: "terminal",
+          toolName: "runTerminalCommand",
+          toolArgs: { command: "echo idle" },
+        },
+      ],
+      assistantMessageId: "assistant-1",
+      setMessages: (updater) => {
+        messages = typeof updater === "function" ? updater(messages) : updater;
+      },
+      onSendMessage: async () => undefined,
+      markConfirmationPending: () => ["id:conf-1"],
+      markResolvedFromKeys: () => undefined,
+      saveTerminalAutoApproveRule: () => undefined,
+      executeCommandConfirmation: async () => ({ result: { success: true } }),
+      confirmationFlowActiveRef,
+      invalidatedConfirmationFlowTokensRef,
+      confirmationFlowExecutingRef,
+      confirmationExecutionControllerRef,
+    });
+
+    expect(confirmationFlowActiveRef.current).not.toBe(0);
+    expect(confirmationFlowExecutingRef.current).toBe(false);
+
+    invalidateActiveConfirmationFlow(
+      confirmationFlowActiveRef,
+      invalidatedConfirmationFlowTokensRef,
+      confirmationFlowExecutingRef,
+    );
+
+    // Nothing was executing (the card was merely displayed), so the guard
+    // should be released right away rather than waiting for anything.
+    expect(confirmationFlowActiveRef.current).toBe(0);
+  });
+
+  it("aborts the flow's execution controller so an approved command can be cancelled", async () => {
+    let messages: Record<string, unknown>[] = [];
+    let capturedAbortSignal: AbortSignal | undefined;
+
+    const confirmationFlowActiveRef = { current: 0 };
+    const invalidatedConfirmationFlowTokensRef = { current: new Set<number>() };
+    const confirmationFlowExecutingRef = { current: false };
+    const confirmationExecutionControllerRef: { current: AbortController | null } = {
+      current: null,
+    };
+
+    startSequentialCommandConfirmations({
+      confirmationsToHandle: [
+        {
+          confirmationId: "conf-1",
+          command: "echo cancel-me",
+          action: "run",
+          target: "terminal",
+          toolName: "runTerminalCommand",
+          toolArgs: { command: "echo cancel-me" },
+        },
+      ],
+      assistantMessageId: "assistant-1",
+      setMessages: (updater) => {
+        messages = typeof updater === "function" ? updater(messages) : updater;
+      },
+      onSendMessage: async () => undefined,
+      markConfirmationPending: () => ["id:conf-1"],
+      markResolvedFromKeys: () => undefined,
+      saveTerminalAutoApproveRule: () => undefined,
+      executeCommandConfirmation: async ({ abortSignal }) => {
+        capturedAbortSignal = abortSignal;
+        return { result: { success: true } };
+      },
+      confirmationFlowActiveRef,
+      invalidatedConfirmationFlowTokensRef,
+      confirmationFlowExecutingRef,
+      confirmationExecutionControllerRef,
+    });
+
+    const confirmation = messages.find((msg) => msg.id !== "assistant-1") as Record<
+      string,
+      unknown
+    >;
+
+    expect(confirmationExecutionControllerRef.current).toBeInstanceOf(AbortController);
+    const controller = confirmationExecutionControllerRef.current as AbortController;
+
+    await (confirmation.onApprove as () => Promise<void>)();
+
+    expect(capturedAbortSignal).toBe(controller.signal);
+    expect(capturedAbortSignal?.aborted).toBe(false);
+
+    controller.abort();
+    expect(controller.signal.aborted).toBe(true);
   });
 });

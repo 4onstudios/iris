@@ -103,6 +103,7 @@ import {
   deleteChatSessionAction,
   clearActiveChatAction,
 } from "./chat/sessionActions";
+import { invalidateActiveConfirmationFlow } from "./chat/commandConfirmationFlow";
 import {
   type PendingKeepUndoResumeState,
   handleComposerKeepAllAction,
@@ -1409,6 +1410,8 @@ const ChatBot = ({
     handleQueuedPromptSelect,
     handleQueuedPromptRemove,
     confirmationFlowActiveRef,
+    invalidatedConfirmationFlowTokensRef,
+    confirmationFlowExecutingRef,
   } = useChatConversationController({
     auth,
     chatSessionId: activeChatSessionId,
@@ -1592,12 +1595,18 @@ const ChatBot = ({
     setQueuedPrompts([]);
     setActiveQueuedPromptIndex(0);
     // Force-ending abandons any in-flight confirmation execution/continuation.
-    // Setting the guard to 0 both re-enables the composer immediately and
-    // invalidates the flow's token: if its execution/continuation is still
-    // in flight, it will see the guard no longer matches its token and skip
-    // resuming or overwriting this abort, instead of starting an overlapping
-    // turn once it eventually settles.
-    confirmationFlowActiveRef.current = 0;
+    // This invalidates the flow's token so its execution/continuation, if
+    // still in flight, sees it no longer owns the guard and skips resuming
+    // or overwriting this abort. The guard itself is only released right
+    // away if nothing is actually executing; otherwise it stays in place
+    // (see invalidateActiveConfirmationFlow) until onStopGeneration's abort
+    // above causes that execution to settle, so a new turn can never
+    // overlap with a still-running approved command.
+    invalidateActiveConfirmationFlow(
+      confirmationFlowActiveRef,
+      invalidatedConfirmationFlowTokensRef,
+      confirmationFlowExecutingRef,
+    );
 
     setMessages((prev) => {
       const next = [...prev];
@@ -2427,18 +2436,23 @@ const ChatBot = ({
       await openChatSessionAction({
         store,
         sessionId,
+        // Runs before the (possibly slow, remote-preferring) store call
+        // starts, rather than after it resolves — otherwise an in-flight
+        // run/confirmation flow for the session being left could still
+        // settle and send its continuation into the old session for the
+        // entire duration of that await.
+        onBeforeSwitch: () => {
+          onStopGeneration();
+          invalidateActiveConfirmationFlow(
+            confirmationFlowActiveRef,
+            invalidatedConfirmationFlowTokensRef,
+            confirmationFlowExecutingRef,
+          );
+        },
         onApplyResult: (result) => {
           if (Array.isArray(result?.messages) && result.messages.length > 0) {
             requestScrollToLatest();
           }
-          // Switching sessions abandons any in-flight run and confirmation
-          // execution/continuation for the session being left. Setting the
-          // guard to 0 both re-enables the composer immediately and
-          // invalidates the old flow's token, so its still-in-flight
-          // execution/continuation (if any) sees it no longer owns the
-          // guard and skips resuming into whatever session is now active.
-          onStopGeneration();
-          confirmationFlowActiveRef.current = 0;
           applySessionResultToView({
             result,
             setActiveChatSessionId,
@@ -2470,18 +2484,19 @@ const ChatBot = ({
     try {
       await createChatSessionAction({
         store,
+        // See handleOpenChatSession's onBeforeSwitch for rationale.
+        onBeforeSwitch: () => {
+          onStopGeneration();
+          invalidateActiveConfirmationFlow(
+            confirmationFlowActiveRef,
+            invalidatedConfirmationFlowTokensRef,
+            confirmationFlowExecutingRef,
+          );
+        },
         onApplyResult: (result) => {
           if (Array.isArray(result?.messages) && result.messages.length > 0) {
             requestScrollToLatest();
           }
-          // Starting a new session abandons any in-flight run and
-          // confirmation execution/continuation for the previous session.
-          // Setting the guard to 0 both re-enables the composer immediately
-          // and invalidates the old flow's token, so its still-in-flight
-          // execution/continuation (if any) sees it no longer owns the
-          // guard and skips resuming into the new session.
-          onStopGeneration();
-          confirmationFlowActiveRef.current = 0;
           setActiveChatSessionId(result.activeSessionId);
           setSelectedChatSessionId(result.activeSessionId);
           setChatSessionSummaries(result.sessions);
@@ -2508,18 +2523,21 @@ const ChatBot = ({
           dialog.confirm(`Delete ${title}? This action cannot be undone.`, {
             title: "Confirm Delete Session",
           }),
+        // Runs once deletion is confirmed but before the store call starts
+        // (never on cancel) — see handleOpenChatSession's onBeforeSwitch for
+        // why this must happen before, not after, the async operation.
+        onBeforeSwitch: () => {
+          onStopGeneration();
+          invalidateActiveConfirmationFlow(
+            confirmationFlowActiveRef,
+            invalidatedConfirmationFlowTokensRef,
+            confirmationFlowExecutingRef,
+          );
+        },
         onApplyResult: (result) => {
           if (Array.isArray(result?.messages) && result.messages.length > 0) {
             requestScrollToLatest();
           }
-          // Deleting the active session abandons any in-flight run and
-          // confirmation execution/continuation it was showing. Setting the
-          // guard to 0 both re-enables the composer immediately and
-          // invalidates the old flow's token, so its still-in-flight
-          // execution/continuation (if any) sees it no longer owns the
-          // guard and skips resuming after deletion.
-          onStopGeneration();
-          confirmationFlowActiveRef.current = 0;
           applySessionResultToView({
             result,
             setActiveChatSessionId,
