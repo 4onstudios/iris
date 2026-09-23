@@ -735,6 +735,26 @@ const TerminalPanel = forwardRef(
   // since started in the same tab — instead of only checking that some
   // (possibly stale) task entry exists for that terminalId.
   const terminalActiveTaskIdByTerminalIdRef = useRef<Map<string, string>>(new Map());
+  // A monotonically increasing per-terminal counter, bumped synchronously
+  // (before any await) whenever something is about to claim ownership of a
+  // terminal's foreground process — either executeInTerminal about to write
+  // a command, or the user's own onData handler about to submit one.
+  // executeInTerminal's PTY write is asynchronous, so between the moment it
+  // decides to claim the terminal and the moment that write resolves, the
+  // user can type a command of their own; without this, the async
+  // executeInTerminal write's completion would blindly overwrite
+  // terminalActiveTaskIdByTerminalIdRef with its own (now-stale) taskId,
+  // clobbering the user's newer manual claim. Recording the generation at
+  // claim time and only applying the ownership update if it's still current
+  // when the write resolves means whichever claim happened *last* wins,
+  // regardless of which async write resolves last.
+  const terminalInputGenerationByTerminalIdRef = useRef<Map<string, number>>(new Map());
+  const claimTerminalForNewInput = (terminalId: string): number => {
+    const nextGeneration =
+      (terminalInputGenerationByTerminalIdRef.current.get(terminalId) ?? 0) + 1;
+    terminalInputGenerationByTerminalIdRef.current.set(terminalId, nextGeneration);
+    return nextGeneration;
+  };
   activeSessionKeyRef.current = getScopedSessionKey(
     getWorkspaceSessionKey(
       workingDirRef.current || workingDir || "default",
@@ -867,6 +887,7 @@ const TerminalPanel = forwardRef(
     terminalCwdByTerminalIdRef.current.delete(terminalId);
     terminalCwdSignalBufferByTerminalIdRef.current.delete(terminalId);
     terminalActiveTaskIdByTerminalIdRef.current.delete(terminalId);
+    terminalInputGenerationByTerminalIdRef.current.delete(terminalId);
   }, []);
 
   const appendTerminalOutputChunk = useCallback((
@@ -1250,6 +1271,13 @@ const TerminalPanel = forwardRef(
           taskStartedAt = Date.now();
           const terminalInput = `${command}\n`;
           const submittedLineCount = countSubmittedTerminalLines(terminalInput);
+          // Claim the terminal synchronously, before awaiting the write
+          // below — see terminalInputGenerationByTerminalIdRef's comment.
+          // If the user types their own command while this write is still
+          // in flight, their claim will bump the generation past this one,
+          // so the ownership update after the await can detect it lost the
+          // race and skip overwriting the user's marker.
+          const inputGeneration = claimTerminalForNewInput(terminalId);
           // Increment before awaiting the write because the PTY can flush a
           // completion before invoke() resolves. Count each submission so a
           // multi-line command reserves one slot per completion.
@@ -1276,8 +1304,15 @@ const TerminalPanel = forwardRef(
           });
           // This command now owns the PTY's foreground process; any older
           // taskId previously recorded for this terminalId is superseded,
-          // so interruptCommand must no longer act on it.
-          terminalActiveTaskIdByTerminalIdRef.current.set(terminalId, taskId);
+          // so interruptCommand must no longer act on it. Only claim
+          // ownership if nothing newer (a later executeInTerminal call, or
+          // the user typing their own command via onData) has already
+          // claimed this terminal while the write above was in flight —
+          // otherwise this stale write's resolution would clobber that
+          // newer claim's marker with this now-superseded taskId.
+          if (terminalInputGenerationByTerminalIdRef.current.get(terminalId) === inputGeneration) {
+            terminalActiveTaskIdByTerminalIdRef.current.set(terminalId, taskId);
+          }
           console.log("✅ Command successfully sent to terminal");
           return { success: true, commandMarkerId, taskId };
         } catch (error) {
@@ -1817,6 +1852,11 @@ const TerminalPanel = forwardRef(
             // the map would still show a stale (possibly already-finished)
             // approved task as "current" — letting a late interruptCommand
             // for that old task send Ctrl+C to this unrelated manual one.
+            // Bumping the generation here (synchronously, before this
+            // handler's own write below) ensures this claim always wins
+            // over any executeInTerminal write that's still in flight, even
+            // if that write's async resolution happens afterwards.
+            claimTerminalForNewInput(id);
             terminalActiveTaskIdByTerminalIdRef.current.set(
               id,
               MANUAL_TERMINAL_INPUT_TASK_MARKER,
