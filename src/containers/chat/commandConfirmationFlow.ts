@@ -78,6 +78,26 @@ type StartSequentialCommandConfirmationsArgs = {
 // not per-component isolation, is all that's required here.
 let confirmationFlowTokenSeed = 0;
 
+// Canonical "is a confirmation flow currently holding the send guard?"
+// check. confirmationFlowActiveRef.current is 0 when no flow is active and
+// a nonzero token otherwise (see beginConfirmationFlow). This is the single
+// definition every consumer (render-time `disabled` derivations, queue
+// drain effects, send guards) should call — duplicating `Boolean(ref.current)`
+// ad hoc in multiple files is exactly what let a fix in one place (adding
+// the guard to a render path) miss updating another place that reads the
+// same ref (an effect's dependency array), reintroducing the same bug in a
+// new spot. Centralizing the check here doesn't by itself fix the "ref
+// mutation doesn't schedule a render/rerun effects" problem — callers still
+// need to depend on confirmationFlowVersion (bumped by
+// notifyConfirmationFlowChanged) wherever this is read outside of a plain
+// event-handler callback — but it does mean there is exactly one place that
+// defines what "active" means.
+export function isConfirmationFlowGuardActive(
+  confirmationFlowActiveRef: MutableRefObject<number>,
+): boolean {
+  return confirmationFlowActiveRef.current !== 0;
+}
+
 function beginConfirmationFlow(
   confirmationFlowActiveRef: MutableRefObject<number>,
   confirmationExecutionControllerRef: MutableRefObject<AbortController | null>,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { CompletionTracker } from "../../agent/utils/contextStore";
 import { agentHeaders, resolveApiUrl } from "../../library/agentApi";
 import { clearAllDiffs } from "../../library/diff";
@@ -10,6 +10,7 @@ import { getContextEntryKind, getContextPreviewSource } from "./contextEntry";
 import { runModelProviderPreflight } from "./providerPreflight";
 import { initializeConversationSetup } from "./conversationSetup";
 import { runConversationLoop } from "./conversationRunner";
+import { isConfirmationFlowGuardActive } from "./commandConfirmationFlow";
 import { patchAssistantMessage } from "./messageState";
 import { normalizeAndDedupeToolResults } from "./finalResultProcessor";
 import type { AnyRecord, ChatToolResult } from "./core";
@@ -104,6 +105,14 @@ type UseChatConversationControllerResult = {
   // direct mutation of confirmationFlowActiveRef.current) from outside this
   // hook, so confirmationFlowVersion is bumped and dependents re-render.
   notifyConfirmationFlowChanged: () => void;
+  // Canonical "is a confirmation flow currently holding the send guard?"
+  // value, already correctly derived from confirmationFlowVersion.
+  // Consumers (e.g. ChatBot.tsx's composer `disabled` prop) should use this
+  // instead of computing their own `Boolean(confirmationFlowActiveRef.current)`
+  // — see isConfirmationFlowGuardActive in commandConfirmationFlow.ts for
+  // why duplicating that check invites the same staleness bug in a new
+  // spot.
+  isConfirmationFlowActive: boolean;
 };
 
 export const registerActiveRunController = (
@@ -695,6 +704,19 @@ export const useChatConversationController = ({
   const notifyConfirmationFlowChanged = useCallback(() => {
     setConfirmationFlowVersion((version) => version + 1);
   }, []);
+  // Single source of truth for "is a confirmation flow currently holding
+  // the send guard?", derived from isConfirmationFlowGuardActive (see
+  // commandConfirmationFlow.ts). Depending on confirmationFlowVersion here
+  // (rather than reading confirmationFlowActiveRef.current directly at each
+  // call site) is what actually makes render paths and effects recompute
+  // when the guard changes — every other place in this file/ChatBot.tsx
+  // that needs this should consume this value instead of re-deriving its
+  // own copy of the same check.
+  const isConfirmationFlowActive = useMemo(
+    () => isConfirmationFlowGuardActive(confirmationFlowActiveRef),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [confirmationFlowVersion],
+  );
 
   // currentFile / filesInContext change on every file click (auto-add to
   // context). They are only read at send time, so route them through refs —
@@ -1431,7 +1453,12 @@ export const useChatConversationController = ({
     if (
       isGenerating ||
       pendingCommandConfirmationRef.current ||
-      confirmationFlowActiveRef.current ||
+      // Must read the memoized isConfirmationFlowActive (which depends on
+      // confirmationFlowVersion) rather than confirmationFlowActiveRef.current
+      // directly: this effect's dependency array can only see plain values,
+      // and a ref mutation alone would never cause it to rerun once the
+      // flow later clears, permanently stranding any queued prompt.
+      isConfirmationFlowActive ||
       queuedPrompts.length === 0
     ) {
       return;
@@ -1440,7 +1467,7 @@ export const useChatConversationController = ({
     const [nextPrompt, ...remaining] = queuedPrompts;
     setQueuedPrompts(remaining);
     void onSendMessage(nextPrompt, false);
-  }, [isGenerating, onSendMessage, queuedPrompts]);
+  }, [isConfirmationFlowActive, isGenerating, onSendMessage, queuedPrompts]);
 
   useEffect(() => {
     if (queuedPrompts.length === 0) {
@@ -1490,5 +1517,6 @@ export const useChatConversationController = ({
     confirmationFlowExecutingRef,
     confirmationFlowVersion,
     notifyConfirmationFlowChanged,
+    isConfirmationFlowActive,
   };
 };

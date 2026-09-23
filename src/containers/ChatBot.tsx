@@ -1415,8 +1415,8 @@ const ChatBot = ({
     confirmationFlowActiveRef,
     invalidatedConfirmationFlowTokensRef,
     confirmationFlowExecutingRef,
-    confirmationFlowVersion,
     notifyConfirmationFlowChanged,
+    isConfirmationFlowActive,
   } = useChatConversationController({
     auth,
     chatSessionId: activeChatSessionId,
@@ -1580,33 +1580,27 @@ const ChatBot = ({
   }, [messages]);
   pendingCommandConfirmationRef.current = Boolean(activeCommandConfirmation);
 
-  // confirmationFlowActiveRef.current is a plain ref, so reading it directly
-  // during render would silently go stale — it can only change via one of
-  // beginConfirmationFlow / endConfirmationFlowIfCurrent /
-  // invalidateActiveConfirmationFlow, all of which now call
-  // notifyConfirmationFlowChanged to bump confirmationFlowVersion. Depending
-  // on that version here (instead of the ref) guarantees this recomputes,
-  // and any prop derived from it re-renders, whenever the guard's value
-  // actually changes.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const isConfirmationFlowActive = useMemo(
-    () => Boolean(confirmationFlowActiveRef.current),
-    [confirmationFlowVersion],
-  );
+  // isConfirmationFlowActive comes straight from useChatConversationController,
+  // which is the single place that derives it from confirmationFlowVersion
+  // (see isConfirmationFlowGuardActive in commandConfirmationFlow.ts).
+  // Recomputing `Boolean(confirmationFlowActiveRef.current)` again here (or
+  // in any other effect/memo) would risk silently going stale wherever that
+  // duplicate's own dependency array doesn't include the version counter —
+  // exactly the bug this consolidation exists to prevent.
 
   const sendMessageIfAllowed = useCallback(
     (value: string, isRegeneration?: boolean) => {
       if (
         activeCommandConfirmation ||
         activeRunningCommand ||
-        confirmationFlowActiveRef.current
+        isConfirmationFlowActive
       ) {
         return;
       }
 
       onSendMessage(value, isRegeneration);
     },
-    [activeCommandConfirmation, activeRunningCommand, onSendMessage],
+    [activeCommandConfirmation, activeRunningCommand, isConfirmationFlowActive, onSendMessage],
   );
 
   const handleForceEndSession = useCallback(() => {
