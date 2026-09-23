@@ -905,6 +905,25 @@ export async function runConversationLoop<T extends AnyRecord>({
           };
         }
 
+        if (abortSignal.aborted) {
+          // The parent run was stopped (or its session/flow invalidated)
+          // while this response was in flight. Starting a new sequential
+          // confirmation flow here would show a live, approvable card
+          // after the stop — approving it could still execute the
+          // command. Resolve these confirmations as seen without ever
+          // creating the flow, mirroring markResolvedFromKeys usage
+          // elsewhere so they can't re-trigger on a later response.
+          confirmationsToHandle.forEach((confirmation) => {
+            const confirmationKeys = markConfirmationPending(confirmation);
+            markResolvedFromKeys(confirmationKeys);
+          });
+          return {
+            success: true,
+            requiresConfirmation: false,
+            response: "",
+          };
+        }
+
         if (approvalMode !== "Default Approvals") {
           const autoExecutedToolResults: ChatToolResult[] = [];
           let failedApprovals = 0;

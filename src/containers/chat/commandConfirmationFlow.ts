@@ -98,6 +98,22 @@ export function isConfirmationFlowGuardActive(
   return confirmationFlowActiveRef.current !== 0;
 }
 
+// Discards any queued prompts and resets the selected-queue-item index back
+// to the start. Termination paths (force-end, session switch, clear-chat)
+// must call both setters together — a prompt queued before the flow
+// appeared would otherwise survive the reset and the queue-drain effect
+// could still send it (with a stale chatSessionId or into an abandoned
+// turn) once the flow's guard clears. Centralizing the pair here means a
+// future termination path only has to call one function instead of
+// separately remembering (and easily forgetting) to reset the index too.
+export function resetQueuedPrompts(
+  setQueuedPrompts: Dispatch<SetStateAction<string[]>>,
+  setActiveQueuedPromptIndex: Dispatch<SetStateAction<number>>,
+): void {
+  setQueuedPrompts([]);
+  setActiveQueuedPromptIndex(0);
+}
+
 function beginConfirmationFlow(
   confirmationFlowActiveRef: MutableRefObject<number>,
   confirmationExecutionControllerRef: MutableRefObject<AbortController | null>,

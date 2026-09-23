@@ -718,6 +718,13 @@ const TerminalPanel = forwardRef(
   const terminalCwdSignalBufferByTerminalIdRef = useRef<Map<string, string>>(new Map());
   const activeSessionKeyRef = useRef<string>("");
   const terminalCommandTasksRef = useRef<Map<string, TerminalCommandTask>>(new Map());
+  // Tracks, per terminalId, the taskId of the most recently started command
+  // for that PTY. interruptCommand uses this to refuse sending Ctrl+C when
+  // the caller's taskId is no longer the terminal's current foreground
+  // command — e.g. it already completed and a newer, unrelated command has
+  // since started in the same tab — instead of only checking that some
+  // (possibly stale) task entry exists for that terminalId.
+  const terminalActiveTaskIdByTerminalIdRef = useRef<Map<string, string>>(new Map());
   activeSessionKeyRef.current = getScopedSessionKey(
     getWorkspaceSessionKey(
       workingDirRef.current || workingDir || "default",
@@ -849,6 +856,7 @@ const TerminalPanel = forwardRef(
     lastExecutedCommandByTerminalIdRef.current.delete(terminalId);
     terminalCwdByTerminalIdRef.current.delete(terminalId);
     terminalCwdSignalBufferByTerminalIdRef.current.delete(terminalId);
+    terminalActiveTaskIdByTerminalIdRef.current.delete(terminalId);
   }, []);
 
   const appendTerminalOutputChunk = useCallback((
@@ -1256,6 +1264,10 @@ const TerminalPanel = forwardRef(
             status: "running",
             startedAt: taskStartedAt,
           });
+          // This command now owns the PTY's foreground process; any older
+          // taskId previously recorded for this terminalId is superseded,
+          // so interruptCommand must no longer act on it.
+          terminalActiveTaskIdByTerminalIdRef.current.set(terminalId, taskId);
           console.log("✅ Command successfully sent to terminal");
           return { success: true, commandMarkerId, taskId };
         } catch (error) {
@@ -1421,6 +1433,28 @@ const TerminalPanel = forwardRef(
             return {
               success: false,
               error: `No tracked terminal session for task ${taskId}; refusing to interrupt an unrelated terminal`,
+            };
+          }
+
+          // A tracked task entry alone doesn't prove this command still
+          // owns its PTY's foreground process: the map retains completed
+          // tasks until evicted, and the same terminalId can be reused by a
+          // later, unrelated command. Refuse unless the task is still
+          // actually running AND is still the most recently started command
+          // on that terminalId — otherwise sending Ctrl+C could interrupt
+          // whatever unrelated work has since taken over that terminal.
+          const isTaskFinished =
+            trackedTask.status === "completed" ||
+            trackedTask.status === "timed_out" ||
+            trackedTask.status === "failed";
+          const currentTaskIdForTerminal =
+            terminalActiveTaskIdByTerminalIdRef.current.get(trackedTask.terminalId);
+          const isSupersededByNewerCommand =
+            currentTaskIdForTerminal !== undefined && currentTaskIdForTerminal !== taskId;
+          if (isTaskFinished || isSupersededByNewerCommand) {
+            return {
+              success: false,
+              error: `Task ${taskId} is no longer the active command on its terminal; refusing to interrupt an unrelated terminal`,
             };
           }
 

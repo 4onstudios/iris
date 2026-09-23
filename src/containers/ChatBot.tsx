@@ -106,6 +106,7 @@ import {
 import {
   cancelDanglingConfirmationMessages,
   invalidateActiveConfirmationFlow,
+  resetQueuedPrompts,
 } from "./chat/commandConfirmationFlow";
 import {
   type PendingKeepUndoResumeState,
@@ -1606,8 +1607,7 @@ const ChatBot = ({
 
   const handleForceEndSession = useCallback(() => {
     onStopGeneration();
-    setQueuedPrompts([]);
-    setActiveQueuedPromptIndex(0);
+    resetQueuedPrompts(setQueuedPrompts, setActiveQueuedPromptIndex);
     // Force-ending abandons any in-flight confirmation execution/continuation.
     // This invalidates the flow's token so its execution/continuation, if
     // still in flight, sees it no longer owns the guard and skips resuming
@@ -2458,6 +2458,7 @@ const ChatBot = ({
         // entire duration of that await.
         onBeforeSwitch: () => {
           onStopGeneration();
+          resetQueuedPrompts(setQueuedPrompts, setActiveQueuedPromptIndex);
           invalidateActiveConfirmationFlow(
             confirmationFlowActiveRef,
             invalidatedConfirmationFlowTokensRef,
@@ -2518,6 +2519,8 @@ const ChatBot = ({
     requestScrollToLatest,
     resetChatEditingUi,
     restoreTimelineState,
+    setActiveQueuedPromptIndex,
+    setQueuedPrompts,
   ]);
 
   const handleCreateChatSession = useCallback(async () => {
@@ -2528,6 +2531,7 @@ const ChatBot = ({
         // See handleOpenChatSession's onBeforeSwitch for rationale.
         onBeforeSwitch: () => {
           onStopGeneration();
+          resetQueuedPrompts(setQueuedPrompts, setActiveQueuedPromptIndex);
           invalidateActiveConfirmationFlow(
             confirmationFlowActiveRef,
             invalidatedConfirmationFlowTokensRef,
@@ -2567,6 +2571,8 @@ const ChatBot = ({
     requestScrollToLatest,
     resetChatEditingUi,
     restoreTimelineState,
+    setActiveQueuedPromptIndex,
+    setQueuedPrompts,
   ]);
 
   const handleDeleteChatSessionById = useCallback(async (targetSessionId: string | null) => {
@@ -2583,9 +2589,19 @@ const ChatBot = ({
           }),
         // Runs once deletion is confirmed but before the store call starts
         // (never on cancel) — see handleOpenChatSession's onBeforeSwitch for
-        // why this must happen before, not after, the async operation.
+        // why this must happen before, not after, the async operation. Only
+        // applies when the session being deleted is the one currently
+        // active/displayed: deleting some other, inactive session (e.g. via
+        // its own delete button in the session list) must not abort the
+        // active session's in-flight generation, confirmation flow, or
+        // queued prompts, since none of that belongs to the session going
+        // away.
         onBeforeSwitch: () => {
+          if (targetSessionId !== activeChatSessionId) {
+            return;
+          }
           onStopGeneration();
+          resetQueuedPrompts(setQueuedPrompts, setActiveQueuedPromptIndex);
           invalidateActiveConfirmationFlow(
             confirmationFlowActiveRef,
             invalidatedConfirmationFlowTokensRef,
@@ -2626,13 +2642,16 @@ const ChatBot = ({
       }
     } catch (error) {
       console.error("Failed to delete chat session:", error);
-      cancelDanglingConfirmationMessages(
-        setMessages,
-        "⚠️ Cancelled: deleting the chat session failed.",
-        markConfirmationResolved,
-      );
+      if (targetSessionId === activeChatSessionId) {
+        cancelDanglingConfirmationMessages(
+          setMessages,
+          "⚠️ Cancelled: deleting the chat session failed.",
+          markConfirmationResolved,
+        );
+      }
     }
   }, [
+    activeChatSessionId,
     chatSessionSummaries,
     loadSessionContextFiles,
     markConfirmationResolved,
@@ -2640,6 +2659,8 @@ const ChatBot = ({
     requestScrollToLatest,
     resetChatEditingUi,
     restoreTimelineState,
+    setActiveQueuedPromptIndex,
+    setQueuedPrompts,
   ]);
 
   const handleDeleteChatSession = useCallback(async () => {
@@ -2750,6 +2771,7 @@ const ChatBot = ({
     // otherwise the composer stays disabled forever if nothing else ever
     // releases the guard once its messages are gone.
     onStopGeneration();
+    resetQueuedPrompts(setQueuedPrompts, setActiveQueuedPromptIndex);
     invalidateActiveConfirmationFlow(
       confirmationFlowActiveRef,
       invalidatedConfirmationFlowTokensRef,
@@ -2787,7 +2809,14 @@ const ChatBot = ({
         markConfirmationResolved,
       );
     }
-  }, [activeChatSessionId, markConfirmationResolved, onStopGeneration, restoreTimelineState]);
+  }, [
+    activeChatSessionId,
+    markConfirmationResolved,
+    onStopGeneration,
+    restoreTimelineState,
+    setActiveQueuedPromptIndex,
+    setQueuedPrompts,
+  ]);
 
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(Events.CHAT_CLEAR, () => {
