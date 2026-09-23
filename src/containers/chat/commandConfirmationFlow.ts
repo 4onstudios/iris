@@ -666,7 +666,12 @@ export function startSequentialCommandConfirmations({
           if (isFlowValid()) {
             setConfirmationSkippedMessage(setMessages, confirmationId);
           }
-          await queueNext();
+          confirmationFlowExecutingRef.current = true;
+          try {
+            await queueNext();
+          } finally {
+            confirmationFlowExecutingRef.current = false;
+          }
         },
         isUserSubmitted: false,
         isComplete: true,
