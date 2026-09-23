@@ -2463,6 +2463,20 @@ const ChatBot = ({
             confirmationFlowExecutingRef,
             notifyConfirmationFlowChanged,
           );
+          // invalidateActiveConfirmationFlow only invalidates the
+          // token-based command-execution flow. Question confirmations
+          // (created directly in useChatConversationController with
+          // type: "command_confirmation" but no flow token at all) are
+          // untouched by it — their onApprove/onSkip stay live in
+          // `messages`, so if openSession is slow the user can still
+          // approve/skip that stale card and send its continuation with
+          // the session id that's being left. Must run synchronously here,
+          // before the (possibly slow) store call starts, not only in the
+          // catch block below.
+          cancelDanglingConfirmationMessages(
+            setMessages,
+            "⚠️ Cancelled: switching chat sessions.",
+          );
         },
         onApplyResult: (result) => {
           if (Array.isArray(result?.messages) && result.messages.length > 0) {
@@ -2516,6 +2530,10 @@ const ChatBot = ({
             confirmationFlowExecutingRef,
             notifyConfirmationFlowChanged,
           );
+          cancelDanglingConfirmationMessages(
+            setMessages,
+            "⚠️ Cancelled: creating a new chat session.",
+          );
         },
         onApplyResult: (result) => {
           if (Array.isArray(result?.messages) && result.messages.length > 0) {
@@ -2561,6 +2579,10 @@ const ChatBot = ({
             invalidatedConfirmationFlowTokensRef,
             confirmationFlowExecutingRef,
             notifyConfirmationFlowChanged,
+          );
+          cancelDanglingConfirmationMessages(
+            setMessages,
+            "⚠️ Cancelled: deleting the chat session.",
           );
         },
         onApplyResult: (result) => {
@@ -2718,6 +2740,13 @@ const ChatBot = ({
       invalidatedConfirmationFlowTokensRef,
       confirmationFlowExecutingRef,
       notifyConfirmationFlowChanged,
+    );
+    // invalidateActiveConfirmationFlow only covers the token-based
+    // command-execution flow; question confirmations have no token and
+    // would otherwise stay live (approvable) through the clear.
+    cancelDanglingConfirmationMessages(
+      setMessages,
+      "⚠️ Cancelled: clearing the chat.",
     );
 
     try {
