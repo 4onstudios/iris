@@ -509,6 +509,12 @@ export const executeCommandConfirmation = async ({
             });
           }
 
+          if (polledOutput?.superseded === true) {
+            throw new Error(
+              `Terminal command ${taskId || "unknown"} lost terminal ownership`,
+            );
+          }
+
           if (polledOutput?.timedOut === true && polledOutput?.completed !== true) {
             if (typeof taskId === "string") {
               terminalRef.current?.markCommandTaskFailed?.(

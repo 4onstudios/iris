@@ -291,6 +291,52 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
     });
   });
 
+  it("fails when ownership is lost during the post-interrupt grace wait", async () => {
+    const executeInTerminal = jest.fn(async () => ({
+      success: true,
+      commandMarkerId: 14,
+      taskId: "task-grace-superseded",
+    }));
+    const interruptCommand = jest.fn(async () => ({ success: true }));
+    const waitForCommandOutput = jest
+      .fn()
+      .mockResolvedValueOnce({
+        success: true,
+        output: "still running",
+        chunkCount: 1,
+        completed: false,
+        timedOut: true,
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        output: "manual command output",
+        chunkCount: 2,
+        completed: false,
+        timedOut: false,
+        superseded: true,
+      });
+    const terminalRef = {
+      current: {
+        isTerminalReady: () => true,
+        executeInTerminal,
+        waitForCommandOutput,
+        interruptCommand,
+        getOutput: jest.fn(() => ({ output: "", chunkCount: 0 })),
+      },
+    };
+
+    await expect(
+      executeCommandConfirmation({
+        confirmation: { command: "sleep 100", toolArgs: { timeout: 1 } },
+        terminalRef,
+        abortSignal: new AbortController().signal,
+      }),
+    ).rejects.toThrow("lost terminal ownership");
+
+    expect(interruptCommand).toHaveBeenCalledWith("task-grace-superseded");
+    expect(waitForCommandOutput).toHaveBeenCalledTimes(2);
+  });
+
   it("fails after the bounded post-interrupt wait when completion never arrives", async () => {
     const executeInTerminal = jest.fn(async () => ({
       success: true,

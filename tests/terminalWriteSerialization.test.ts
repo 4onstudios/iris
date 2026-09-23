@@ -1,4 +1,5 @@
 import {
+  canDiscardTerminalOwnership,
   isCommandTaskOwnershipCurrent,
   pruneSettledCommandTasks,
   runSerializedTerminalOperation,
@@ -162,5 +163,45 @@ describe("isCommandTaskOwnershipCurrent", () => {
         inputGeneration: 4,
       }),
     ).toBe(false);
+  });
+
+  describe("canDiscardTerminalOwnership", () => {
+    it("retains ownership while a serialized write is still queued", () => {
+      const pendingWrite = new Promise<void>(() => undefined);
+
+      expect(
+        canDiscardTerminalOwnership({
+          terminalId: "terminal-1",
+          tasks: new Map(),
+          activeTaskIds: new Map(),
+          writeQueues: new Map([["terminal-1", pendingWrite]]),
+        }),
+      ).toBe(false);
+    });
+
+    it("allows cleanup after the queue and tracked task have settled", () => {
+      expect(
+        canDiscardTerminalOwnership({
+          terminalId: "terminal-1",
+          tasks: new Map([
+            [
+              "task-1",
+              {
+                taskId: "task-1",
+                command: "echo done",
+                commandMarkerId: 1,
+                terminalId: "terminal-1",
+                status: "completed",
+                startedAt: 1,
+                updatedAt: 2,
+                finishedAt: 2,
+              },
+            ],
+          ]),
+          activeTaskIds: new Map([["terminal-1", "task-1"]]),
+          writeQueues: new Map(),
+        }),
+      ).toBe(true);
+    });
   });
 });

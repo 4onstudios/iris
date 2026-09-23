@@ -215,6 +215,30 @@ export const isCommandTaskOwnershipCurrent = ({
       task.inputGeneration === inputGeneration,
   );
 
+export const canDiscardTerminalOwnership = ({
+  terminalId,
+  tasks,
+  activeTaskIds,
+  writeQueues,
+}: {
+  terminalId: string;
+  tasks: Map<string, TerminalCommandTask>;
+  activeTaskIds: Map<string, string>;
+  writeQueues: Map<string, Promise<void>>;
+}): boolean => {
+  if (writeQueues.has(terminalId)) {
+    return false;
+  }
+
+  const activeTaskId = activeTaskIds.get(terminalId);
+  const activeTask = activeTaskId ? tasks.get(activeTaskId) : undefined;
+  return (
+    !activeTask ||
+    activeTask.status === "completed" ||
+    activeTask.status === "failed"
+  );
+};
+
 type TerminalTab = {
   id: string;
 };
@@ -965,19 +989,16 @@ const TerminalPanel = forwardRef(
     lastExecutedCommandByTerminalIdRef.current.delete(terminalId);
     terminalCwdByTerminalIdRef.current.delete(terminalId);
     terminalCwdSignalBufferByTerminalIdRef.current.delete(terminalId);
-    const activeTaskId =
-      terminalActiveTaskIdByTerminalIdRef.current.get(terminalId);
-    const activeTask = activeTaskId
-      ? terminalCommandTasksRef.current.get(activeTaskId)
-      : undefined;
     if (
-      !activeTask ||
-      activeTask.status === "completed" ||
-      activeTask.status === "failed"
+      canDiscardTerminalOwnership({
+        terminalId,
+        tasks: terminalCommandTasksRef.current,
+        activeTaskIds: terminalActiveTaskIdByTerminalIdRef.current,
+        writeQueues: terminalWriteQueueByTerminalIdRef.current,
+      })
     ) {
       terminalActiveTaskIdByTerminalIdRef.current.delete(terminalId);
       terminalInputGenerationByTerminalIdRef.current.delete(terminalId);
-      terminalWriteQueueByTerminalIdRef.current.delete(terminalId);
     }
   }, []);
 
