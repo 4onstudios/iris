@@ -1,0 +1,130 @@
+/**
+ * Covers the terminal-interrupt behavior of executeCommandConfirmation's
+ * Tauri branch: once a command has actually been written to the PTY,
+ * aborting must (a) send a real terminal interrupt (Ctrl+C) instead of
+ * merely abandoning the JS-side wait, and (b) keep awaiting that same wait
+ * so callers only settle once the command's own output reflects that it
+ * actually finished (or the wait's own timeout elapses) rather than the
+ * moment cancellation was requested.
+ */
+
+jest.mock("../src/library/tauri", () => ({
+  __esModule: true,
+  isTauri: jest.fn(() => true),
+}));
+
+import { executeCommandConfirmation } from "../src/containers/chat/useChatConversationController";
+
+describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
+  it("interrupts the running command on abort and only settles once the wait itself resolves", async () => {
+    const executeInTerminal = jest.fn(async () => ({
+      success: true,
+      commandMarkerId: 5,
+      taskId: "task-1",
+    }));
+    const interruptCommand = jest.fn(async () => ({ success: true }));
+
+    let resolveWait: ((value: unknown) => void) | undefined;
+    const waitForCommandOutput = jest.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveWait = resolve;
+        }),
+    );
+
+    const terminalRef = {
+      current: {
+        isTerminalReady: () => true,
+        executeInTerminal,
+        waitForCommandOutput,
+        interruptCommand,
+        getOutput: jest.fn(() => ({ output: "", chunkCount: 0 })),
+      },
+    };
+
+    const abortController = new AbortController();
+
+    let settled = false;
+    let settledError: unknown;
+    const resultPromise = executeCommandConfirmation({
+      confirmation: { command: "sleep 100", toolArgs: {} },
+      terminalRef,
+      abortSignal: abortController.signal,
+    }).catch((error) => {
+      settled = true;
+      settledError = error;
+      throw error;
+    });
+    // Swallow the eventual rejection so it doesn't surface as an unhandled
+    // rejection before the assertions below get a chance to await it.
+    resultPromise.catch(() => undefined);
+
+    // Let the microtask queue drain so executeInTerminal and the initial
+    // waitForCommandOutput call are reached.
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(executeInTerminal).toHaveBeenCalledWith("sleep 100");
+    expect(waitForCommandOutput).toHaveBeenCalledWith(
+      expect.objectContaining({ sinceChunkId: 5, taskId: "task-1" }),
+    );
+
+    abortController.abort();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // The abort must trigger a real interrupt of the still-running command...
+    expect(interruptCommand).toHaveBeenCalledWith("task-1");
+    // ...but must not itself settle the call — the guard this feeds should
+    // stay up until the command's own wait resolves.
+    expect(settled).toBe(false);
+
+    resolveWait?.({
+      success: true,
+      output: "",
+      chunkCount: 0,
+      timedOut: false,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    await expect(resultPromise).rejects.toMatchObject({ name: "AbortError" });
+    expect(settled).toBe(true);
+    expect((settledError as Error)?.name).toBe("AbortError");
+  });
+
+  it("abandons the wait immediately when aborted before the command has been sent (nothing to interrupt yet)", async () => {
+    const executeInTerminal = jest.fn(async () => ({
+      success: true,
+      commandMarkerId: 5,
+      taskId: "task-2",
+    }));
+    const interruptCommand = jest.fn(async () => ({ success: true }));
+
+    const abortController = new AbortController();
+    abortController.abort();
+
+    const terminalRef = {
+      current: {
+        isTerminalReady: () => true,
+        executeInTerminal,
+        waitForCommandOutput: jest.fn(),
+        interruptCommand,
+        getOutput: jest.fn(() => ({ output: "", chunkCount: 0 })),
+      },
+    };
+
+    await expect(
+      executeCommandConfirmation({
+        confirmation: { command: "echo never-runs", toolArgs: {} },
+        terminalRef,
+        abortSignal: abortController.signal,
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+
+    // Nothing was launched yet, so there's no running command to interrupt.
+    expect(executeInTerminal).not.toHaveBeenCalled();
+    expect(interruptCommand).not.toHaveBeenCalled();
+  });
+});

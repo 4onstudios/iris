@@ -57,11 +57,23 @@ export type TerminalContext = {
   selectedText?: string;
 };
 
+export type InterruptCommandResult = {
+  success: boolean;
+  error?: string;
+};
+
 export type TerminalBridgeHandle = {
   executeInTerminal: (command: string) => Promise<ExecuteInTerminalResult>;
   waitForCommandOutput: (
     params: WaitForCommandOutputParams,
   ) => Promise<WaitForCommandOutputResult>;
+  // Sends a terminal interrupt (Ctrl+C / SIGINT) to the PTY running the
+  // given task's command, the same signal a user pressing Ctrl+C in the
+  // terminal would send. Best-effort: this asks the process to stop but
+  // can't guarantee it does (e.g. a process trapping SIGINT), and it's the
+  // caller's responsibility to still bound how long it waits for the
+  // command to actually finish afterwards.
+  interruptCommand?: (taskId?: string) => Promise<InterruptCommandResult>;
   getCommandTaskStatus?: (taskId: string) => CommandTaskInfo | null;
   listCommandTasks?: () => CommandTaskInfo[];
   getOutput: (params?: GetTerminalOutputParams) => GetTerminalOutputResult;

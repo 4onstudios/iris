@@ -1403,6 +1403,37 @@ const TerminalPanel = forwardRef(
           timedOut: !completed && Date.now() - startTime >= timeoutMs,
         };
       },
+      interruptCommand: async (
+        taskId?: string,
+      ): Promise<{ success: boolean; error?: string }> => {
+        const trackedTask = taskId
+          ? terminalCommandTasksRef.current.get(taskId)
+          : undefined;
+        const terminalId =
+          trackedTask?.terminalId ?? getActiveTerminalSession()?.terminalId;
+
+        if (!terminalId) {
+          return {
+            success: false,
+            error: "No terminal session available to interrupt",
+          };
+        }
+
+        try {
+          // Write Ctrl+C (SIGINT) directly to the PTY — the same signal a
+          // user pressing Ctrl+C in the terminal would send — so an
+          // approved-but-cancelled command is actually asked to stop
+          // running instead of merely being abandoned by the JS-side wait.
+          await invoke("write_to_terminal", { terminalId, data: "\x03" });
+          return { success: true };
+        } catch (error) {
+          console.error("❌ Failed to interrupt terminal command:", error);
+          return {
+            success: false,
+            error: error instanceof Error ? error.message : String(error),
+          };
+        }
+      },
       getCommandTaskStatus: (taskId: string): CommandTaskInfo | null => {
         if (!taskId) {
           return null;

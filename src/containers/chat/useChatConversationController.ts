@@ -157,7 +157,11 @@ const throwIfAborted = (abortSignal?: AbortSignal): void => {
 };
 
 // Races a promise against an abort signal, rejecting as soon as the signal
-// fires instead of waiting for the promise to settle on its own.
+// fires instead of waiting for the promise to settle on its own. Only
+// appropriate when abandoning the promise early has no side effect the
+// caller needs to keep guarding against (e.g. nothing has been launched
+// yet) — see registerAbortListener for the case where an abort must
+// instead trigger real cancellation while still awaiting settlement.
 const raceWithAbort = <T = any,>(promise: Promise<T>, abortSignal?: AbortSignal): Promise<T> => {
   if (!abortSignal) {
     return promise;
@@ -179,6 +183,28 @@ const raceWithAbort = <T = any,>(promise: Promise<T>, abortSignal?: AbortSignal)
       },
     );
   });
+};
+
+// Registers a listener that fires onAbort as soon as abortSignal fires (or
+// immediately, if it's already aborted), and returns a cleanup function to
+// remove that listener once the caller no longer needs it. Unlike
+// raceWithAbort, this does not itself resolve/reject anything — it's used
+// where an abort needs to trigger a real side effect (e.g. sending a
+// terminal interrupt) while the caller keeps awaiting the original promise
+// to settle on its own, so the send guard isn't released until whatever
+// that abort triggered has actually had a chance to take effect.
+const registerAbortListener = (abortSignal: AbortSignal | undefined, onAbort: () => void): (() => void) => {
+  if (!abortSignal) {
+    return () => undefined;
+  }
+
+  if (abortSignal.aborted) {
+    onAbort();
+    return () => undefined;
+  }
+
+  abortSignal.addEventListener("abort", onAbort, { once: true });
+  return () => abortSignal.removeEventListener("abort", onAbort);
 };
 
 const createMessageId = (prefix: "user" | "assistant" | "system" = "assistant"): string => {
@@ -317,7 +343,9 @@ const getSkippedContextReason = (file: AnyRecord): string | null => {
   return null;
 };
 
-const executeCommandConfirmation = async ({
+// Exported (alongside registerActiveRunController et al.) purely so it can
+// be unit-tested in isolation without rendering the full ChatBot component.
+export const executeCommandConfirmation = async ({
   confirmation,
   terminalRef,
   onOpenTerminal,
@@ -386,14 +414,33 @@ const executeCommandConfirmation = async ({
 
     if (typeof commandMarkerId === "number") {
       if (typeof waitForCommandOutput === "function") {
-        const polledOutput = await raceWithAbort(
-          waitForCommandOutput({
+        // The command has already been written to the PTY at this point, so
+        // unlike the earlier waits above, abandoning this one early would
+        // only stop the JS side from watching it — the underlying process
+        // would keep running with nothing left guarding against a new turn
+        // overlapping with it. Instead, on abort we (a) send a best-effort
+        // terminal interrupt (Ctrl+C) so the command is actually asked to
+        // stop, and (b) keep awaiting this same wait — rather than racing
+        // it away — so the guard is only released once the command's own
+        // output reflects that it actually finished (or this wait's own
+        // timeout elapses), not the moment cancellation was requested.
+        const interruptOnAbort = () => {
+          terminalRef.current?.interruptCommand?.(taskId).catch(() => undefined);
+        };
+        const removeAbortInterruptListener = registerAbortListener(abortSignal, interruptOnAbort);
+        let polledOutput: AnyRecord;
+        try {
+          polledOutput = await waitForCommandOutput({
             sinceChunkId: commandMarkerId,
             taskId,
             timeoutMs: waitTimeoutMs,
-          }),
-          abortSignal,
-        );
+          });
+        } finally {
+          removeAbortInterruptListener();
+        }
+
+        throwIfAborted(abortSignal);
+
         if (!polledOutput?.output && typeof getOutput === "function") {
           const fallback = getOutput({ sinceChunkId: commandMarkerId });
           return {
