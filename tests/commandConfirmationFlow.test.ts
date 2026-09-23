@@ -39,6 +39,7 @@ describe("startSequentialCommandConfirmations", () => {
       invalidatedConfirmationFlowTokensRef: { current: new Set<number>() },
       confirmationFlowExecutingRef: { current: false },
       confirmationExecutionControllerRef: { current: null },
+      notifyConfirmationFlowChanged: () => undefined,
     });
 
     expect(result).toEqual({ success: true, requiresConfirmation: true });
@@ -97,6 +98,7 @@ describe("startSequentialCommandConfirmations", () => {
       invalidatedConfirmationFlowTokensRef: { current: new Set<number>() },
       confirmationFlowExecutingRef: { current: false },
       confirmationExecutionControllerRef: { current: null },
+      notifyConfirmationFlowChanged: () => undefined,
     });
 
     const firstConfirmation = messages[0] as Record<string, unknown>;
@@ -167,6 +169,7 @@ describe("startSequentialCommandConfirmations", () => {
       invalidatedConfirmationFlowTokensRef: { current: new Set<number>() },
       confirmationFlowExecutingRef: { current: false },
       confirmationExecutionControllerRef: { current: null },
+      notifyConfirmationFlowChanged: () => undefined,
     });
 
     expect(messages.some((message) => message.id === "addressed-assistant")).toBe(false);
@@ -214,6 +217,7 @@ describe("startSequentialCommandConfirmations", () => {
         invalidatedConfirmationFlowTokensRef: { current: new Set<number>() },
         confirmationFlowExecutingRef: { current: false },
         confirmationExecutionControllerRef: { current: null },
+      notifyConfirmationFlowChanged: () => undefined,
       });
 
       expect(messages).toContainEqual(expect.objectContaining({ id: "addressed-assistant" }));
@@ -258,6 +262,7 @@ describe("startSequentialCommandConfirmations", () => {
       invalidatedConfirmationFlowTokensRef,
       confirmationFlowExecutingRef,
       confirmationExecutionControllerRef,
+      notifyConfirmationFlowChanged: () => undefined,
     });
 
     const activeToken = confirmationFlowActiveRef.current;
@@ -276,6 +281,7 @@ describe("startSequentialCommandConfirmations", () => {
       confirmationFlowActiveRef,
       invalidatedConfirmationFlowTokensRef,
       confirmationFlowExecutingRef,
+      () => undefined,
     );
     expect(confirmationFlowActiveRef.current).toBe(activeToken);
     expect(invalidatedConfirmationFlowTokensRef.current.has(activeToken)).toBe(true);
@@ -322,6 +328,7 @@ describe("startSequentialCommandConfirmations", () => {
       invalidatedConfirmationFlowTokensRef,
       confirmationFlowExecutingRef,
       confirmationExecutionControllerRef,
+      notifyConfirmationFlowChanged: () => undefined,
     });
 
     expect(confirmationFlowActiveRef.current).not.toBe(0);
@@ -331,6 +338,7 @@ describe("startSequentialCommandConfirmations", () => {
       confirmationFlowActiveRef,
       invalidatedConfirmationFlowTokensRef,
       confirmationFlowExecutingRef,
+      () => undefined,
     );
 
     // Nothing was executing (the card was merely displayed), so the guard
@@ -376,6 +384,7 @@ describe("startSequentialCommandConfirmations", () => {
       invalidatedConfirmationFlowTokensRef,
       confirmationFlowExecutingRef,
       confirmationExecutionControllerRef,
+      notifyConfirmationFlowChanged: () => undefined,
     });
 
     const confirmation = messages.find((msg) => msg.id !== "assistant-1") as Record<

@@ -64,6 +64,13 @@ type StartSequentialCommandConfirmationsArgs = {
   // approved-but-still-running command instead of only suppressing its
   // eventual result.
   confirmationExecutionControllerRef: MutableRefObject<AbortController | null>;
+  // Called immediately after confirmationFlowActiveRef.current actually
+  // changes. confirmationFlowActiveRef is a plain ref, so mutating it does
+  // not itself schedule a render — callers that read it for `disabled`
+  // props (or similar) need a real state update to know to recompute. This
+  // is purely a "something changed" signal (e.g. a version counter bump);
+  // it carries no payload.
+  notifyConfirmationFlowChanged: () => void;
 };
 
 // Monotonically increasing seed used to mint unique flow tokens. Kept at
@@ -74,12 +81,14 @@ let confirmationFlowTokenSeed = 0;
 function beginConfirmationFlow(
   confirmationFlowActiveRef: MutableRefObject<number>,
   confirmationExecutionControllerRef: MutableRefObject<AbortController | null>,
+  notifyConfirmationFlowChanged: () => void,
 ): { token: number; controller: AbortController } {
   confirmationFlowTokenSeed += 1;
   const token = confirmationFlowTokenSeed;
   confirmationFlowActiveRef.current = token;
   const controller = new AbortController();
   confirmationExecutionControllerRef.current = controller;
+  notifyConfirmationFlowChanged();
   return { token, controller };
 }
 
@@ -102,11 +111,13 @@ function endConfirmationFlowIfCurrent(
   invalidatedConfirmationFlowTokensRef: MutableRefObject<Set<number>>,
   confirmationExecutionControllerRef: MutableRefObject<AbortController | null>,
   token: number,
+  notifyConfirmationFlowChanged: () => void,
 ): void {
   invalidatedConfirmationFlowTokensRef.current.delete(token);
   if (confirmationFlowActiveRef.current === token) {
     confirmationFlowActiveRef.current = 0;
     confirmationExecutionControllerRef.current = null;
+    notifyConfirmationFlowChanged();
   }
 }
 
@@ -122,6 +133,7 @@ export function invalidateActiveConfirmationFlow(
   confirmationFlowActiveRef: MutableRefObject<number>,
   invalidatedConfirmationFlowTokensRef: MutableRefObject<Set<number>>,
   confirmationFlowExecutingRef: MutableRefObject<boolean>,
+  notifyConfirmationFlowChanged: () => void,
 ): void {
   const activeToken = confirmationFlowActiveRef.current;
   if (activeToken === 0) {
@@ -132,6 +144,7 @@ export function invalidateActiveConfirmationFlow(
 
   if (!confirmationFlowExecutingRef.current) {
     confirmationFlowActiveRef.current = 0;
+    notifyConfirmationFlowChanged();
   }
 }
 
@@ -179,6 +192,18 @@ function setConfirmationCompletedMessage(
       msg.id === confirmationId
         ? {
             ...msg,
+            // Defensively clear the confirmation card markers here rather
+            // than relying solely on setConfirmationRunningMessage having
+            // already done so: activeCommandConfirmation's backwards scan
+            // treats any message with type "command_confirmation" and an
+            // onApprove/onSkip function as still pending, so a terminal
+            // (completed) message must never be reachable through either
+            // path without also clearing these fields itself.
+            type: undefined,
+            confirmationMode: undefined,
+            onApprove: undefined,
+            onSkip: undefined,
+            onAlwaysAllow: undefined,
             message: `**Command:** \`${confirmation.command}\`\n\n${
               savedRule
                 ? savedRule.strategy === "narrow"
@@ -214,6 +239,13 @@ function setConfirmationFailedMessage(
       msg.id === confirmationId
         ? {
             ...msg,
+            // See setConfirmationCompletedMessage above for why these are
+            // cleared defensively here too.
+            type: undefined,
+            confirmationMode: undefined,
+            onApprove: undefined,
+            onSkip: undefined,
+            onAlwaysAllow: undefined,
             message: `Command execution failed: ${errorMessage}`,
             isLoading: false,
             isStreaming: false,
@@ -243,6 +275,48 @@ function setConfirmationSkippedMessage(setMessages: SetMessagesFn, confirmationI
           }
         : msg,
     ),
+  );
+}
+
+// Finalizes any confirmation-related message that's still pending approval
+// or still shown as "running" — used by termination paths (force-end,
+// session-switch failure, clear-chat) that don't have a specific
+// confirmationId to target but still need to guarantee
+// activeCommandConfirmation's backwards scan can never find a stale,
+// still-clickable card afterwards.
+export function cancelDanglingConfirmationMessages(
+  setMessages: SetMessagesFn,
+  reason: string,
+): void {
+  setMessages((prev: AnyRecord[]) =>
+    prev.map((msg: AnyRecord) => {
+      const isPendingCard =
+        msg.type === "command_confirmation" &&
+        (typeof msg.onApprove === "function" || typeof msg.onSkip === "function");
+      const isRunningCommand =
+        msg.type !== "command_confirmation" &&
+        typeof msg.command === "string" &&
+        msg.command.trim().length > 0 &&
+        (msg.isLoading === true || msg.isStreaming === true) &&
+        msg.isComplete !== true;
+
+      if (!isPendingCard && !isRunningCommand) {
+        return msg;
+      }
+
+      return {
+        ...msg,
+        type: undefined,
+        confirmationMode: undefined,
+        onApprove: undefined,
+        onSkip: undefined,
+        onAlwaysAllow: undefined,
+        message: reason,
+        isLoading: false,
+        isStreaming: false,
+        isComplete: true,
+      };
+    }),
   );
 }
 
@@ -284,6 +358,7 @@ export function startSequentialCommandConfirmations({
   invalidatedConfirmationFlowTokensRef,
   confirmationFlowExecutingRef,
   confirmationExecutionControllerRef,
+  notifyConfirmationFlowChanged,
 }: StartSequentialCommandConfirmationsArgs): { success: true; requiresConfirmation: true } {
   const resolvedConfirmationResults: ChatToolResult[] = [];
 
@@ -297,6 +372,7 @@ export function startSequentialCommandConfirmations({
   const { token: flowToken, controller: flowAbortController } = beginConfirmationFlow(
     confirmationFlowActiveRef,
     confirmationExecutionControllerRef,
+    notifyConfirmationFlowChanged,
   );
 
   const isFlowValid = () =>
@@ -308,6 +384,7 @@ export function startSequentialCommandConfirmations({
       invalidatedConfirmationFlowTokensRef,
       confirmationExecutionControllerRef,
       flowToken,
+      notifyConfirmationFlowChanged,
     );
 
   const resumeAfterConfirmations = async () => {
@@ -379,10 +456,14 @@ export function startSequentialCommandConfirmations({
     };
 
     const runApprovedConfirmation = async (saveRuleFirst: boolean) => {
-      const savedRule = saveRuleFirst
-        ? saveTerminalAutoApproveRule(confirmation.command)
-        : undefined;
-
+      // setConfirmationRunningMessage (which clears this card's type/handlers
+      // so activeCommandConfirmation's scan can't re-find it) and the
+      // executing-window flag below both need to run before anything that
+      // could throw, so a localStorage quota/security exception from saving
+      // an "Always Allow" rule can't leave the composer permanently blocked
+      // with a still-clickable but already-committed-to card. The rule save
+      // is therefore inside this same try/finally as the execution itself,
+      // rather than running unguarded beforehand.
       setConfirmationRunningMessage(setMessages, confirmationId, confirmation.command);
 
       // Marks the window during which a command is genuinely
@@ -391,7 +472,19 @@ export function startSequentialCommandConfirmations({
       // clearing it immediately.
       confirmationFlowExecutingRef.current = true;
 
+      let savedRule: { ruleKey: string; strategy: "exact" | "narrow" } | undefined;
+
       try {
+        if (saveRuleFirst) {
+          try {
+            savedRule = saveTerminalAutoApproveRule(confirmation.command);
+          } catch (saveError: unknown) {
+            console.error("❌ Failed to save always-allow rule:", saveError);
+            // Fall through to still execute the approved command — only the
+            // rule persistence failed, not the approval itself.
+          }
+        }
+
         const execData = await executeCommandConfirmation({
           confirmation,
           terminalRef,

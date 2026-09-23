@@ -103,7 +103,10 @@ import {
   deleteChatSessionAction,
   clearActiveChatAction,
 } from "./chat/sessionActions";
-import { invalidateActiveConfirmationFlow } from "./chat/commandConfirmationFlow";
+import {
+  cancelDanglingConfirmationMessages,
+  invalidateActiveConfirmationFlow,
+} from "./chat/commandConfirmationFlow";
 import {
   type PendingKeepUndoResumeState,
   handleComposerKeepAllAction,
@@ -1412,6 +1415,8 @@ const ChatBot = ({
     confirmationFlowActiveRef,
     invalidatedConfirmationFlowTokensRef,
     confirmationFlowExecutingRef,
+    confirmationFlowVersion,
+    notifyConfirmationFlowChanged,
   } = useChatConversationController({
     auth,
     chatSessionId: activeChatSessionId,
@@ -1575,6 +1580,20 @@ const ChatBot = ({
   }, [messages]);
   pendingCommandConfirmationRef.current = Boolean(activeCommandConfirmation);
 
+  // confirmationFlowActiveRef.current is a plain ref, so reading it directly
+  // during render would silently go stale — it can only change via one of
+  // beginConfirmationFlow / endConfirmationFlowIfCurrent /
+  // invalidateActiveConfirmationFlow, all of which now call
+  // notifyConfirmationFlowChanged to bump confirmationFlowVersion. Depending
+  // on that version here (instead of the ref) guarantees this recomputes,
+  // and any prop derived from it re-renders, whenever the guard's value
+  // actually changes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const isConfirmationFlowActive = useMemo(
+    () => Boolean(confirmationFlowActiveRef.current),
+    [confirmationFlowVersion],
+  );
+
   const sendMessageIfAllowed = useCallback(
     (value: string, isRegeneration?: boolean) => {
       if (
@@ -1606,6 +1625,7 @@ const ChatBot = ({
       confirmationFlowActiveRef,
       invalidatedConfirmationFlowTokensRef,
       confirmationFlowExecutingRef,
+      notifyConfirmationFlowChanged,
     );
 
     setMessages((prev) => {
@@ -2447,6 +2467,7 @@ const ChatBot = ({
             confirmationFlowActiveRef,
             invalidatedConfirmationFlowTokensRef,
             confirmationFlowExecutingRef,
+            notifyConfirmationFlowChanged,
           );
         },
         onApplyResult: (result) => {
@@ -2470,6 +2491,14 @@ const ChatBot = ({
       });
     } catch (error) {
       console.error("Failed to open chat session:", error);
+      // onBeforeSwitch already invalidated the flow and stopped generation
+      // before this rejected, so any dangling confirmation/running-command
+      // card left in the old session's message list would otherwise stay
+      // stuck showing a now-abandoned state with no way to clear it.
+      cancelDanglingConfirmationMessages(
+        setMessages,
+        "⚠️ Cancelled: switching chat sessions failed.",
+      );
     }
   }, [
     loadSessionContextFiles,
@@ -2491,6 +2520,7 @@ const ChatBot = ({
             confirmationFlowActiveRef,
             invalidatedConfirmationFlowTokensRef,
             confirmationFlowExecutingRef,
+            notifyConfirmationFlowChanged,
           );
         },
         onApplyResult: (result) => {
@@ -2508,6 +2538,10 @@ const ChatBot = ({
       });
     } catch (error) {
       console.error("Failed to create chat session:", error);
+      cancelDanglingConfirmationMessages(
+        setMessages,
+        "⚠️ Cancelled: creating a new chat session failed.",
+      );
     }
   }, [onStopGeneration, requestScrollToLatest, resetChatEditingUi, restoreTimelineState]);
 
@@ -2532,6 +2566,7 @@ const ChatBot = ({
             confirmationFlowActiveRef,
             invalidatedConfirmationFlowTokensRef,
             confirmationFlowExecutingRef,
+            notifyConfirmationFlowChanged,
           );
         },
         onApplyResult: (result) => {
@@ -2562,6 +2597,10 @@ const ChatBot = ({
       }
     } catch (error) {
       console.error("Failed to delete chat session:", error);
+      cancelDanglingConfirmationMessages(
+        setMessages,
+        "⚠️ Cancelled: deleting the chat session failed.",
+      );
     }
   }, [
     chatSessionSummaries,
@@ -2675,6 +2714,18 @@ const ChatBot = ({
   }, [canRegenerateLatestResponse, latestUserQueryForRegeneration, sendMessageIfAllowed]);
 
   const onClearChat = useCallback(async () => {
+    // Mirrors handleOpenChatSession's onBeforeSwitch: stop generation and
+    // invalidate any active confirmation flow before clearing, not after —
+    // otherwise the composer stays disabled forever if nothing else ever
+    // releases the guard once its messages are gone.
+    onStopGeneration();
+    invalidateActiveConfirmationFlow(
+      confirmationFlowActiveRef,
+      invalidatedConfirmationFlowTokensRef,
+      confirmationFlowExecutingRef,
+      notifyConfirmationFlowChanged,
+    );
+
     try {
       await clearActiveChatAction({
         activeChatSessionId,
@@ -2691,8 +2742,12 @@ const ChatBot = ({
       console.log("🗑️ All diff tabs cleared (VS Code style)");
     } catch (error) {
       console.error("Failed to clear active chat session:", error);
+      cancelDanglingConfirmationMessages(
+        setMessages,
+        "⚠️ Cancelled: clearing the chat failed.",
+      );
     }
-  }, [activeChatSessionId, restoreTimelineState]);
+  }, [activeChatSessionId, onStopGeneration, restoreTimelineState]);
 
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(Events.CHAT_CLEAR, () => {
@@ -4558,7 +4613,7 @@ const ChatBot = ({
           disabled={
             Boolean(activeCommandConfirmation) ||
             Boolean(activeRunningCommand) ||
-            Boolean(confirmationFlowActiveRef.current)
+            isConfirmationFlowActive
           }
           containerClassName="chatbot-composer"
           areaClassName={composerAreaClassName}
@@ -4935,7 +4990,11 @@ const ChatBot = ({
                   className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${getSendButtonModifier(composerSessionActive, hasValue && !disabled, hasQueuedAction)}`}
                   onClick={sendAction}
                   type="button"
-                  disabled={disabled || (!composerSessionActive && !hasValue && !hasQueuedAction)}
+                  disabled={
+                    composerSessionActive
+                      ? false
+                      : disabled || (!hasValue && !hasQueuedAction)
+                  }
                   title={sendTitle}
                   aria-label={sendLabel}
                   aria-pressed={composerSessionActive}

@@ -1406,11 +1406,40 @@ const TerminalPanel = forwardRef(
       interruptCommand: async (
         taskId?: string,
       ): Promise<{ success: boolean; error?: string }> => {
-        const trackedTask = taskId
-          ? terminalCommandTasksRef.current.get(taskId)
-          : undefined;
-        const terminalId =
-          trackedTask?.terminalId ?? getActiveTerminalSession()?.terminalId;
+        // A caller-supplied taskId identifies a *specific* command's PTY. A
+        // long-running task can be evicted from the bounded task map (by
+        // other commands) or the panel can be recreated while that PTY is
+        // still alive, so if the task was supplied but isn't tracked, we
+        // must not guess by falling back to whatever terminal happens to be
+        // active right now — that could send Ctrl+C to an unrelated,
+        // unapproved command in another tab. Only fall back to the active
+        // session when no taskId was supplied at all (caller has no
+        // specific target in mind).
+        if (taskId) {
+          const trackedTask = terminalCommandTasksRef.current.get(taskId);
+          if (!trackedTask?.terminalId) {
+            return {
+              success: false,
+              error: `No tracked terminal session for task ${taskId}; refusing to interrupt an unrelated terminal`,
+            };
+          }
+
+          try {
+            await invoke("write_to_terminal", {
+              terminalId: trackedTask.terminalId,
+              data: "\x03",
+            });
+            return { success: true };
+          } catch (error) {
+            console.error("❌ Failed to interrupt terminal command:", error);
+            return {
+              success: false,
+              error: error instanceof Error ? error.message : String(error),
+            };
+          }
+        }
+
+        const terminalId = getActiveTerminalSession()?.terminalId;
 
         if (!terminalId) {
           return {

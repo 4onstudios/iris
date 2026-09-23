@@ -94,6 +94,16 @@ type UseChatConversationControllerResult = {
   // invalidateActiveConfirmationFlow reads this to decide whether the guard
   // can be released immediately or must wait for that execution to settle.
   confirmationFlowExecutingRef: MutableRefObject<boolean>;
+  // Version counter that increments every time
+  // confirmationFlowActiveRef.current actually changes. Depend on this
+  // (not the ref itself) in any memo/prop that needs to recompute when the
+  // guard's value changes, since mutating a ref does not itself schedule a
+  // render.
+  confirmationFlowVersion: number;
+  // Call after invoking invalidateActiveConfirmationFlow (or any other
+  // direct mutation of confirmationFlowActiveRef.current) from outside this
+  // hook, so confirmationFlowVersion is bumped and dependents re-render.
+  notifyConfirmationFlowChanged: () => void;
 };
 
 export const registerActiveRunController = (
@@ -674,6 +684,17 @@ export const useChatConversationController = ({
   // approved-but-still-running command's network request instead of only
   // suppressing its eventual result.
   const confirmationExecutionControllerRef = useRef<AbortController | null>(null);
+  // Pure "something changed" version counter, bumped every time
+  // confirmationFlowActiveRef.current actually changes (see
+  // notifyConfirmationFlowChanged below). confirmationFlowActiveRef is a
+  // plain ref so mutating it does not itself schedule a render; consumers
+  // that need to recompute derived UI (e.g. a `disabled` prop) whenever the
+  // guard's value changes should depend on this counter instead of reading
+  // the ref directly during render.
+  const [confirmationFlowVersion, setConfirmationFlowVersion] = useState(0);
+  const notifyConfirmationFlowChanged = useCallback(() => {
+    setConfirmationFlowVersion((version) => version + 1);
+  }, []);
 
   // currentFile / filesInContext change on every file click (auto-add to
   // context). They are only read at send time, so route them through refs —
@@ -1178,6 +1199,7 @@ export const useChatConversationController = ({
           invalidatedConfirmationFlowTokensRef,
           confirmationFlowExecutingRef,
           confirmationExecutionControllerRef,
+          notifyConfirmationFlowChanged,
         });
         const resultData = result as AnyRecord;
         const responseModelId =
@@ -1466,5 +1488,7 @@ export const useChatConversationController = ({
     confirmationFlowActiveRef,
     invalidatedConfirmationFlowTokensRef,
     confirmationFlowExecutingRef,
+    confirmationFlowVersion,
+    notifyConfirmationFlowChanged,
   };
 };

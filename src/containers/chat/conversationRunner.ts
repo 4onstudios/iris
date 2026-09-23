@@ -431,6 +431,7 @@ type RunConversationLoopParams<T extends AnyRecord> = {
   invalidatedConfirmationFlowTokensRef: MutableRefObject<Set<number>>;
   confirmationFlowExecutingRef: MutableRefObject<boolean>;
   confirmationExecutionControllerRef: MutableRefObject<AbortController | null>;
+  notifyConfirmationFlowChanged: () => void;
 };
 
 export async function runConversationLoop<T extends AnyRecord>({
@@ -467,6 +468,7 @@ export async function runConversationLoop<T extends AnyRecord>({
   invalidatedConfirmationFlowTokensRef,
   confirmationFlowExecutingRef,
   confirmationExecutionControllerRef,
+  notifyConfirmationFlowChanged,
 }: RunConversationLoopParams<T>): Promise<AnyRecord> {
   let continueLoop = true;
   let emptyPostToolResponseRetries = 0;
@@ -980,6 +982,7 @@ export async function runConversationLoop<T extends AnyRecord>({
           invalidatedConfirmationFlowTokensRef,
           confirmationFlowExecutingRef,
           confirmationExecutionControllerRef,
+          notifyConfirmationFlowChanged,
         });
       };
 
