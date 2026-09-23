@@ -2484,7 +2484,7 @@ const ChatBot = ({
 
   const handleOpenChatSession = useCallback(async (sessionId: string) => {
     const store = chatSessionStoreRef.current;
-    let endSessionTransition = () => undefined;
+    let endSessionTransition: () => void = () => undefined;
     try {
       await openChatSessionAction({
         store,
@@ -2571,7 +2571,7 @@ const ChatBot = ({
 
   const handleCreateChatSession = useCallback(async () => {
     const store = chatSessionStoreRef.current;
-    let endSessionTransition = () => undefined;
+    let endSessionTransition: () => void = () => undefined;
     try {
       await createChatSessionAction({
         store,
@@ -2632,7 +2632,7 @@ const ChatBot = ({
 
   const handleDeleteChatSessionById = useCallback(async (targetSessionId: string | null) => {
     const store = chatSessionStoreRef.current;
-    let endSessionTransition = () => undefined;
+    let endSessionTransition: () => void = () => undefined;
 
     try {
       await deleteChatSessionAction({

@@ -1275,66 +1275,61 @@ const TerminalPanel = forwardRef(
         let taskStartedAt: number | undefined;
         try {
           terminalId = session.terminalId as string;
-
-          // Capture the marker *before* appending the command line so the
-          // output returned to the agent includes the command itself, matching
-          // VS Code's getTerminalOutput behavior. appendTerminalOutputChunk
-          // assigns the current ref value to the new chunk then increments it,
-          // so reading the ref afterwards would point past the command line and
-          // exclude it from the captured output.
-          commandMarkerId = nextTerminalOutputChunkIdRef.current;
-          appendTerminalOutputChunk(`${command}\n`, "synthetic", terminalId);
-          lastExecutedCommandByTerminalIdRef.current.set(terminalId, command);
           taskId = `cmd-task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-          taskStartedAt = Date.now();
           const terminalInput = `${command}\n`;
           const submittedLineCount = countSubmittedTerminalLines(terminalInput);
-          // Claim and write as one serialized operation. The generation check
-          // below still protects the gap after this write resolves but before
-          // this task's ownership marker is applied.
-          // Increment before awaiting the write because the PTY can flush a
-          // completion before invoke() resolves. Count each submission so a
-          // multi-line command reserves one slot per completion.
-          pendingWorkspaceSignalRef.current += submittedLineCount;
-          let inputGeneration: number;
-          try {
-            inputGeneration = await runSerializedTerminalOperation(
-              terminalWriteQueueByTerminalIdRef.current,
-              terminalId,
-              async () => {
-                const claimedGeneration = claimTerminalForNewInput(terminalId);
+
+          const launchResult = await runSerializedTerminalOperation(
+            terminalWriteQueueByTerminalIdRef.current,
+            terminalId,
+            async () => {
+              // The output marker, synthetic command chunk, ownership claim,
+              // task registration, and PTY write must be ordered together.
+              // Otherwise an already-queued manual command can execute first
+              // while its output is still captured after this task's marker.
+              const markerId = nextTerminalOutputChunkIdRef.current;
+              appendTerminalOutputChunk(`${command}\n`, "synthetic", terminalId);
+              lastExecutedCommandByTerminalIdRef.current.set(terminalId, command);
+              const startedAt = Date.now();
+              const inputGeneration = claimTerminalForNewInput(terminalId);
+              pendingWorkspaceSignalRef.current += submittedLineCount;
+              upsertCommandTask(taskId, {}, {
+                command,
+                commandMarkerId: markerId,
+                terminalId,
+                status: "running",
+                startedAt,
+              });
+
+              try {
                 await invoke("write_to_terminal", {
                   terminalId,
                   data: terminalInput,
                 });
-                return claimedGeneration;
-              },
-            );
-          } catch (writeError) {
-            pendingWorkspaceSignalRef.current = Math.max(
-              0,
-              pendingWorkspaceSignalRef.current - submittedLineCount,
-            );
-            throw writeError;
-          }
-          upsertCommandTask(taskId, {}, {
-            command,
-            commandMarkerId,
-            terminalId,
-            status: "running",
-            startedAt: taskStartedAt,
-          });
-          // This command now owns the PTY's foreground process; any older
-          // taskId previously recorded for this terminalId is superseded,
-          // so interruptCommand must no longer act on it. Only claim
-          // ownership if nothing newer (a later executeInTerminal call, or
-          // the user typing their own command via onData) has already
-          // claimed this terminal while the write above was in flight —
-          // otherwise this stale write's resolution would clobber that
-          // newer claim's marker with this now-superseded taskId.
-          if (terminalInputGenerationByTerminalIdRef.current.get(terminalId) === inputGeneration) {
-            terminalActiveTaskIdByTerminalIdRef.current.set(terminalId, taskId);
-          }
+              } catch (writeError) {
+                pendingWorkspaceSignalRef.current = Math.max(
+                  0,
+                  pendingWorkspaceSignalRef.current - submittedLineCount,
+                );
+                upsertCommandTask(taskId, {
+                  status: "failed",
+                  finishedAt: Date.now(),
+                });
+                throw writeError;
+              }
+
+              if (
+                terminalInputGenerationByTerminalIdRef.current.get(terminalId) ===
+                inputGeneration
+              ) {
+                terminalActiveTaskIdByTerminalIdRef.current.set(terminalId, taskId);
+              }
+
+              return { markerId, startedAt };
+            },
+          );
+          commandMarkerId = launchResult.markerId;
+          taskStartedAt = launchResult.startedAt;
           console.log("✅ Command successfully sent to terminal");
           return { success: true, commandMarkerId, taskId };
         } catch (error) {
