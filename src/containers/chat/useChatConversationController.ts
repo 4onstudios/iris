@@ -76,6 +76,9 @@ type UseChatConversationControllerResult = {
       preserveLastMessage?: boolean;
       continuationMessageId?: string;
       toolResults?: ChatToolResult[];
+      continuationGeneration?: number;
+      continuationGuard?: () => boolean;
+      abortSignal?: AbortSignal;
     },
   ) => Promise<void>;
   onStopGeneration: () => void;
@@ -486,6 +489,12 @@ export const executeCommandConfirmation = async ({
             timeoutMs: waitTimeoutMs,
           });
 
+          if (polledOutput?.superseded === true) {
+            throw new Error(
+              `Terminal command ${taskId || "unknown"} lost terminal ownership`,
+            );
+          }
+
           if (polledOutput?.timedOut === true && polledOutput?.completed !== true) {
             // A wait timeout is not process completion. Interrupt the task
             // while ownership is still verified, then allow a bounded grace
@@ -501,6 +510,12 @@ export const executeCommandConfirmation = async ({
           }
 
           if (polledOutput?.timedOut === true && polledOutput?.completed !== true) {
+            if (typeof taskId === "string") {
+              terminalRef.current?.markCommandTaskFailed?.(
+                taskId,
+                "Command did not finish after interruption",
+              );
+            }
             throw new Error(
               `Terminal command ${taskId || "unknown"} did not finish after interruption`,
             );
@@ -721,6 +736,7 @@ export const useChatConversationController = ({
   consumeContextEntries,
 }: UseChatConversationControllerArgs): UseChatConversationControllerResult => {
   const [isGenerating, setIsGenerating] = useState(false);
+  const sendLifecycleGenerationRef = useRef(0);
   const [queuedPrompts, setQueuedPrompts] = useState<string[]>([]);
   const [activeQueuedPromptIndex, setActiveQueuedPromptIndex] = useState(0);
   const activeRunControllersRef = useRef<Map<string, AbortController>>(new Map());
@@ -789,6 +805,9 @@ export const useChatConversationController = ({
         preserveLastMessage?: boolean;
         continuationMessageId?: string;
         toolResults?: ChatToolResult[];
+        continuationGeneration?: number;
+        continuationGuard?: () => boolean;
+        abortSignal?: AbortSignal;
       },
     ) => {
       // Snapshot the latest context state for this send.
@@ -803,8 +822,16 @@ export const useChatConversationController = ({
       const normalizedMessage = typeof message === "string" ? message.trimEnd() : "";
       const incomingToolResults = Array.isArray(options?.toolResults) ? options.toolResults : [];
       const hasIncomingToolResults = incomingToolResults.length > 0;
+      const continuationIsCurrent = () =>
+        (options?.continuationGeneration === undefined ||
+          options.continuationGeneration === sendLifecycleGenerationRef.current) &&
+        (options?.continuationGuard?.() ?? true) &&
+        !options?.abortSignal?.aborted;
 
-      if (!normalizedMessage.trim() && !hasIncomingToolResults) {
+      if (
+        (!normalizedMessage.trim() && !hasIncomingToolResults) ||
+        !continuationIsCurrent()
+      ) {
         console.groupEnd();
         return;
       }
@@ -842,29 +869,52 @@ export const useChatConversationController = ({
           ? options.continuationMessageId
           : null;
       const assistantMessageId = continuationMessageId || createMessageId("assistant");
+      const abortController = new AbortController();
+      const forwardAbort = () => abortController.abort();
+      options?.abortSignal?.addEventListener("abort", forwardAbort, { once: true });
+      registerActiveRunController(
+        activeRunControllersRef.current,
+        assistantMessageId,
+        abortController,
+      );
 
       const imageContextFiles =
         !isRegeneration && !hasIncomingToolResults
           ? filesInContext.filter((file) => getContextEntryKind(file) === "image")
           : [];
       const latestImageContext = imageContextFiles[imageContextFiles.length - 1];
-      const contextAttachments: ContextMessageAttachment[] = latestImageContext
-        ? [
-            {
-              id: getContextFileId(latestImageContext),
-              kind: "image" as const,
-              name:
-                typeof latestImageContext.name === "string"
-                  ? latestImageContext.name
-                  : undefined,
-              path:
-                typeof latestImageContext.path === "string"
-                  ? latestImageContext.path
-                  : undefined,
-              previewUrl: await resolveAttachmentPreviewUrl(latestImageContext),
-            },
-          ].filter((entry) => entry.id.length > 0)
-        : [];
+      let contextAttachments: ContextMessageAttachment[];
+      try {
+        contextAttachments = latestImageContext
+          ? [
+              {
+                id: getContextFileId(latestImageContext),
+                kind: "image" as const,
+                name:
+                  typeof latestImageContext.name === "string"
+                    ? latestImageContext.name
+                    : undefined,
+                path:
+                  typeof latestImageContext.path === "string"
+                    ? latestImageContext.path
+                    : undefined,
+                previewUrl: await raceWithAbort(
+                  resolveAttachmentPreviewUrl(latestImageContext),
+                  abortController.signal,
+                ),
+              },
+            ].filter((entry) => entry.id.length > 0)
+          : [];
+        abortController.signal.throwIfAborted();
+        if (!continuationIsCurrent()) {
+          abortController.abort();
+          throw new DOMException("Continuation invalidated", "AbortError");
+        }
+      } catch (error) {
+        options?.abortSignal?.removeEventListener("abort", forwardAbort);
+        activeRunControllersRef.current.delete(assistantMessageId);
+        throw error;
+      }
       const consumedContextEntryIds = imageContextFiles.map((file) => getContextFileId(file));
 
       const shouldStageTurnStart = !isRegeneration && !hasIncomingToolResults;
@@ -905,13 +955,6 @@ export const useChatConversationController = ({
       console.log("📨 New messages array length:", newMessages.length);
 
       setIsGenerating(true);
-
-      const abortController = new AbortController();
-      registerActiveRunController(
-        activeRunControllersRef.current,
-        assistantMessageId,
-        abortController,
-      );
 
       try {
         if (shouldStageTurnStart) {
@@ -1323,6 +1366,7 @@ export const useChatConversationController = ({
                 : "skip";
 
           const confirmationId = `question-confirm-${Date.now()}`;
+          const continuationGeneration = sendLifecycleGenerationRef.current;
 
           setMessages((prev: ChatMessagePayload[]) => {
             const withoutAddressedAssistant = prev.filter(
@@ -1339,11 +1383,13 @@ export const useChatConversationController = ({
                 onApprove: async () => {
                   await onSendMessage(runValue, true, {
                     continuationMessageId: confirmationId,
+                    continuationGeneration,
                   });
                 },
                 onSkip: () => {
                   void onSendMessage(skipValue, true, {
                     continuationMessageId: confirmationId,
+                    continuationGeneration,
                   });
                 },
                 isUserSubmitted: false,
@@ -1466,6 +1512,7 @@ export const useChatConversationController = ({
         console.groupEnd();
       } finally {
         console.log("🏁 Cleaning up...");
+        options?.abortSignal?.removeEventListener("abort", forwardAbort);
         setIsGenerating(
           releaseActiveRunController(
             activeRunControllersRef.current,
@@ -1534,6 +1581,7 @@ export const useChatConversationController = ({
   }, [queuedPrompts]);
 
   const onStopGeneration = useCallback(() => {
+    sendLifecycleGenerationRef.current += 1;
     abortActiveRunControllers(activeRunControllersRef.current);
     // Also cancel any command a confirmation flow is currently executing —
     // otherwise it would keep running (and eventually resolve/continue)

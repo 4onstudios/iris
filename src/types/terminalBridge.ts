@@ -15,6 +15,7 @@ export type CommandTaskInfo = {
   updatedAt: number;
   finishedAt?: number;
   exitCode?: number;
+  inputGeneration?: number;
 };
 
 export type ExecuteInTerminalResult = {
@@ -38,6 +39,7 @@ export type WaitForCommandOutputResult = {
   completed?: boolean;
   exitCode?: number;
   timedOut: boolean;
+  superseded?: boolean;
 };
 
 export type GetTerminalOutputParams = {
@@ -77,6 +79,7 @@ export type TerminalBridgeHandle = {
   // caller's responsibility to still bound how long it waits for the
   // command to actually finish afterwards.
   interruptCommand?: (taskId?: string) => Promise<InterruptCommandResult>;
+  markCommandTaskFailed?: (taskId: string, error?: string) => void;
   getCommandTaskStatus?: (taskId: string) => CommandTaskInfo | null;
   listCommandTasks?: () => CommandTaskInfo[];
   getOutput: (params?: GetTerminalOutputParams) => GetTerminalOutputResult;

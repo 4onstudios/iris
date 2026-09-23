@@ -306,6 +306,7 @@ describe("startSequentialCommandConfirmations", () => {
     const confirmationExecutionControllerRef: { current: AbortController | null } = {
       current: null,
     };
+    const onSendMessage = jest.fn(async () => continuationPromise);
 
     startSequentialCommandConfirmations({
       confirmationsToHandle: [
@@ -320,7 +321,7 @@ describe("startSequentialCommandConfirmations", () => {
       setMessages: (updater) => {
         messages = typeof updater === "function" ? updater(messages) : updater;
       },
-      onSendMessage: async () => continuationPromise,
+      onSendMessage,
       markConfirmationPending: () => ["id:conf-continuation"],
       markResolvedFromKeys: () => undefined,
       saveTerminalAutoApproveRule: () => undefined,
@@ -338,6 +339,14 @@ describe("startSequentialCommandConfirmations", () => {
     await Promise.resolve();
 
     expect(confirmationFlowExecutingRef.current).toBe(true);
+    expect(onSendMessage).toHaveBeenCalledWith(
+      "",
+      true,
+      expect.objectContaining({
+        continuationGuard: expect.any(Function),
+        abortSignal: expect.any(AbortSignal),
+      }),
+    );
     const activeToken = confirmationFlowActiveRef.current;
     invalidateActiveConfirmationFlow(
       confirmationFlowActiveRef,

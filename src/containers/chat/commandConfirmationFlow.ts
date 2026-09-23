@@ -10,6 +10,8 @@ type OnSendMessageFn = (
     preserveLastMessage?: boolean;
     continuationMessageId?: string;
     toolResults?: ChatToolResult[];
+    continuationGuard?: () => boolean;
+    abortSignal?: AbortSignal;
   },
 ) => Promise<unknown>;
 
@@ -469,6 +471,8 @@ export function startSequentialCommandConfirmations({
         preserveLastMessage: true,
         continuationMessageId,
         toolResults: resolvedConfirmationResults,
+        continuationGuard: isFlowValid,
+        abortSignal: flowAbortController.signal,
       });
     } finally {
       settleFlow();

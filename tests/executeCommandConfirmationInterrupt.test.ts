@@ -306,12 +306,14 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
       timedOut: true,
     };
     const waitForCommandOutput = jest.fn(async () => timedOutResult);
+    const markCommandTaskFailed = jest.fn();
     const terminalRef = {
       current: {
         isTerminalReady: () => true,
         executeInTerminal,
         waitForCommandOutput,
         interruptCommand,
+        markCommandTaskFailed,
         getOutput: jest.fn(() => ({ output: "", chunkCount: 0 })),
       },
     };
@@ -326,5 +328,45 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
 
     expect(interruptCommand).toHaveBeenCalledTimes(1);
     expect(waitForCommandOutput).toHaveBeenCalledTimes(2);
+    expect(markCommandTaskFailed).toHaveBeenCalledWith(
+      "task-stuck",
+      "Command did not finish after interruption",
+    );
+  });
+
+  it("fails without interrupting when terminal ownership was superseded", async () => {
+    const executeInTerminal = jest.fn(async () => ({
+      success: true,
+      commandMarkerId: 18,
+      taskId: "task-superseded",
+    }));
+    const interruptCommand = jest.fn(async () => ({ success: true }));
+    const waitForCommandOutput = jest.fn(async () => ({
+      success: true,
+      output: "partial output",
+      chunkCount: 1,
+      completed: false,
+      timedOut: false,
+      superseded: true,
+    }));
+    const terminalRef = {
+      current: {
+        isTerminalReady: () => true,
+        executeInTerminal,
+        waitForCommandOutput,
+        interruptCommand,
+        getOutput: jest.fn(() => ({ output: "", chunkCount: 0 })),
+      },
+    };
+
+    await expect(
+      executeCommandConfirmation({
+        confirmation: { command: "sleep 100", toolArgs: {} },
+        terminalRef,
+        abortSignal: new AbortController().signal,
+      }),
+    ).rejects.toThrow("lost terminal ownership");
+
+    expect(interruptCommand).not.toHaveBeenCalled();
   });
 });

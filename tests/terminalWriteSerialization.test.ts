@@ -1,4 +1,5 @@
 import {
+  isCommandTaskOwnershipCurrent,
   pruneSettledCommandTasks,
   runSerializedTerminalOperation,
 } from "../src/components/TerminalPanel";
@@ -84,6 +85,7 @@ describe("pruneSettledCommandTasks", () => {
       startedAt: updatedAt,
       updatedAt,
     });
+
     const tasks = new Map([
       ["completed-old", makeTask("completed-old", "completed", 1)],
       ["failed-newer", makeTask("failed-newer", "failed", 2)],
@@ -127,5 +129,38 @@ describe("pruneSettledCommandTasks", () => {
     pruneSettledCommandTasks(tasks, 1);
 
     expect(tasks.size).toBe(2);
+  });
+});
+
+describe("isCommandTaskOwnershipCurrent", () => {
+  const task = {
+    taskId: "task-1",
+    command: "sleep 10",
+    commandMarkerId: 1,
+    terminalId: "terminal-1",
+    status: "running" as const,
+    startedAt: 1,
+    updatedAt: 1,
+    inputGeneration: 3,
+  };
+
+  it("requires both the task id and input generation to remain current", () => {
+    expect(
+      isCommandTaskOwnershipCurrent({
+        taskId: "task-1",
+        task,
+        activeTaskId: "task-1",
+        inputGeneration: 3,
+      }),
+    ).toBe(true);
+
+    expect(
+      isCommandTaskOwnershipCurrent({
+        taskId: "task-1",
+        task,
+        activeTaskId: "manual-input",
+        inputGeneration: 4,
+      }),
+    ).toBe(false);
   });
 });
