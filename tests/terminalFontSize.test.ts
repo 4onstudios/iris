@@ -65,6 +65,7 @@ import {
   getCommandTaskStatusForCompletion,
   decideWorkspaceSignalForOutput,
   mergeCommandTask,
+  parseCompletionSignalFromTerminalChunks,
   parseCompletionSignalFromTerminalOutput,
   parseCwdSignalFromTerminalOutput,
   sanitizeTerminalOutputForDisplay,
@@ -165,6 +166,23 @@ describe("parseCompletionSignalFromTerminalOutput", () => {
     expect(result.completionCount).toBe(2);
     expect(result.exitCode).toBe(2);
     expect(result.completionSignalBuffer).toBe("");
+  });
+});
+
+describe("parseCompletionSignalFromTerminalChunks", () => {
+  it("detects a completion signal that arrived after the previous poll", () => {
+    const result = parseCompletionSignalFromTerminalChunks({
+      completionSignalBuffer: "still running\n",
+      lastBufferedTerminalChunkId: 10,
+      terminalChunks: [
+        { id: 10, text: "still running\n" },
+        { id: 11, text: "\u001b]633;D;0\u0007" },
+      ],
+    });
+
+    expect(result.completed).toBe(true);
+    expect(result.exitCode).toBe(0);
+    expect(result.lastBufferedTerminalChunkId).toBe(11);
   });
 });
 

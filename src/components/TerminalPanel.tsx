@@ -386,6 +386,40 @@ export const parseCompletionSignalFromTerminalOutput = ({
   };
 };
 
+export const parseCompletionSignalFromTerminalChunks = ({
+  completionSignalBuffer,
+  lastBufferedTerminalChunkId,
+  terminalChunks,
+}: {
+  completionSignalBuffer: string;
+  lastBufferedTerminalChunkId: number;
+  terminalChunks: Array<{ id: number; text: string }>;
+}): CompletionSignalParseResult & { lastBufferedTerminalChunkId: number } => {
+  const newTerminalChunks = terminalChunks.filter(
+    (chunk) => chunk.id > lastBufferedTerminalChunkId,
+  );
+  if (newTerminalChunks.length === 0) {
+    return {
+      completionSignalBuffer,
+      completed: false,
+      completionCount: 0,
+      exitCode: undefined,
+      lastBufferedTerminalChunkId,
+    };
+  }
+
+  const latestTerminalChunkId = newTerminalChunks[newTerminalChunks.length - 1].id;
+  const completionResult = parseCompletionSignalFromTerminalOutput({
+    completionSignalBuffer,
+    terminalOutputChunk: newTerminalChunks.map((chunk) => chunk.text).join(""),
+  });
+
+  return {
+    ...completionResult,
+    lastBufferedTerminalChunkId: latestTerminalChunkId,
+  };
+};
+
 type CwdSignalParseResult = {
   cwdSignalBuffer: string;
   cwd?: string;
@@ -1391,41 +1425,42 @@ const TerminalPanel = forwardRef(
           return chunk.terminalId === undefined || chunk.terminalId === resolvedTerminalId;
         };
 
-        while (Date.now() - startTime < timeoutMs) {
-          const chunks = terminalOutputChunksRef.current.filter(
+        const consumeAvailableCompletionSignals = (): void => {
+          const terminalChunks = terminalOutputChunksRef.current.filter(
             (chunk) =>
               chunk.id >= sinceChunkId &&
+              chunk.source === "terminal" &&
               matchesTaskTerminal(chunk),
           );
-          const terminalChunks = chunks.filter((chunk) => chunk.source === "terminal");
-          const latestTerminalChunkId =
-            terminalChunks.length > 0
-              ? terminalChunks[terminalChunks.length - 1].id
-              : 0;
-          if (latestTerminalChunkId > lastBufferedTerminalChunkId) {
-            const newTerminalOutput = terminalChunks
-              .filter((chunk) => chunk.id > lastBufferedTerminalChunkId)
-              .map((chunk) => chunk.text)
-              .join("");
+          const completionResult = parseCompletionSignalFromTerminalChunks({
+            completionSignalBuffer,
+            lastBufferedTerminalChunkId,
+            terminalChunks,
+          });
+          completionSignalBuffer = completionResult.completionSignalBuffer;
+          lastBufferedTerminalChunkId =
+            completionResult.lastBufferedTerminalChunkId;
 
-            lastBufferedTerminalChunkId = latestTerminalChunkId;
+          if (completionResult.completed) {
+            completionExitCode = completionResult.exitCode;
+            completed = true;
+          }
+        };
 
-            if (newTerminalOutput) {
-              const completionResult = parseCompletionSignalFromTerminalOutput({
-                completionSignalBuffer,
-                terminalOutputChunk: newTerminalOutput,
-              });
-              completionSignalBuffer = completionResult.completionSignalBuffer;
-
-              if (completionResult.completed) {
-                completionExitCode = completionResult.exitCode;
-                completed = true;
-                break;
-              }
-            }
+        while (Date.now() - startTime < timeoutMs) {
+          consumeAvailableCompletionSignals();
+          if (completed) {
+            break;
           }
 
           await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+        }
+
+        // A completion signal can arrive during the final polling sleep. Read
+        // and parse that last snapshot before reporting a timeout; otherwise
+        // the caller may send Ctrl+C to a command that already completed.
+        if (!completed) {
+          consumeAvailableCompletionSignals();
         }
 
         const matchedChunks = terminalOutputChunksRef.current.filter(

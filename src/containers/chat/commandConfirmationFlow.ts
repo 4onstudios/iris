@@ -513,6 +513,13 @@ export function startSequentialCommandConfirmations({
     };
 
     const runApprovedConfirmation = async (saveRuleFirst: boolean) => {
+      // React may not have committed the state update that removes an
+      // invalidated card yet, so its old click handler can still fire briefly.
+      // Re-check flow ownership before changing the card or launching work.
+      if (!isFlowValid()) {
+        return;
+      }
+
       // setConfirmationRunningMessage (which clears this card's type/handlers
       // so activeCommandConfirmation's scan can't re-find it) and the
       // executing-window flag below both need to run before anything that
@@ -634,6 +641,10 @@ export function startSequentialCommandConfirmations({
           await runApprovedConfirmation(true);
         },
         onSkip: async () => {
+          if (!isFlowValid()) {
+            return;
+          }
+
           markResolvedFromKeys(sourceConfirmationKeys);
 
           resolvedConfirmationResults.push({

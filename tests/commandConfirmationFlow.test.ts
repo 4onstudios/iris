@@ -353,8 +353,14 @@ describe("startSequentialCommandConfirmations", () => {
     expect(confirmationFlowActiveRef.current).toBe(0);
   });
 
-  it("clears the send guard immediately when invalidated while merely awaiting approval", () => {
+  it("clears the send guard and ignores stale handlers when invalidated while awaiting approval", async () => {
     let messages: Record<string, unknown>[] = [];
+    const executeCommandConfirmation = jest.fn(async () => ({
+      result: { success: true },
+    }));
+    const onSendMessage = jest.fn(async () => undefined);
+    const markResolvedFromKeys = jest.fn();
+    const saveTerminalAutoApproveRule = jest.fn();
 
     const confirmationFlowActiveRef = { current: 0 };
     const invalidatedConfirmationFlowTokensRef = { current: new Set<number>() };
@@ -378,11 +384,11 @@ describe("startSequentialCommandConfirmations", () => {
       setMessages: (updater) => {
         messages = typeof updater === "function" ? updater(messages) : updater;
       },
-      onSendMessage: async () => undefined,
+      onSendMessage,
       markConfirmationPending: () => ["id:conf-1"],
-      markResolvedFromKeys: () => undefined,
-      saveTerminalAutoApproveRule: () => undefined,
-      executeCommandConfirmation: async () => ({ result: { success: true } }),
+      markResolvedFromKeys,
+      saveTerminalAutoApproveRule,
+      executeCommandConfirmation,
       confirmationFlowActiveRef,
       invalidatedConfirmationFlowTokensRef,
       confirmationFlowExecutingRef,
@@ -392,6 +398,7 @@ describe("startSequentialCommandConfirmations", () => {
 
     expect(confirmationFlowActiveRef.current).not.toBe(0);
     expect(confirmationFlowExecutingRef.current).toBe(false);
+    const staleConfirmation = messages[0];
 
     invalidateActiveConfirmationFlow(
       confirmationFlowActiveRef,
@@ -404,6 +411,15 @@ describe("startSequentialCommandConfirmations", () => {
     // should be released right away rather than waiting for anything.
     expect(confirmationFlowActiveRef.current).toBe(0);
     expect(invalidatedConfirmationFlowTokensRef.current.size).toBe(0);
+
+    await (staleConfirmation.onApprove as () => Promise<void>)();
+    await (staleConfirmation.onAlwaysAllow as () => Promise<void>)();
+    await (staleConfirmation.onSkip as () => Promise<void>)();
+
+    expect(executeCommandConfirmation).not.toHaveBeenCalled();
+    expect(saveTerminalAutoApproveRule).not.toHaveBeenCalled();
+    expect(markResolvedFromKeys).not.toHaveBeenCalled();
+    expect(onSendMessage).not.toHaveBeenCalled();
   });
 
   it("aborts the flow's execution controller so an approved command can be cancelled", async () => {
