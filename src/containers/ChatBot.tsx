@@ -1388,6 +1388,7 @@ const ChatBot = ({
   const {
     filterUnseen: filterUnseenConfirmations,
     markPending: markConfirmationPending,
+    markResolved: markConfirmationResolved,
     markResolvedFromKeys,
     clearPendingFromKeys,
   } = usePendingConfirmationRegistry();
@@ -2476,6 +2477,7 @@ const ChatBot = ({
           cancelDanglingConfirmationMessages(
             setMessages,
             "⚠️ Cancelled: switching chat sessions.",
+            markConfirmationResolved,
           );
         },
         onApplyResult: (result) => {
@@ -2506,10 +2508,12 @@ const ChatBot = ({
       cancelDanglingConfirmationMessages(
         setMessages,
         "⚠️ Cancelled: switching chat sessions failed.",
+        markConfirmationResolved,
       );
     }
   }, [
     loadSessionContextFiles,
+    markConfirmationResolved,
     onStopGeneration,
     requestScrollToLatest,
     resetChatEditingUi,
@@ -2533,6 +2537,7 @@ const ChatBot = ({
           cancelDanglingConfirmationMessages(
             setMessages,
             "⚠️ Cancelled: creating a new chat session.",
+            markConfirmationResolved,
           );
         },
         onApplyResult: (result) => {
@@ -2553,9 +2558,16 @@ const ChatBot = ({
       cancelDanglingConfirmationMessages(
         setMessages,
         "⚠️ Cancelled: creating a new chat session failed.",
+        markConfirmationResolved,
       );
     }
-  }, [onStopGeneration, requestScrollToLatest, resetChatEditingUi, restoreTimelineState]);
+  }, [
+    markConfirmationResolved,
+    onStopGeneration,
+    requestScrollToLatest,
+    resetChatEditingUi,
+    restoreTimelineState,
+  ]);
 
   const handleDeleteChatSessionById = useCallback(async (targetSessionId: string | null) => {
     const store = chatSessionStoreRef.current;
@@ -2583,6 +2595,7 @@ const ChatBot = ({
           cancelDanglingConfirmationMessages(
             setMessages,
             "⚠️ Cancelled: deleting the chat session.",
+            markConfirmationResolved,
           );
         },
         onApplyResult: (result) => {
@@ -2616,11 +2629,13 @@ const ChatBot = ({
       cancelDanglingConfirmationMessages(
         setMessages,
         "⚠️ Cancelled: deleting the chat session failed.",
+        markConfirmationResolved,
       );
     }
   }, [
     chatSessionSummaries,
     loadSessionContextFiles,
+    markConfirmationResolved,
     onStopGeneration,
     requestScrollToLatest,
     resetChatEditingUi,
@@ -2747,6 +2762,7 @@ const ChatBot = ({
     cancelDanglingConfirmationMessages(
       setMessages,
       "⚠️ Cancelled: clearing the chat.",
+      markConfirmationResolved,
     );
 
     try {
@@ -2768,9 +2784,10 @@ const ChatBot = ({
       cancelDanglingConfirmationMessages(
         setMessages,
         "⚠️ Cancelled: clearing the chat failed.",
+        markConfirmationResolved,
       );
     }
-  }, [activeChatSessionId, onStopGeneration, restoreTimelineState]);
+  }, [activeChatSessionId, markConfirmationResolved, onStopGeneration, restoreTimelineState]);
 
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(Events.CHAT_CLEAR, () => {

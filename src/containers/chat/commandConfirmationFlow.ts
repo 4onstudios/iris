@@ -307,6 +307,17 @@ function setConfirmationSkippedMessage(setMessages: SetMessagesFn, confirmationI
 export function cancelDanglingConfirmationMessages(
   setMessages: SetMessagesFn,
   reason: string,
+  // Every card shown by startSequentialCommandConfirmations first calls
+  // markConfirmationPending, which is only ever undone by the card's own
+  // onApprove/onSkip/onAlwaysAllow closures calling markResolvedFromKeys.
+  // Those closures never fire for a card cancelled here, so without this
+  // callback the pending-confirmation registry keeps a stale entry forever
+  // and filterUnseenConfirmations silently dedupes away a later identical
+  // command/tool call, never showing another approval card for it. Pass
+  // the registry's markResolved (or an equivalent keyed on the raw
+  // confirmation object) so cancelled cards get the same cleanup their
+  // normal resolution path would have done.
+  markConfirmationResolved?: (confirmation: AnyRecord) => void,
 ): void {
   setMessages((prev: AnyRecord[]) =>
     prev.map((msg: AnyRecord) => {
@@ -322,6 +333,15 @@ export function cancelDanglingConfirmationMessages(
 
       if (!isPendingCard && !isRunningCommand) {
         return msg;
+      }
+
+      if (isPendingCard && typeof markConfirmationResolved === "function") {
+        // Question-mode confirmations never went through
+        // markConfirmationPending in the first place (no confirmationData),
+        // so this is a harmless no-op for them; command confirmations carry
+        // the original raw confirmation object here so the exact same
+        // dedupe keys markConfirmationPending computed can be resolved.
+        markConfirmationResolved(msg.confirmationData ?? msg);
       }
 
       return {
