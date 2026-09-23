@@ -1160,8 +1160,19 @@ export async function runConversationLoop<T extends AnyRecord>({
             shouldWaitForNavigation: shouldWaitForKeepUndoNavigation(firstSuspension),
           });
 
-          pendingKeepUndoResumeRef.current =
-            keepUndoResult.pendingKeepUndoResumeState || null;
+          // The parent run may have been stopped (or its session switched
+          // away from) in the gap between the response arriving and this
+          // branch running — the earlier abortSignal.aborted check above
+          // only covers the pending-confirmation path, not this one.
+          // Writing the ref here regardless would let its waiter
+          // (waitForKeepUndoNavigationAndResume) resume this continuation
+          // later into a stopped or already-switched-away session, since
+          // onStopGeneration only clears the ref for races it wins, not
+          // ones that land after this check. Skip the write entirely when
+          // aborted so there is nothing left for the waiter to resume.
+          pendingKeepUndoResumeRef.current = abortSignal.aborted
+            ? null
+            : keepUndoResult.pendingKeepUndoResumeState || null;
           return keepUndoResult;
         }
 

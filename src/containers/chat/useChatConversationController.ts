@@ -444,7 +444,18 @@ export const executeCommandConfirmation = async ({
         // output reflects that it actually finished (or this wait's own
         // timeout elapses), not the moment cancellation was requested.
         const interruptOnAbort = () => {
-          terminalRef.current?.interruptCommand?.(taskId).catch(() => undefined);
+          // Only invoke the interrupt when both the bridge method and a
+          // concrete taskId are present: `interruptCommand` is optional on
+          // the bridge (older/other terminal implementations may omit it),
+          // and TerminalPanel's implementation falls back to whatever
+          // terminal is currently active when taskId is missing — sending
+          // Ctrl+C there could hit a completely unrelated command instead
+          // of this one.
+          const interrupt = terminalRef.current?.interruptCommand;
+          if (typeof interrupt !== "function" || !taskId) {
+            return;
+          }
+          interrupt(taskId).catch(() => undefined);
         };
         const removeAbortInterruptListener = registerAbortListener(abortSignal, interruptOnAbort);
         let polledOutput: AnyRecord;
@@ -1486,7 +1497,15 @@ export const useChatConversationController = ({
     // otherwise it would keep running (and eventually resolve/continue)
     // even though the user just asked to stop everything.
     confirmationExecutionControllerRef.current?.abort();
-  }, []);
+    // A keep/undo suspension may have been recorded just before the stop
+    // landed (conversationRunner checks abortSignal before writing this,
+    // but there's an unavoidable gap between "abort requested" and "abort
+    // observed"). Clearing it here closes that window: the waiter in
+    // keepUndoResume.ts becomes a no-op once this ref is null, so a
+    // pending keep/undo continuation can never resume into a stopped or
+    // switched-away session.
+    pendingKeepUndoResumeRef.current = null;
+  }, [pendingKeepUndoResumeRef]);
 
   const handleQueuedPromptSelect = useCallback((index: number) => {
     const selectedPrompt = queuedPrompts[index];

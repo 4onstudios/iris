@@ -302,6 +302,16 @@ export const countSubmittedTerminalLines = (data: string): number => {
   return (data.match(/\r\n|\r|\n/g) || []).length;
 };
 
+// Sentinel stored in terminalActiveTaskIdByTerminalIdRef when a user submits
+// a command by typing directly into the terminal (the onData path), rather
+// than through executeInTerminal. Manual input never gets its own taskId,
+// but it does take over the PTY's foreground process just like an
+// executeInTerminal-launched command would — so any previously-approved
+// taskId recorded for that terminal must stop being considered "current"
+// the moment the user submits their own command line, otherwise
+// interruptCommand could still send Ctrl+C to that unrelated manual command.
+export const MANUAL_TERMINAL_INPUT_TASK_MARKER = "manual-terminal-input";
+
 type CompletionSignalParseResult = {
   completionSignalBuffer: string;
   completed: boolean;
@@ -1798,6 +1808,19 @@ const TerminalPanel = forwardRef(
           const submittedLineCount = countSubmittedTerminalLines(data);
           if (submittedLineCount > 0) {
             pendingWorkspaceSignalRef.current += submittedLineCount;
+          }
+          if (id && submittedLineCount > 0) {
+            // The user just submitted their own command line by typing
+            // directly into the terminal. This takes over the PTY's
+            // foreground process the same way an executeInTerminal call
+            // would, but it never gets a taskId of its own, so without this
+            // the map would still show a stale (possibly already-finished)
+            // approved task as "current" — letting a late interruptCommand
+            // for that old task send Ctrl+C to this unrelated manual one.
+            terminalActiveTaskIdByTerminalIdRef.current.set(
+              id,
+              MANUAL_TERMINAL_INPUT_TASK_MARKER,
+            );
           }
           if (id) {
             try {
