@@ -182,6 +182,30 @@ const SHELL_INTEGRATION_SEQUENCE_PREFIX = "\u001b]633;";
 // stay quiet after a submitted command before we re-scan the working directory.
 const TERMINAL_WORKSPACE_SIGNAL_IDLE_MS = 500;
 
+// Sleeps for ms, but resolves immediately if signal fires first instead of
+// waiting out the rest of the interval. Used by waitForCommandOutput's poll
+// loop so a caller's cancellation is noticed right away rather than only
+// after the current poll interval elapses.
+const sleepUnlessAborted = (ms: number, signal?: AbortSignal): Promise<void> => {
+  if (!signal) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+  if (signal.aborted) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+};
+
 type TerminalCommandTask = CommandTaskInfo;
 
 const globalTerminalCommandTasks = new Map<string, TerminalCommandTask>();
@@ -1637,6 +1661,7 @@ const TerminalPanel = forwardRef(
         taskId,
         timeoutMs = 25000,
         pollIntervalMs = 180,
+        signal,
       }: WaitForCommandOutputParams): Promise<WaitForCommandOutputResult> => {
         const startTime = Date.now();
         const trackedTask = taskId
@@ -1647,6 +1672,7 @@ const TerminalPanel = forwardRef(
 
         let completed = false;
         let superseded = false;
+        let aborted = false;
         let completionExitCode: number | undefined;
         let completionSignalBuffer = "";
         let commandLineSignalBuffer = "";
@@ -1756,6 +1782,10 @@ const TerminalPanel = forwardRef(
         };
 
         while (Date.now() - startTime < timeoutMs) {
+          if (signal?.aborted) {
+            aborted = true;
+            break;
+          }
           if (!stillOwnsTerminal()) {
             superseded = true;
             break;
@@ -1765,16 +1795,20 @@ const TerminalPanel = forwardRef(
             break;
           }
 
-          await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+          await sleepUnlessAborted(pollIntervalMs, signal);
         }
 
         // A completion signal can arrive during the final polling sleep. Read
-        // and parse that last snapshot before reporting a timeout; otherwise
-        // the caller may send Ctrl+C to a command that already completed.
-        if (!completed && !superseded && stillOwnsTerminal()) {
-          consumeAvailableCompletionSignals();
-        } else if (!completed && !superseded) {
-          superseded = true;
+        // and parse that last snapshot before reporting a timeout/abort;
+        // otherwise the caller may send Ctrl+C to a command that already
+        // completed. This check runs even if the signal fired, so an abort
+        // racing with genuine completion still reports the real outcome.
+        if (!completed && !superseded) {
+          if (stillOwnsTerminal()) {
+            consumeAvailableCompletionSignals();
+          } else if (!aborted) {
+            superseded = true;
+          }
         }
 
         const matchedChunks = terminalOutputChunksRef.current.filter(
@@ -1833,6 +1867,11 @@ const TerminalPanel = forwardRef(
           exitCode: completionExitCode,
           timedOut: !completed && Date.now() - startTime >= timeoutMs,
           superseded,
+          // Only ever true when the wait ended purely because of the
+          // caller's signal - if completion/timeout/ownership-loss was
+          // also detected in the same final check above, those take
+          // precedence and aborted is left false.
+          aborted: aborted && !completed && !superseded,
         };
       },
       interruptCommand: async (

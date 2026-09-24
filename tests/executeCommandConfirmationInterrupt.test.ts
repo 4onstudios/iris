@@ -316,6 +316,69 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
     });
   });
 
+  it("treats an early abort signal return (aborted: true) the same as a timeout: interrupts and waits for real completion", async () => {
+    const executeInTerminal = jest.fn(async () => ({
+      success: true,
+      commandMarkerId: 13,
+      taskId: "task-signal-abort",
+    }));
+    const interruptCommand = jest.fn(async () => ({ success: true }));
+    const waitForCommandOutput = jest
+      .fn()
+      .mockResolvedValueOnce({
+        // Simulates waitForCommandOutput itself reacting to the abort
+        // signal and returning early, well before timeoutMs elapses.
+        success: true,
+        output: "still running",
+        chunkCount: 1,
+        completed: false,
+        timedOut: false,
+        aborted: true,
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        output: "interrupted",
+        chunkCount: 2,
+        completed: true,
+        timedOut: false,
+      });
+    const terminalRef = {
+      current: {
+        isTerminalReady: () => true,
+        executeInTerminal,
+        waitForCommandOutput,
+        interruptCommand,
+        getOutput: jest.fn(() => ({ output: "", chunkCount: 0 })),
+      },
+    };
+
+    const abortController = new AbortController();
+
+    const result = await executeCommandConfirmation({
+      confirmation: { command: "sleep 100", toolArgs: {} },
+      terminalRef,
+      abortSignal: abortController.signal,
+    });
+
+    expect(interruptCommand).toHaveBeenCalledWith("task-signal-abort");
+    expect(waitForCommandOutput).toHaveBeenCalledTimes(2);
+    expect(waitForCommandOutput).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ signal: abortController.signal }),
+    );
+    // The post-interrupt grace wait deliberately omits `signal` so it always
+    // runs its full bounded window rather than being raced away again.
+    expect(waitForCommandOutput).toHaveBeenNthCalledWith(
+      2,
+      expect.not.objectContaining({ signal: expect.anything() }),
+    );
+    expect(result.result).toMatchObject({
+      taskId: "task-signal-abort",
+      completed: true,
+      timedOut: false,
+    });
+  });
+
   it("fails when ownership is lost during the post-interrupt grace wait", async () => {
     const executeInTerminal = jest.fn(async () => ({
       success: true,
@@ -662,8 +725,46 @@ describe("outputLikelyIndicatesInteractiveLoginPrompt", () => {
     "Compiling... done.\nBuild succeeded.",
     "npm run build\n> tsc && webpack",
     "Logging in...",
+    // A "code" noun alone, with no surrounding prompt/action language, is
+    // not sufficient evidence - e.g. a log line that merely mentions one.
+    "Verification code stored in cache for later use.",
+    "This build includes device code support for the new SDK.",
   ])("does not treat %s as an interactive login prompt", (output) => {
     expect(outputLikelyIndicatesInteractiveLoginPrompt(output)).toBe(false);
+  });
+
+  it("does not treat a stalled command's own echoed comment as an interactive login prompt", () => {
+    // Because the terminal echoes back what was typed, `output` for a
+    // stalled, unrelated command includes the command text itself. A
+    // trailing comment that happens to mention a login-flow noun (e.g.
+    // "# device-code") must not be misread as the command having actually
+    // printed a login prompt - the command is passed so its echoed line
+    // can be excluded from classification.
+    const command = "sleep 100 # device-code";
+    const output = `$ ${command}`;
+    expect(outputLikelyIndicatesInteractiveLoginPrompt(output, command)).toBe(
+      false,
+    );
+  });
+
+  it("still ignores an unrelated stalled command's own echoed line even without a command hint", () => {
+    // Without the command text to strip against, "device-code" appearing
+    // bare (no action verb, no colon+value) still doesn't match on its own
+    // - the tightened noun patterns require actual prompt context.
+    const output = "$ sleep 100 # device-code";
+    expect(outputLikelyIndicatesInteractiveLoginPrompt(output)).toBe(false);
+  });
+
+  it("still detects a genuine login prompt once the echoed command line is excluded", () => {
+    const command = "gh auth login";
+    const output = [
+      `$ ${command}`,
+      "! First copy your one-time code: ABCD-1234",
+      "Press Enter to open github.com in your browser...",
+    ].join("\n");
+    expect(outputLikelyIndicatesInteractiveLoginPrompt(output, command)).toBe(
+      true,
+    );
   });
 });
 

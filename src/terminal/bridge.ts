@@ -30,6 +30,13 @@ export type WaitForCommandOutputParams = {
   taskId?: string;
   timeoutMs?: number;
   pollIntervalMs?: number;
+  // When provided, the wait wakes up and resolves as soon as this signal
+  // fires (reporting `aborted: true`) instead of continuing to poll for
+  // the remainder of timeoutMs. This only shortens how long the caller
+  // stays blocked on this particular wait - it does not itself send any
+  // interrupt to the running command, so callers that need the process to
+  // actually stop still have to do that themselves (see interruptCommand).
+  signal?: AbortSignal;
 };
 
 export type WaitForCommandOutputResult = {
@@ -40,6 +47,10 @@ export type WaitForCommandOutputResult = {
   exitCode?: number;
   timedOut: boolean;
   superseded?: boolean;
+  // True when this wait returned early because the caller's signal fired,
+  // rather than because the command completed, ownership was lost, or
+  // timeoutMs elapsed. Mutually exclusive with completed/superseded/timedOut.
+  aborted?: boolean;
 };
 
 export type GetTerminalOutputParams = {
