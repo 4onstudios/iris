@@ -7,7 +7,6 @@ import { createRoot } from "react-dom/client";
 import { act } from "react";
 
 jest.mock("../src/styles/ChatMessage.css", () => ({}), { virtual: true });
-jest.mock("../src/styles/CodeReference.css", () => ({}), { virtual: true });
 
 jest.mock("../src/contexts/ThemeContext", () => ({
   __esModule: true,

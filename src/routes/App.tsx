@@ -1288,7 +1288,7 @@ const App = (props: any) => {
   /* Sync current file with workspace context.
    * Only update when the file path changes — NOT on every cursor move.
    * Cursor info is passed via a ref to avoid re-rendering all workspace
-   * context consumers (ChatBot, ContextPanel, etc.) on every keystroke. */
+   * context consumers (ChatBot and related panels) on every keystroke. */
   const lastWorkspaceFilePathRef = useRef<string | null>(null);
   useEffect(() => {
     const nextPath = typeof currentFile?.path === "string" ? currentFile.path : null;

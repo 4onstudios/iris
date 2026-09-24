@@ -224,11 +224,6 @@ jest.mock("../src/components/icons", () => ({
   FolderOpen: () => null,
 }));
 
-jest.mock("../src/components/ObservabilityDashboard", () => ({
-  __esModule: true,
-  default: () => null,
-}));
-
 jest.mock("../src/terminal/TerminalPanel", () => ({
   __esModule: true,
   default: () => null,

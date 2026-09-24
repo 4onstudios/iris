@@ -233,7 +233,6 @@ jest.mock("../src/library/iconSizes", () => ({
 
 jest.mock("../src/containers/SideBar", () => ({ __esModule: true, default: () => null }));
 jest.mock("../src/components/icons", () => ({ __esModule: true, FolderOpen: () => null }));
-jest.mock("../src/components/ObservabilityDashboard", () => ({ __esModule: true, default: () => null }));
 jest.mock("../src/terminal/TerminalPanel", () => ({ __esModule: true, default: () => null }));
 jest.mock("../src/components/Settings", () => ({ __esModule: true, default: () => null }));
 

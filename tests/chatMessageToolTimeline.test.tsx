@@ -15,17 +15,8 @@ import {
 } from "@assistant-ui/react";
 
 jest.mock("../src/styles/ChatMessage.css", () => ({}), { virtual: true });
-jest.mock("../src/styles/CodeReference.css", () => ({}), { virtual: true });
 jest.mock("../src/styles/AgentTimeline.css", () => ({}), { virtual: true });
 
-jest.mock("../src/components/ToolStatus", () => ({
-  ToolStatusGroup: () => null,
-}));
-jest.mock("../src/components/CodeReference", () => ({
-  __esModule: true,
-  default: () => null,
-  CodeReferenceGroup: () => null,
-}));
 jest.mock("../src/components/FileChangesSummary", () => () => null, { virtual: true });
 jest.mock("../src/components/CommandConfirmation", () => ({
   CommandConfirmationMessage: () => null,
