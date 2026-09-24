@@ -1,15 +1,7 @@
-import type { AnyRecord } from "./types";
+import type { AnyRecord } from "../agent/chat/types";
+import type { TerminalContext } from "./types";
 
-export type TerminalContext = {
-  workingDirectory?: string;
-  lastCommand?: string;
-  lastCommandOutput?: string;
-  selectedText?: string;
-};
-
-export type TerminalContextProvider = {
-  getTerminalContext: () => TerminalContext;
-};
+export type { TerminalContext, TerminalContextProvider } from "./types";
 
 const MAX_CONTEXT_CHARS = 12000;
 
@@ -39,7 +31,10 @@ export const buildTerminalContextAttachment = (
   }
 
   if (context.lastCommand) {
-    parts.push(`Last terminal command: ${context.lastCommand}`);
+    parts.push(
+      `Last terminal command (already executed): ${context.lastCommand}\n` +
+        "Use the captured output as the result of that execution. Do not request or run this command again unless the user explicitly asks to rerun it.",
+    );
   }
 
   if (context.lastCommandOutput) {

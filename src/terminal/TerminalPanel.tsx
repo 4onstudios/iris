@@ -22,11 +22,20 @@ import {
   loadTerminalAllowOutsideWorkspaceLinks,
   parseTerminalAllowOutsideWorkspaceLinks,
   TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS_SETTING_ID,
-} from "../library/terminalLinkSettings";
+} from "./linkSettings";
 import { uiZoomLevelToScale } from "../library/appZoom";
 import { ICON_SIZE } from "../library/iconSizes";
 import { eventBus, Events } from "../library/eventBus";
-import { Folder, Warning, Zap, Edit, Refresh, Close, Minimize, PlusCircle } from "./icons";
+import {
+  Folder,
+  Warning,
+  Zap,
+  Edit,
+  Refresh,
+  Close,
+  Minimize,
+  PlusCircle,
+} from "../components/icons";
 import type {
   CommandTaskInfo,
   CommandTaskStatus,
@@ -37,10 +46,10 @@ import type {
   TerminalContext,
   WaitForCommandOutputParams,
   WaitForCommandOutputResult,
-} from "../types/terminalBridge";
-import "../styles/Xterm.css";
-import "../styles/TerminalPanel.css";
-import "../styles/TerminalSecurity.css";
+} from "./bridge";
+import "./Xterm.css";
+import "./TerminalPanel.css";
+import "./TerminalSecurity.css";
 
 // Shared registries are namespaced by instance key to avoid cross-instance collisions.
 const globalTerminalSessions = new Map();
@@ -164,6 +173,8 @@ const MAX_TRACKED_COMMAND_TASKS = 200;
 const COMPLETION_SIGNAL_BUFFER_MAX_CHARS = 4096;
 const COMPLETION_SIGNAL_REGEX = /\u001b\]633;D;(-?\d+)(?:\u0007|\u001b\\)/g;
 const CWD_SIGNAL_REGEX = /\u001b\]633;P;Cwd=([^\u0007]*?)(?:\u0007|\u001b\\)/;
+const COMMAND_LINE_SIGNAL_REGEX =
+  /\u001b\]633;E;((?:\\x[0-9a-f]{2}|\\\\|[^\u0007\u001b])*)(?:\u0007|\u001b\\)/gi;
 // Any OSC 633 sequence means the shell has VS Code-style integration, so we can
 // trust its command-completion signals instead of guessing from output timing.
 const SHELL_INTEGRATION_SEQUENCE_PREFIX = "\u001b]633;";
@@ -573,6 +584,63 @@ type CwdSignalParseResult = {
   cwd?: string;
 };
 
+type CommandLineSignalParseResult = {
+  commandLineSignalBuffer: string;
+  command?: string;
+};
+
+const decodeShellIntegrationCommandLine = (value: string): string =>
+  value.replace(/\\x([0-9a-f]{2})|\\\\/gi, (match, hex: string | undefined) =>
+    hex ? String.fromCharCode(Number.parseInt(hex, 16)) : "\\",
+  );
+
+export const parseCommandLineSignalFromTerminalOutput = ({
+  commandLineSignalBuffer,
+  terminalOutputChunk,
+}: {
+  commandLineSignalBuffer: string;
+  terminalOutputChunk: string;
+}): CommandLineSignalParseResult => {
+  let nextBuffer = commandLineSignalBuffer + terminalOutputChunk;
+  const commandMatches = [...nextBuffer.matchAll(COMMAND_LINE_SIGNAL_REGEX)];
+  const commandMatch = commandMatches.at(-1);
+
+  if (commandMatch) {
+    const command = decodeShellIntegrationCommandLine(commandMatch[1]).trim();
+    nextBuffer = nextBuffer.slice(
+      (commandMatch.index || 0) + commandMatch[0].length,
+    );
+    return {
+      commandLineSignalBuffer: nextBuffer.slice(-COMPLETION_SIGNAL_BUFFER_MAX_CHARS),
+      ...(command ? { command } : {}),
+    };
+  }
+
+  if (nextBuffer.length > COMPLETION_SIGNAL_BUFFER_MAX_CHARS) {
+    nextBuffer = nextBuffer.slice(-COMPLETION_SIGNAL_BUFFER_MAX_CHARS);
+  }
+  return { commandLineSignalBuffer: nextBuffer };
+};
+
+export const commandsMatchForTerminalCompletion = (
+  expectedCommand: string,
+  observedCommand: string,
+): boolean =>
+  expectedCommand.trim().replace(/\r\n?/g, "\n") ===
+  observedCommand.trim().replace(/\r\n?/g, "\n");
+
+export const shouldAcceptTerminalCompletion = ({
+  completionObserved,
+  requireMatchingCommand,
+  matchingCommandObserved,
+}: {
+  completionObserved: boolean;
+  requireMatchingCommand: boolean;
+  matchingCommandObserved: boolean;
+}): boolean =>
+  completionObserved &&
+  (!requireMatchingCommand || matchingCommandObserved);
+
 export const parseCwdSignalFromTerminalOutput = ({
   cwdSignalBuffer,
   terminalOutputChunk,
@@ -936,6 +1004,9 @@ const TerminalPanel = forwardRef(
   const terminalCwdSignalBufferRef = useRef<string>("");
   const terminalCwdByTerminalIdRef = useRef<Map<string, string>>(new Map());
   const terminalCwdSignalBufferByTerminalIdRef = useRef<Map<string, string>>(new Map());
+  const terminalCommandLineSignalBufferByTerminalIdRef = useRef<Map<string, string>>(
+    new Map(),
+  );
   const activeSessionKeyRef = useRef<string>("");
   const terminalCommandTasksRef = useRef(globalTerminalCommandTasks);
   // Tracks, per terminalId, the taskId of the most recently started command
@@ -1078,6 +1149,7 @@ const TerminalPanel = forwardRef(
     lastExecutedCommandByTerminalIdRef.current.delete(terminalId);
     terminalCwdByTerminalIdRef.current.delete(terminalId);
     terminalCwdSignalBufferByTerminalIdRef.current.delete(terminalId);
+    terminalCommandLineSignalBufferByTerminalIdRef.current.delete(terminalId);
   }, []);
 
   const appendTerminalOutputChunk = useCallback((
@@ -1182,6 +1254,28 @@ const TerminalPanel = forwardRef(
         terminalCwdSignalBufferRef.current = result.cwdSignalBuffer;
         setCurrentDir(result.cwd);
       }
+    }
+  }, []);
+
+  const updateLastCommandFromOutput = useCallback((
+    outputChunk: string,
+    terminalId?: string,
+  ) => {
+    if (!terminalId) {
+      return;
+    }
+
+    const result = parseCommandLineSignalFromTerminalOutput({
+      commandLineSignalBuffer:
+        terminalCommandLineSignalBufferByTerminalIdRef.current.get(terminalId) ?? "",
+      terminalOutputChunk: outputChunk,
+    });
+    terminalCommandLineSignalBufferByTerminalIdRef.current.set(
+      terminalId,
+      result.commandLineSignalBuffer,
+    );
+    if (result.command) {
+      lastExecutedCommandByTerminalIdRef.current.set(terminalId, result.command);
     }
   }, []);
 
@@ -1444,13 +1538,11 @@ const TerminalPanel = forwardRef(
           return { success: false, error: "No active terminal session" };
         }
 
-        let taskId: string | undefined;
+        const terminalId = session.terminalId;
+        const taskId = `cmd-task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         let commandMarkerId: number | undefined;
-        let terminalId: string | undefined;
         let taskStartedAt: number | undefined;
         try {
-          terminalId = session.terminalId as string;
-          taskId = `cmd-task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
           const terminalInput = `${command}\n`;
           const submittedLineCount = countSubmittedTerminalLines(terminalInput);
 
@@ -1516,8 +1608,8 @@ const TerminalPanel = forwardRef(
           return { success: true, commandMarkerId, taskId };
         } catch (error) {
           console.error("❌ Failed to execute command in terminal:", error);
-          if (taskId && terminalCommandTasksRef.current.has(taskId)) {
-            if (terminalId && commandMarkerId !== undefined) {
+          if (terminalCommandTasksRef.current.has(taskId)) {
+            if (commandMarkerId !== undefined) {
               upsertCommandTask(taskId, {}, {
                 command,
                 commandMarkerId,
@@ -1557,7 +1649,12 @@ const TerminalPanel = forwardRef(
         let superseded = false;
         let completionExitCode: number | undefined;
         let completionSignalBuffer = "";
+        let commandLineSignalBuffer = "";
+        let matchingCommandObserved = false;
         let lastBufferedTerminalChunkId = 0;
+        const expectedCommand = trackedTask?.command;
+        const requireMatchingCommand =
+          typeof expectedCommand === "string" && expectedCommand.trim().length > 0;
 
         if (hasTrackedTask && taskId) {
           upsertCommandTask(taskId, { status: "running" });
@@ -1597,6 +1694,37 @@ const TerminalPanel = forwardRef(
               chunk.source === "terminal" &&
               matchesTaskTerminal(chunk),
           );
+          const newTerminalChunks = terminalChunks.filter(
+            (chunk) => chunk.id > lastBufferedTerminalChunkId,
+          );
+          if (newTerminalChunks.length === 0) {
+            return;
+          }
+
+          const commandLineResult = parseCommandLineSignalFromTerminalOutput({
+            commandLineSignalBuffer,
+            terminalOutputChunk: newTerminalChunks.map((chunk) => chunk.text).join(""),
+          });
+          commandLineSignalBuffer = commandLineResult.commandLineSignalBuffer;
+          if (commandLineResult.command) {
+            const isMatch = Boolean(
+              expectedCommand &&
+                commandsMatchForTerminalCompletion(
+                  expectedCommand,
+                  commandLineResult.command,
+                ),
+            );
+            console.log("🔎 [terminal-wait] observed E signal", {
+              taskId,
+              expectedCommand,
+              observedCommand: commandLineResult.command,
+              isMatch,
+            });
+            if (isMatch) {
+              matchingCommandObserved = true;
+            }
+          }
+
           const completionResult = parseCompletionSignalFromTerminalChunks({
             completionSignalBuffer,
             lastBufferedTerminalChunkId,
@@ -1607,8 +1735,23 @@ const TerminalPanel = forwardRef(
             completionResult.lastBufferedTerminalChunkId;
 
           if (completionResult.completed) {
-            completionExitCode = completionResult.exitCode;
-            completed = true;
+            const accepted = shouldAcceptTerminalCompletion({
+              completionObserved: completionResult.completed,
+              requireMatchingCommand,
+              matchingCommandObserved,
+            });
+            console.log("🔎 [terminal-wait] observed D signal", {
+              taskId,
+              expectedCommand,
+              requireMatchingCommand,
+              matchingCommandObserved,
+              accepted,
+              exitCode: completionResult.exitCode,
+            });
+            if (accepted) {
+              completionExitCode = completionResult.exitCode;
+              completed = true;
+            }
           }
         };
 
@@ -1712,6 +1855,7 @@ const TerminalPanel = forwardRef(
               error: `No tracked terminal session for task ${taskId}; refusing to interrupt an unrelated terminal`,
             };
           }
+          const terminalId = trackedTask.terminalId;
 
           // A tracked task entry alone doesn't prove this command still
           // owns its PTY's foreground process: the map retains completed
@@ -1723,15 +1867,15 @@ const TerminalPanel = forwardRef(
           try {
             return await runSerializedTerminalOperation(
               terminalWriteQueueByTerminalIdRef.current,
-              trackedTask.terminalId,
+              terminalId,
               async () => {
                 const currentTask = terminalCommandTasksRef.current.get(taskId);
                 const isTaskFinished =
                   currentTask?.status === "completed" ||
                   currentTask?.status === "failed";
                 const stillOwnsTerminal =
-                  currentTask?.terminalId === trackedTask.terminalId &&
-                  terminalActiveTaskIdByTerminalIdRef.current.get(trackedTask.terminalId) === taskId;
+                  currentTask?.terminalId === terminalId &&
+                  terminalActiveTaskIdByTerminalIdRef.current.get(terminalId) === taskId;
                 if (isTaskFinished || !stillOwnsTerminal) {
                   return {
                     success: false,
@@ -1740,7 +1884,7 @@ const TerminalPanel = forwardRef(
                 }
 
                 await invoke("write_to_terminal", {
-                  terminalId: trackedTask.terminalId,
+                  terminalId,
                   data: "\x03",
                 });
                 return { success: true };
@@ -2069,6 +2213,7 @@ const TerminalPanel = forwardRef(
             return;
           }
           updateTerminalCwdFromOutput(event.payload, id ?? undefined, sessionKey);
+          updateLastCommandFromOutput(event.payload, id ?? undefined);
           appendTerminalOutputChunk(event.payload, "terminal", id ?? undefined);
           term.write(event.payload);
           handleWorkspaceSignalForOutput(event.payload);
@@ -2095,20 +2240,21 @@ const TerminalPanel = forwardRef(
             pendingWorkspaceSignalRef.current += submittedLineCount;
           }
           if (id) {
+            const terminalId = id;
             try {
               await runSerializedTerminalOperation(
                 terminalWriteQueueByTerminalIdRef.current,
-                id,
+                terminalId,
                 async () => {
                 if (submittedLineCount > 0) {
-                  claimTerminalForNewInput(id);
+                  claimTerminalForNewInput(terminalId);
                   terminalActiveTaskIdByTerminalIdRef.current.set(
-                    id,
+                    terminalId,
                     MANUAL_TERMINAL_INPUT_TASK_MARKER,
                   );
                 }
                 await invoke("write_to_terminal", {
-                  terminalId: id,
+                  terminalId,
                   data,
                 });
               },

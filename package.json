@@ -7,8 +7,8 @@
     "node": ">=22.13.0"
   },
   "dependencies": {
-    "@4onstudios/iris-agent": "^0.2.7",
-    "@assistant-ui/react": "^0.15.21",
+    "@4onstudios/iris-agent": "^0.2.8",
+    "@assistant-ui/react": "^0.15.19",
     "@monaco-editor/react": "^4.7.0",
     "@tauri-apps/api": "^2.11.1",
     "@tauri-apps/plugin-cli": "^2.4.1",
@@ -105,7 +105,7 @@
   "devDependencies": {
     "@babel/plugin-transform-runtime": "^7.29.7",
     "@babel/preset-env": "^7.20.2",
-    "@babel/preset-react": "^8.0.1",
+    "@babel/preset-react": "^7.29.7",
     "@babel/preset-typescript": "^7.28.5",
     "@mdx-js/loader": "^3.1.1",
     "@mdx-js/react": "^3.1.1",

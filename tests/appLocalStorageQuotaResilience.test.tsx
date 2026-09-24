@@ -229,7 +229,7 @@ jest.mock("../src/components/ObservabilityDashboard", () => ({
   default: () => null,
 }));
 
-jest.mock("../src/components/TerminalPanel", () => ({
+jest.mock("../src/terminal/TerminalPanel", () => ({
   __esModule: true,
   default: () => null,
 }));

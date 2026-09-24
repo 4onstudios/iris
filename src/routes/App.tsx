@@ -128,7 +128,7 @@ import {
   createNativeNavMouseHandler,
 } from "../library/shortcuts/appShortcuts";
 import { ICON_SIZE } from "../library/iconSizes";
-import type { TerminalBridgeHandle } from "../types/terminalBridge";
+import type { TerminalBridgeHandle } from "../terminal/bridge";
 
 import "../styles/App.css";
 import "../styles/ImagePreview.css";
@@ -141,7 +141,7 @@ const APP_VERSION = process.env.APP_VERSION || "0.18.0";
 // Create context for file operations
 export const FileContext = createContext<any>(null);
 
-const LazyTerminalPanel = lazy(() => import("../components/TerminalPanel"));
+const LazyTerminalPanel = lazy(() => import("../terminal/TerminalPanel"));
 const LazySettings = lazy(() => import("../components/Settings"));
 const LATEST_RELEASE_URL = "https://github.com/osimuka/iris/releases/latest";
 const GITHUB_RELEASES_API = "https://api.github.com/repos/osimuka/iris/releases";

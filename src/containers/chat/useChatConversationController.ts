@@ -15,7 +15,7 @@ import { patchAssistantMessage } from "./messageState";
 import { normalizeAndDedupeToolResults } from "./finalResultProcessor";
 import type { AnyRecord, ChatToolResult } from "./core";
 import type { PendingKeepUndoResumeState } from "./editLifecycleActions";
-import type { TerminalContext } from "../../agent/chat/terminalContext";
+import type { TerminalContext } from "../../terminal/types";
 import type { ChatMessagePayload, ContextMessageAttachment } from "./chatMessagePayload";
 
 const isDevelopment = process.env.NODE_ENV !== "production";

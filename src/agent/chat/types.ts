@@ -1,3 +1,7 @@
+import type { TerminalContext } from "../../terminal/types";
+
+export type { TerminalContext };
+
 export type AnyRecord = Record<string, any>;
 
 export type ChatToolResult = {
@@ -34,13 +38,6 @@ export type ChatConversationResult = {
   toolResults?: ChatToolResult[];
   conversationHistory?: AnyRecord[];
   [key: string]: any;
-};
-
-export type TerminalContext = {
-  workingDirectory?: string;
-  lastCommand?: string;
-  lastCommandOutput?: string;
-  selectedText?: string;
 };
 
 export type ChatConversationParams = {

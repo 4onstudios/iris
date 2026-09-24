@@ -43,9 +43,9 @@ jest.mock("xterm", () => ({
   }),
 }));
 
-jest.mock("../src/styles/Xterm.css", () => ({}), { virtual: true });
-jest.mock("../src/styles/TerminalPanel.css", () => ({}), { virtual: true });
-jest.mock("../src/styles/TerminalSecurity.css", () => ({}), { virtual: true });
+jest.mock("../src/terminal/Xterm.css", () => ({}), { virtual: true });
+jest.mock("../src/terminal/TerminalPanel.css", () => ({}), { virtual: true });
+jest.mock("../src/terminal/TerminalSecurity.css", () => ({}), { virtual: true });
 
 jest.mock("xterm-addon-fit", () => ({
   FitAddon: jest.fn().mockImplementation(() => ({ fit: mockFns.fit })),
@@ -117,7 +117,7 @@ Object.defineProperty(window, "MutationObserver", {
   value: MockMutationObserver,
 });
 
-import TerminalPanel from "../src/components/TerminalPanel";
+import TerminalPanel from "../src/terminal/TerminalPanel";
 
 const flushPromises = async () => {
   await act(async () => {

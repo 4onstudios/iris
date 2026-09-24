@@ -279,7 +279,7 @@ jest.mock("../src/components/ObservabilityDashboard", () => ({
   default: () => null,
 }));
 
-jest.mock("../src/components/TerminalPanel", () => ({
+jest.mock("../src/terminal/TerminalPanel", () => ({
   __esModule: true,
   // Expose the toggle so a test can open the terminal and exercise its
   // resize handle; the real panel is driven by chrome that is mocked out.

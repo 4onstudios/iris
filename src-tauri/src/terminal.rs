@@ -214,8 +214,30 @@ if [ -f "$HOME/.bashrc" ]; then
     . "$HOME/.bashrc"
 fi
 
+__iris_emit_command_line_signal() {
+    local command_line escaped_command char index
+    command_line="$(fc -ln -1 2>/dev/null)"
+    command_line="${command_line%$'\n'}"
+    [ -n "$command_line" ] || return
+
+    escaped_command=""
+    for ((index = 0; index < ${#command_line}; index++)); do
+        char="${command_line:index:1}"
+        case "$char" in
+            \\) escaped_command+="\\\\" ;;
+            ';') escaped_command+="\\x3b" ;;
+            ' ') escaped_command+="\\x20" ;;
+            $'\t') escaped_command+="\\x09" ;;
+            $'\n') escaped_command+="\\x0a" ;;
+            *) escaped_command+="$char" ;;
+        esac
+    done
+    printf '\033]633;E;%s\007' "$escaped_command"
+}
+
 __iris_emit_completion_signal() {
     local exit_code=$?
+    __iris_emit_command_line_signal
     printf '\033]633;D;%d\007' "$exit_code"
     printf '\033]633;P;Cwd=%s\007' "$PWD"
 }
@@ -236,6 +258,28 @@ if [ -f "$HOME/.zshrc" ]; then
     . "$HOME/.zshrc"
 fi
 
+__iris_emit_command_line_signal() {
+    emulate -L zsh
+    local command_line="$1" escaped_command="" char
+
+    for char in "${(@s::)command_line}"; do
+        case "$char" in
+            \\) escaped_command+="\\\\" ;;
+            ';') escaped_command+="\\x3b" ;;
+            ' ') escaped_command+="\\x20" ;;
+            $'\t') escaped_command+="\\x09" ;;
+            $'\n') escaped_command+="\\x0a" ;;
+            *) escaped_command+="$char" ;;
+        esac
+    done
+    printf '\033]633;E;%s\007' "$escaped_command"
+}
+
+__iris_command_output_start() {
+    __iris_emit_command_line_signal "$1"
+    printf '\033]633;C\007'
+}
+
 __iris_emit_completion_signal() {
     local exit_code=$?
     printf '\033]633;D;%d\007' "$exit_code"
@@ -243,7 +287,9 @@ __iris_emit_completion_signal() {
 }
 
 typeset -ga precmd_functions
+typeset -ga preexec_functions
 precmd_functions+=(__iris_emit_completion_signal)
+preexec_functions+=(__iris_command_output_start)
 "#
                 .trim_start()
                 .to_string()
@@ -253,6 +299,15 @@ fn build_powershell_integration_script() -> String {
         r#"
 function global:prompt {
     $exitCode = if ($?) { 0 } elseif ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 1 }
+    $command = Get-History -Count 1 | Select-Object -ExpandProperty CommandLine
+    if ($command) {
+        $escapedCommand = [regex]::Replace($command, '[\x00-\x20;\\]', {
+            param($match)
+            if ($match.Value -eq '\') { return '\\' }
+            return '\x{0:x2}' -f [byte][char]$match.Value
+        })
+        [Console]::Write("`e]633;E;$escapedCommand`a")
+    }
     [Console]::Write("`e]633;D;$exitCode`a")
     [Console]::Write("`e]633;P;Cwd=$($executionContext.SessionState.Path.CurrentLocation)`a")
     return "PS $($executionContext.SessionState.Path.CurrentLocation)> "
@@ -287,14 +342,29 @@ mod tests {
         let script = build_powershell_integration_script();
 
         assert!(script.contains("function global:prompt"));
+        assert!(script.contains("633;E;$escapedCommand"));
         assert!(script.contains("[Console]::Write(\"`e]633;D;$exitCode`a\")"));
         assert!(script.contains("633;P;Cwd="));
     }
 
     #[test]
-    fn posix_and_zsh_integration_scripts_emit_live_cwd() {
-        assert!(build_posix_integration_script().contains("633;P;Cwd=%s"));
-        assert!(build_zsh_integration_script().contains("633;P;Cwd=%s"));
+    fn posix_and_zsh_integration_scripts_emit_escaped_command_lines_and_live_cwd() {
+        let posix = build_posix_integration_script();
+        assert!(posix.contains("char=\"${command_line:index:1}\""));
+        assert!(posix.contains("633;E;%s"));
+        assert!(posix.contains("\\x3b"));
+        assert!(posix.contains("\\x20"));
+        assert!(posix.contains("633;P;Cwd=%s"));
+
+        let zsh = build_zsh_integration_script();
+        assert!(zsh.contains("emulate -L zsh"));
+        assert!(zsh.contains("__iris_command_output_start"));
+        assert!(zsh.contains("preexec_functions+=(__iris_command_output_start)"));
+        assert!(zsh.contains("633;C"));
+        assert!(zsh.contains("633;E;%s"));
+        assert!(zsh.contains("\\x3b"));
+        assert!(zsh.contains("\\x20"));
+        assert!(zsh.contains("633;P;Cwd=%s"));
     }
 
     #[test]

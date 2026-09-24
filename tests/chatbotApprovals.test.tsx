@@ -759,7 +759,7 @@ describe("ChatBot approval modes", () => {
 
     // Terminal context should be attached to the continuation request.
     expect(String(continuationBody.terminalContext?.content)).toContain(
-      "Last terminal command: git status",
+      "Last terminal command (already executed): git status",
     );
     expect(String(continuationBody.terminalContext?.content)).toContain(
       "fallback terminal buffer",

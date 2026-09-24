@@ -46,13 +46,13 @@ import { clearLocalChatSessionStorage } from "../library/chatSessionStore";
 import {
   parseTerminalAutoApproveRulesJson,
   TERMINAL_AUTO_APPROVE_RULES_STORAGE_KEY,
-} from "../library/terminalAutoApproveSettings";
+} from "../terminal/autoApproveSettings";
 import {
   DEFAULT_TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS,
   loadTerminalAllowOutsideWorkspaceLinks,
   parseTerminalAllowOutsideWorkspaceLinks,
   TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS_STORAGE_KEY,
-} from "../library/terminalLinkSettings";
+} from "../terminal/linkSettings";
 import { getAvailableModels } from "./ModelSelector";
 import "../styles/Settings.css";
 

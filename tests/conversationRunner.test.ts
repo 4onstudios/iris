@@ -13,7 +13,7 @@ jest.mock("../src/library/mcpSettings", () => ({
   getStoredMcpServersForApi: jest.fn(() => undefined),
 }));
 
-jest.mock("../src/library/terminalAutoApproveSettings", () => ({
+jest.mock("../src/terminal/autoApproveSettings", () => ({
   getStoredTerminalAutoApproveRules: jest.fn(() => []),
   saveTerminalAutoApproveRule: jest.fn(),
 }));
