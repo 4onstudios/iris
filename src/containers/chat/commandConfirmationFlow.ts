@@ -446,6 +446,13 @@ export function startSequentialCommandConfirmations({
       notifyConfirmationFlowChanged,
     );
 
+  const finishExecutionWindow = () => {
+    confirmationFlowExecutingRef.current = false;
+    if (!isFlowValid()) {
+      settleFlow();
+    }
+  };
+
   const resumeAfterConfirmations = async () => {
     try {
       if (resolvedConfirmationResults.length === 0) {
@@ -618,7 +625,7 @@ export function startSequentialCommandConfirmations({
           // allowing that merely-pending card to be invalidated immediately.
           await queueNext();
         } finally {
-          confirmationFlowExecutingRef.current = false;
+          finishExecutionWindow();
         }
       }
     };
@@ -674,7 +681,7 @@ export function startSequentialCommandConfirmations({
           try {
             await queueNext();
           } finally {
-            confirmationFlowExecutingRef.current = false;
+            finishExecutionWindow();
           }
         },
         isUserSubmitted: false,

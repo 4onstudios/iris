@@ -300,6 +300,7 @@ describe("startSequentialCommandConfirmations", () => {
     const continuationPromise = new Promise<void>((resolve) => {
       resolveContinuation = resolve;
     });
+
     const confirmationFlowActiveRef = { current: 0 };
     const invalidatedConfirmationFlowTokensRef = { current: new Set<number>() };
     const confirmationFlowExecutingRef = { current: false };
@@ -358,6 +359,67 @@ describe("startSequentialCommandConfirmations", () => {
 
     resolveContinuation?.();
     await approvePromise;
+    expect(confirmationFlowExecutingRef.current).toBe(false);
+    expect(confirmationFlowActiveRef.current).toBe(0);
+  });
+
+  it("settles an invalidated flow after displaying the next confirmation", async () => {
+    let messages: Record<string, unknown>[] = [];
+    const confirmationFlowActiveRef = { current: 0 };
+    const invalidatedConfirmationFlowTokensRef = { current: new Set<number>() };
+    const confirmationFlowExecutingRef = { current: false };
+    const confirmationExecutionControllerRef: { current: AbortController | null } = {
+      current: null,
+    };
+
+    startSequentialCommandConfirmations({
+      confirmationsToHandle: [
+        {
+          confirmationId: "conf-first",
+          command: "echo first",
+          toolName: "runTerminalCommand",
+          toolArgs: { command: "echo first" },
+        },
+        {
+          confirmationId: "conf-second",
+          command: "echo second",
+          toolName: "runTerminalCommand",
+          toolArgs: { command: "echo second" },
+        },
+      ],
+      assistantMessageId: "assistant-1",
+      setMessages: (updater) => {
+        messages = typeof updater === "function" ? updater(messages) : updater;
+      },
+      onSendMessage: async () => undefined,
+      markConfirmationPending: (confirmation) => [
+        `id:${String(confirmation.confirmationId)}`,
+      ],
+      markResolvedFromKeys: () => undefined,
+      saveTerminalAutoApproveRule: () => undefined,
+      executeCommandConfirmation: async () => ({ result: { success: true } }),
+      confirmationFlowActiveRef,
+      invalidatedConfirmationFlowTokensRef,
+      confirmationFlowExecutingRef,
+      confirmationExecutionControllerRef,
+      notifyConfirmationFlowChanged: () => undefined,
+    });
+
+    const firstConfirmation = messages[0];
+    const approvePromise = (firstConfirmation.onApprove as () => Promise<void>)();
+    await Promise.resolve();
+
+    expect(messages).toHaveLength(2);
+    expect(confirmationFlowExecutingRef.current).toBe(true);
+    invalidateActiveConfirmationFlow(
+      confirmationFlowActiveRef,
+      invalidatedConfirmationFlowTokensRef,
+      confirmationFlowExecutingRef,
+      () => undefined,
+    );
+
+    await approvePromise;
+
     expect(confirmationFlowExecutingRef.current).toBe(false);
     expect(confirmationFlowActiveRef.current).toBe(0);
   });

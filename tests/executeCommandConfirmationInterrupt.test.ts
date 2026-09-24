@@ -13,7 +13,10 @@ jest.mock("../src/library/tauri", () => ({
   isTauri: jest.fn(() => true),
 }));
 
-import { executeCommandConfirmation } from "../src/containers/chat/useChatConversationController";
+import {
+  executeCommandConfirmation,
+  forwardAbortSignal,
+} from "../src/containers/chat/useChatConversationController";
 
 describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
   it("interrupts the running command on abort and only settles once the wait itself resolves", async () => {
@@ -146,14 +149,20 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
       chunkCount: 0,
       timedOut: false,
     }));
+    const originalBridge = {
+      isTerminalReady: () => true,
+      executeInTerminal,
+      waitForCommandOutput,
+      interruptCommand,
+      getOutput: jest.fn(() => ({ output: "", chunkCount: 0 })),
+    };
     const terminalRef = {
-      current: {
-        isTerminalReady: () => true,
-        executeInTerminal,
-        waitForCommandOutput,
-        interruptCommand,
-        getOutput: jest.fn(() => ({ output: "", chunkCount: 0 })),
-      },
+      current: originalBridge,
+    };
+    const replacementInterrupt = jest.fn(async () => ({ success: true }));
+    const replacementBridge = {
+      ...originalBridge,
+      interruptCommand: replacementInterrupt,
     };
     const abortController = new AbortController();
 
@@ -172,6 +181,7 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
       expect.objectContaining({ signal: abortController.signal }),
     );
 
+    terminalRef.current = replacementBridge;
     abortController.abort();
     resolveLaunch?.({
       success: true,
@@ -182,12 +192,26 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
     await expect(resultPromise).rejects.toMatchObject({ name: "AbortError" });
     expect(interruptCommand).toHaveBeenCalledTimes(1);
     expect(interruptCommand).toHaveBeenCalledWith("task-launch-race");
+    expect(replacementInterrupt).not.toHaveBeenCalled();
     expect(waitForCommandOutput).toHaveBeenCalledWith(
       expect.objectContaining({
         sinceChunkId: 9,
         taskId: "task-launch-race",
       }),
     );
+  });
+
+  describe("forwardAbortSignal", () => {
+    it("synchronously aborts the child when the parent is already aborted", () => {
+      const parent = new AbortController();
+      parent.abort();
+      const child = new AbortController();
+
+      const removeListener = forwardAbortSignal(parent.signal, child);
+
+      expect(child.signal.aborted).toBe(true);
+      removeListener();
+    });
   });
 
   it("passes cancellation into a queued launch so it can stop before writing", async () => {

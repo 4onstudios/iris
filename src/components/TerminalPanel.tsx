@@ -177,6 +177,9 @@ const globalTerminalCommandTasks = new Map<string, TerminalCommandTask>();
 const globalTerminalActiveTaskIds = new Map<string, string>();
 const globalTerminalInputGenerations = new Map<string, number>();
 const globalTerminalWriteQueues = new Map<string, Promise<void>>();
+const globalTerminalOutputChunks: TerminalOutputChunk[] = [];
+const globalTerminalOutputChunkCounts = new Map<string, number>();
+const globalNextTerminalOutputChunkIdRef = { current: 1 };
 
 export const pruneSettledCommandTasks = (
   tasks: Map<string, TerminalCommandTask>,
@@ -846,9 +849,9 @@ const TerminalPanel = forwardRef(
   const terminalTabWrapperRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const xtermRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
-  const terminalOutputChunksRef = useRef<TerminalOutputChunk[]>([]);
-  const terminalOutputChunkCountsRef = useRef<Map<string, number>>(new Map());
-  const nextTerminalOutputChunkIdRef = useRef(1);
+  const terminalOutputChunksRef = useRef(globalTerminalOutputChunks);
+  const terminalOutputChunkCountsRef = useRef(globalTerminalOutputChunkCounts);
+  const nextTerminalOutputChunkIdRef = globalNextTerminalOutputChunkIdRef;
   const lastExecutedCommandByTerminalIdRef = useRef<Map<string, string>>(new Map());
   const terminalCwdRef = useRef<string | null>(workingDir);
   const terminalCwdSignalBufferRef = useRef<string>("");
@@ -986,24 +989,31 @@ const TerminalPanel = forwardRef(
       return;
     }
 
-    terminalOutputChunksRef.current = terminalOutputChunksRef.current.filter(
-      (chunk) => chunk.terminalId !== terminalId,
-    );
-    terminalOutputChunkCountsRef.current.delete(terminalId);
-    lastExecutedCommandByTerminalIdRef.current.delete(terminalId);
-    terminalCwdByTerminalIdRef.current.delete(terminalId);
-    terminalCwdSignalBufferByTerminalIdRef.current.delete(terminalId);
     if (
-      canDiscardTerminalOwnership({
+      !canDiscardTerminalOwnership({
         terminalId,
         tasks: terminalCommandTasksRef.current,
         activeTaskIds: terminalActiveTaskIdByTerminalIdRef.current,
         writeQueues: terminalWriteQueueByTerminalIdRef.current,
       })
     ) {
-      terminalActiveTaskIdByTerminalIdRef.current.delete(terminalId);
-      terminalInputGenerationByTerminalIdRef.current.delete(terminalId);
+      return;
     }
+
+    const retainedChunks = terminalOutputChunksRef.current.filter(
+      (chunk) => chunk.terminalId !== terminalId,
+    );
+    terminalOutputChunksRef.current.splice(
+      0,
+      terminalOutputChunksRef.current.length,
+      ...retainedChunks,
+    );
+    terminalOutputChunkCountsRef.current.delete(terminalId);
+    lastExecutedCommandByTerminalIdRef.current.delete(terminalId);
+    terminalCwdByTerminalIdRef.current.delete(terminalId);
+    terminalCwdSignalBufferByTerminalIdRef.current.delete(terminalId);
+    terminalActiveTaskIdByTerminalIdRef.current.delete(terminalId);
+    terminalInputGenerationByTerminalIdRef.current.delete(terminalId);
   }, []);
 
   const appendTerminalOutputChunk = useCallback((

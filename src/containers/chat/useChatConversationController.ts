@@ -27,6 +27,23 @@ const POST_INTERRUPT_COMPLETION_WAIT_MS = 5000;
 const ATTACHMENT_PREVIEW_MAX_EDGE_PX = 240;
 const MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH = 180_000;
 
+export const forwardAbortSignal = (
+  parentSignal: AbortSignal | undefined,
+  childController: AbortController,
+): (() => void) => {
+  if (!parentSignal) {
+    return () => undefined;
+  }
+
+  const forwardAbort = () => childController.abort();
+  parentSignal.addEventListener("abort", forwardAbort, { once: true });
+  if (parentSignal.aborted) {
+    childController.abort();
+  }
+
+  return () => parentSignal.removeEventListener("abort", forwardAbort);
+};
+
 type CommandExecutionResult = {
   result: AnyRecord;
 };
@@ -414,13 +431,18 @@ export const executeCommandConfirmation = async ({
 
     throwIfAborted(abortSignal);
 
+    const launchBridge = terminalRef.current;
+    if (!launchBridge) {
+      throw new Error("Terminal ref not available");
+    }
+
     let taskId: string | undefined;
     let abortRequested = false;
     let interruptRequested = false;
     let interruptPromise: Promise<void> | null = null;
     const interruptLaunchedTask = (): Promise<void> => {
       abortRequested = true;
-      const interrupt = terminalRef.current?.interruptCommand;
+      const interrupt = launchBridge.interruptCommand;
       if (
         typeof interrupt !== "function" ||
         !taskId
@@ -444,7 +466,7 @@ export const executeCommandConfirmation = async ({
 
     try {
       const terminalExecutionResult =
-        await terminalRef.current?.executeInTerminal(confirmation.command, {
+        await launchBridge.executeInTerminal(confirmation.command, {
           signal: abortSignal,
         });
 
@@ -461,8 +483,8 @@ export const executeCommandConfirmation = async ({
         );
       }
 
-      const waitForCommandOutput = terminalRef.current?.waitForCommandOutput;
-      const getOutput = terminalRef.current?.getOutput;
+      const waitForCommandOutput = launchBridge.waitForCommandOutput;
+      const getOutput = launchBridge.getOutput;
       const toolTimeoutMsRaw =
         typeof confirmation?.toolArgs?.timeout === "number"
           ? Number(confirmation.toolArgs.timeout)
@@ -517,7 +539,7 @@ export const executeCommandConfirmation = async ({
 
           if (polledOutput?.timedOut === true && polledOutput?.completed !== true) {
             if (typeof taskId === "string") {
-              terminalRef.current?.markCommandTaskFailed?.(
+              launchBridge.markCommandTaskFailed?.(
                 taskId,
                 "Command did not finish after interruption",
               );
@@ -876,8 +898,10 @@ export const useChatConversationController = ({
           : null;
       const assistantMessageId = continuationMessageId || createMessageId("assistant");
       const abortController = new AbortController();
-      const forwardAbort = () => abortController.abort();
-      options?.abortSignal?.addEventListener("abort", forwardAbort, { once: true });
+      const removeForwardedAbort = forwardAbortSignal(
+        options?.abortSignal,
+        abortController,
+      );
       registerActiveRunController(
         activeRunControllersRef.current,
         assistantMessageId,
@@ -917,7 +941,7 @@ export const useChatConversationController = ({
           throw new DOMException("Continuation invalidated", "AbortError");
         }
       } catch (error) {
-        options?.abortSignal?.removeEventListener("abort", forwardAbort);
+        removeForwardedAbort();
         activeRunControllersRef.current.delete(assistantMessageId);
         throw error;
       }
@@ -1518,7 +1542,7 @@ export const useChatConversationController = ({
         console.groupEnd();
       } finally {
         console.log("🏁 Cleaning up...");
-        options?.abortSignal?.removeEventListener("abort", forwardAbort);
+        removeForwardedAbort();
         setIsGenerating(
           releaseActiveRunController(
             activeRunControllersRef.current,
