@@ -1,9 +1,11 @@
 import {
   canDiscardTerminalOwnership,
+  flushDeferredTerminalCleanup,
   isCommandTaskOwnershipCurrent,
   pruneSettledCommandTasks,
   runSerializedTerminalOperation,
 } from "../src/components/TerminalPanel";
+import type { CommandTaskInfo } from "../src/types/terminalBridge";
 
 describe("runSerializedTerminalOperation", () => {
   it("orders a newer terminal claim after an in-flight interrupt write", async () => {
@@ -134,12 +136,12 @@ describe("pruneSettledCommandTasks", () => {
 });
 
 describe("isCommandTaskOwnershipCurrent", () => {
-  const task = {
+  const task: CommandTaskInfo = {
     taskId: "task-1",
     command: "sleep 10",
     commandMarkerId: 1,
     terminalId: "terminal-1",
-    status: "running" as const,
+    status: "running",
     startedAt: 1,
     updatedAt: 1,
     inputGeneration: 3,
@@ -177,6 +179,94 @@ describe("isCommandTaskOwnershipCurrent", () => {
           writeQueues: new Map([["terminal-1", pendingWrite]]),
         }),
       ).toBe(false);
+    });
+
+    describe("flushDeferredTerminalCleanup", () => {
+      it("does not detach an active write queue before cleaning after it settles", () => {
+        const queueTail = Promise.resolve();
+        const writeQueues = new Map([["terminal-1", queueTail]]);
+        const outputChunks = [
+          {
+            id: 1,
+            text: "output",
+            timestamp: 1,
+            source: "terminal" as const,
+            terminalId: "terminal-1",
+          },
+        ];
+        const state = {
+          tasks: new Map(),
+          activeTaskIds: new Map<string, string>(),
+          inputGenerations: new Map([["terminal-1", 1]]),
+          writeQueues,
+          outputChunks,
+          outputChunkCounts: new Map([["terminal-1", 1]]),
+          pendingCleanupIds: new Set(["terminal-1"]),
+        };
+
+        expect(flushDeferredTerminalCleanup("terminal-1", state)).toBe(false);
+        expect(writeQueues.get("terminal-1")).toBe(queueTail);
+
+        writeQueues.delete("terminal-1");
+
+        expect(flushDeferredTerminalCleanup("terminal-1", state)).toBe(true);
+        expect(outputChunks).toEqual([]);
+        expect(state.inputGenerations.has("terminal-1")).toBe(false);
+      });
+
+      it("retains state while active, then removes global terminal state after settlement", () => {
+        const task = {
+          taskId: "task-1",
+          command: "sleep 10",
+          commandMarkerId: 1,
+          terminalId: "terminal-1",
+          status: "running" as const,
+          startedAt: 1,
+          updatedAt: 1,
+          inputGeneration: 2,
+        };
+        const tasks = new Map<string, CommandTaskInfo>([["task-1", task]]);
+        const activeTaskIds = new Map([["terminal-1", "task-1"]]);
+        const inputGenerations = new Map([["terminal-1", 2]]);
+        const writeQueues = new Map<string, Promise<void>>();
+        const outputChunks = [
+          {
+            id: 1,
+            text: "output",
+            timestamp: 1,
+            source: "terminal" as const,
+            terminalId: "terminal-1",
+          },
+        ];
+        const outputChunkCounts = new Map([["terminal-1", 1]]);
+        const pendingCleanupIds = new Set(["terminal-1"]);
+        const state = {
+          tasks,
+          activeTaskIds,
+          inputGenerations,
+          writeQueues,
+          outputChunks,
+          outputChunkCounts,
+          pendingCleanupIds,
+        };
+
+        expect(flushDeferredTerminalCleanup("terminal-1", state)).toBe(false);
+
+        tasks.set("task-1", {
+          ...task,
+          status: "completed",
+          updatedAt: 2,
+          finishedAt: 2,
+        });
+
+        expect(flushDeferredTerminalCleanup("terminal-1", state)).toBe(true);
+        expect(tasks.size).toBe(0);
+        expect(activeTaskIds.has("terminal-1")).toBe(false);
+        expect(inputGenerations.has("terminal-1")).toBe(false);
+        expect(outputChunks).toEqual([]);
+        expect(outputChunkCounts.has("terminal-1")).toBe(false);
+        expect(pendingCleanupIds.has("terminal-1")).toBe(false);
+      });
     });
 
     it("allows cleanup after the queue and tracked task have settled", () => {

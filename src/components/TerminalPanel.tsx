@@ -180,6 +180,8 @@ const globalTerminalWriteQueues = new Map<string, Promise<void>>();
 const globalTerminalOutputChunks: TerminalOutputChunk[] = [];
 const globalTerminalOutputChunkCounts = new Map<string, number>();
 const globalNextTerminalOutputChunkIdRef = { current: 1 };
+const globalPendingTerminalCleanupIds = new Set<string>();
+const observedTerminalCleanupTails = new WeakSet<Promise<void>>();
 
 export const pruneSettledCommandTasks = (
   tasks: Map<string, TerminalCommandTask>,
@@ -240,6 +242,83 @@ export const canDiscardTerminalOwnership = ({
     activeTask.status === "completed" ||
     activeTask.status === "failed"
   );
+};
+
+type TerminalGlobalCleanupState = {
+  tasks: Map<string, TerminalCommandTask>;
+  activeTaskIds: Map<string, string>;
+  inputGenerations: Map<string, number>;
+  writeQueues: Map<string, Promise<void>>;
+  outputChunks: TerminalOutputChunk[];
+  outputChunkCounts: Map<string, number>;
+  pendingCleanupIds: Set<string>;
+};
+
+export const flushDeferredTerminalCleanup = (
+  terminalId: string,
+  state: TerminalGlobalCleanupState,
+): boolean => {
+  if (
+    !state.pendingCleanupIds.has(terminalId) ||
+    !canDiscardTerminalOwnership({
+      terminalId,
+      tasks: state.tasks,
+      activeTaskIds: state.activeTaskIds,
+      writeQueues: state.writeQueues,
+    })
+  ) {
+    return false;
+  }
+
+  const retainedChunks = state.outputChunks.filter(
+    (chunk) => chunk.terminalId !== terminalId,
+  );
+  state.outputChunks.splice(0, state.outputChunks.length, ...retainedChunks);
+  state.outputChunkCounts.delete(terminalId);
+  state.activeTaskIds.delete(terminalId);
+  state.inputGenerations.delete(terminalId);
+  for (const [taskId, task] of state.tasks) {
+    if (task.terminalId === terminalId) {
+      state.tasks.delete(taskId);
+    }
+  }
+  state.pendingCleanupIds.delete(terminalId);
+  return true;
+};
+
+const globalTerminalCleanupState: TerminalGlobalCleanupState = {
+  tasks: globalTerminalCommandTasks,
+  activeTaskIds: globalTerminalActiveTaskIds,
+  inputGenerations: globalTerminalInputGenerations,
+  writeQueues: globalTerminalWriteQueues,
+  outputChunks: globalTerminalOutputChunks,
+  outputChunkCounts: globalTerminalOutputChunkCounts,
+  pendingCleanupIds: globalPendingTerminalCleanupIds,
+};
+
+const flushGlobalTerminalCleanup = (terminalId: string): boolean => {
+  const cleaned = flushDeferredTerminalCleanup(
+    terminalId,
+    globalTerminalCleanupState,
+  );
+  if (cleaned) {
+    return true;
+  }
+
+  const queueTail = globalTerminalWriteQueues.get(terminalId);
+  if (queueTail && !observedTerminalCleanupTails.has(queueTail)) {
+    observedTerminalCleanupTails.add(queueTail);
+    void queueTail.finally(() => {
+      observedTerminalCleanupTails.delete(queueTail);
+      flushGlobalTerminalCleanup(terminalId);
+    });
+  }
+  return false;
+};
+
+const requestGlobalTerminalCleanup = (terminalId: string): boolean => {
+  globalPendingTerminalCleanupIds.add(terminalId);
+  return flushGlobalTerminalCleanup(terminalId);
 };
 
 type TerminalTab = {
@@ -979,6 +1058,9 @@ const TerminalPanel = forwardRef(
 
       terminalCommandTasksRef.current.set(taskId, next);
       cleanupTrackedTasks();
+      if (next.terminalId && globalPendingTerminalCleanupIds.has(next.terminalId)) {
+        flushGlobalTerminalCleanup(next.terminalId);
+      }
       return next;
     },
     [cleanupTrackedTasks],
@@ -989,31 +1071,13 @@ const TerminalPanel = forwardRef(
       return;
     }
 
-    if (
-      !canDiscardTerminalOwnership({
-        terminalId,
-        tasks: terminalCommandTasksRef.current,
-        activeTaskIds: terminalActiveTaskIdByTerminalIdRef.current,
-        writeQueues: terminalWriteQueueByTerminalIdRef.current,
-      })
-    ) {
+    if (!requestGlobalTerminalCleanup(terminalId)) {
       return;
     }
 
-    const retainedChunks = terminalOutputChunksRef.current.filter(
-      (chunk) => chunk.terminalId !== terminalId,
-    );
-    terminalOutputChunksRef.current.splice(
-      0,
-      terminalOutputChunksRef.current.length,
-      ...retainedChunks,
-    );
-    terminalOutputChunkCountsRef.current.delete(terminalId);
     lastExecutedCommandByTerminalIdRef.current.delete(terminalId);
     terminalCwdByTerminalIdRef.current.delete(terminalId);
     terminalCwdSignalBufferByTerminalIdRef.current.delete(terminalId);
-    terminalActiveTaskIdByTerminalIdRef.current.delete(terminalId);
-    terminalInputGenerationByTerminalIdRef.current.delete(terminalId);
   }, []);
 
   const appendTerminalOutputChunk = useCallback((
