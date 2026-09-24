@@ -1,7 +1,7 @@
 import React, { Component } from "react";
 import { withRouter } from "../library/utilities";
 import "../styles/Landing.css";
-import FaqSection from "../components/FaqSection";
+import FaqSection from "../components/faq";
 import { EditorPreview, Integrations, MetricsBar, SiteFooter, Testimonials } from "../components/Section";
 import { isTauri } from "../library/tauri";
 import { AppleIcon, LinuxIcon, WindowsIcon } from "../components/icons/PlatfromIcons";
