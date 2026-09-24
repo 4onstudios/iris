@@ -46,6 +46,15 @@ const LOGIN_SUBCOMMAND_TOKENS = new Set([
   "sign-in",
   "authenticate",
 ]);
+// Tokens that can participate in a login pattern either directly (as a
+// subcommand) or as the first half of an adjacent pair (`auth login`,
+// `sso login`). Used below to avoid ever mistaking one of these for an
+// option's value.
+const LOGIN_RELEVANT_TOKENS = new Set([
+  ...LOGIN_SUBCOMMAND_TOKENS,
+  "auth",
+  "sso",
+]);
 const CHAINED_COMMAND_SEPARATOR_REGEX = /(?:&&|\|\||[;|])/;
 const ENV_ASSIGNMENT_TOKEN_REGEX = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const OPTION_TOKEN_REGEX = /^-/;
@@ -86,14 +95,21 @@ const commandSegmentLikelyRequiresInteractiveInput = (
     }
     if (OPTION_TOKEN_REGEX.test(rawToken)) {
       const nextToken = rawTokens[i + 1];
-      // `--flag=value` carries its value inline; `--flag value` doesn't, so
-      // skip the following token too (unless it's itself another option or
-      // a comment) rather than mistaking it for a subcommand.
+      const nextTokenLower = nextToken?.toLowerCase();
+      // `--flag=value` carries its value inline, so the next token is
+      // always a separate argument. For `--flag value` we can't know
+      // whether `--flag` is a boolean switch or takes a value (that's
+      // tool-specific), so only treat the next token as a consumed value
+      // when it *isn't* itself part of a login pattern - otherwise a
+      // boolean flag immediately before the subcommand (`docker --debug
+      // login`) would wrongly swallow `login` as if it were `--debug`'s
+      // value.
       const consumesNextAsValue =
         !rawToken.includes("=") &&
         typeof nextToken === "string" &&
         !nextToken.startsWith("#") &&
-        !OPTION_TOKEN_REGEX.test(nextToken);
+        !OPTION_TOKEN_REGEX.test(nextToken) &&
+        !LOGIN_RELEVANT_TOKENS.has(nextTokenLower as string);
       i += consumesNextAsValue ? 2 : 1;
       continue;
     }

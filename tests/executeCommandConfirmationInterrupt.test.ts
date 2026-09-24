@@ -604,6 +604,9 @@ describe("commandLikelyRequiresInteractiveInput", () => {
     "aws --profile=work sso login",
     "aws --profile work --region us-east-1 sso login",
     "gh --hostname github.com auth login",
+    "docker --debug login",
+    "gcloud --verbosity=debug auth login",
+    "aws --profile work --debug sso login",
   ])("detects %s as an interactive login command", (command) => {
     expect(commandLikelyRequiresInteractiveInput(command)).toBe(true);
   });
