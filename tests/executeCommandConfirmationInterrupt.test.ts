@@ -14,9 +14,9 @@ jest.mock("../src/library/tauri", () => ({
 }));
 
 import {
-  commandLikelyRequiresInteractiveInput,
   executeCommandConfirmation,
   forwardAbortSignal,
+  outputLikelyIndicatesInteractiveLoginPrompt,
 } from "../src/containers/chat/useChatConversationController";
 
 describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
@@ -441,7 +441,7 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
     expect(interruptCommand).not.toHaveBeenCalled();
   });
 
-  it("keeps listening to a login-style command through repeated timeouts instead of interrupting it", async () => {
+  it("keeps listening to a command showing an interactive login prompt through repeated timeouts instead of interrupting it", async () => {
     const executeInTerminal = jest.fn(async () => ({
       success: true,
       commandMarkerId: 20,
@@ -498,7 +498,7 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
     });
   });
 
-  it("stops listening to a login-style command and interrupts it once the user cancels", async () => {
+  it("stops listening to a command showing an interactive login prompt and interrupts it once the user cancels", async () => {
     const executeInTerminal = jest.fn(async () => ({
       success: true,
       commandMarkerId: 22,
@@ -514,7 +514,7 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
       if (waitCallCount === 1) {
         return Promise.resolve({
           success: true,
-          output: "Logging in...",
+          output: "Opening browser to finish sign in...",
           chunkCount: 1,
           completed: false,
           timedOut: true,
@@ -586,44 +586,84 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
       "did not finish after interruption",
     );
   });
+
+  it("does not retry a stalled command whose output never looks like an interactive login prompt, even if its arguments mention login", async () => {
+    const executeInTerminal = jest.fn(async () => ({
+      success: true,
+      commandMarkerId: 23,
+      taskId: "task-grep-login",
+    }));
+    const interruptCommand = jest.fn(async () => ({ success: true }));
+    const waitForCommandOutput = jest
+      .fn()
+      .mockResolvedValueOnce({
+        success: true,
+        output: "",
+        chunkCount: 0,
+        completed: false,
+        timedOut: true,
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        output: "",
+        chunkCount: 0,
+        completed: false,
+        timedOut: true,
+      });
+    const terminalRef = {
+      current: {
+        isTerminalReady: () => true,
+        executeInTerminal,
+        waitForCommandOutput,
+        interruptCommand,
+        getOutput: jest.fn(() => ({ output: "", chunkCount: 0 })),
+      },
+    };
+
+    await expect(
+      executeCommandConfirmation({
+        confirmation: { command: "grep login /dev/zero", toolArgs: {} },
+        terminalRef,
+        abortSignal: new AbortController().signal,
+      }),
+    ).rejects.toThrow("did not finish after interruption");
+
+    // Only the initial wait plus the bounded post-interrupt grace wait -
+    // the retry loop never engages because nothing in the (empty) output
+    // ever looked like an interactive login prompt.
+    expect(waitForCommandOutput).toHaveBeenCalledTimes(2);
+    expect(interruptCommand).toHaveBeenCalledWith("task-grep-login");
+  });
 });
 
-describe("commandLikelyRequiresInteractiveInput", () => {
+describe("outputLikelyIndicatesInteractiveLoginPrompt", () => {
   it.each([
-    "heroku login",
-    "gh auth login",
-    "az login",
-    "npm login",
-    "docker login",
-    "gcloud auth login",
-    "aws sso login",
-    "sudo heroku login",
-    "FOO=bar gh auth login",
-    "heroku login && echo done",
-    "aws --profile work sso login",
-    "aws --profile=work sso login",
-    "aws --profile work --region us-east-1 sso login",
-    "gh --hostname github.com auth login",
-    "docker --debug login",
-    "gcloud --verbosity=debug auth login",
-    "aws --profile work --debug sso login",
-  ])("detects %s as an interactive login command", (command) => {
-    expect(commandLikelyRequiresInteractiveInput(command)).toBe(true);
+    "Please visit the following URL to authenticate:\nhttps://example.com/device",
+    "! First copy your one-time code: ABCD-1234\nPress Enter to open github.com in your browser...",
+    "To sign in, use a web browser to open the page https://microsoft.com/devicelogin and enter the code ABC-123 to authenticate.",
+    "Attempting to automatically open the SSO authorization page in your default browser.\nThen enter the code:\n\nABCD-1234",
+    "Go to the following link in your browser:\n\n    https://accounts.google.com/o/oauth2/auth\n\nEnter authorization code:",
+    "Waiting for you to authorize this device...",
+    "Opening browser to https://example.com/login",
+    "Please sign in with your browser to continue.",
+  ])("treats %s as an interactive login prompt", (output) => {
+    expect(outputLikelyIndicatesInteractiveLoginPrompt(output)).toBe(true);
   });
 
   it.each([
-    "curl https://host/auth",
-    "sleep 100 # login",
-    "docker auth",
-    "echo signing-in soon",
-    "ls -la",
-    "npm run build",
-    undefined,
+    // Real commands that merely happen to have "login"/"auth" appear as a
+    // plain argument, URL, or comment - none of these ever print a real
+    // login-flow prompt, so the timeout must still apply normally.
     "",
-  ])(
-    "does not treat %s as an interactive login command",
-    (command) => {
-      expect(commandLikelyRequiresInteractiveInput(command)).toBe(false);
-    },
-  );
+    undefined,
+    "Binary file /dev/zero matches",
+    "total 0\ndrwxr-xr-x  2 user  staff   64 Jan  1 00:00 login",
+    "curl: (7) Failed to connect to host/auth port 443",
+    "Compiling... done.\nBuild succeeded.",
+    "npm run build\n> tsc && webpack",
+    "Logging in...",
+  ])("does not treat %s as an interactive login prompt", (output) => {
+    expect(outputLikelyIndicatesInteractiveLoginPrompt(output)).toBe(false);
+  });
 });
+

@@ -30,122 +30,48 @@ const MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH = 180_000;
 // Commands like `heroku login`, `gh auth login`, or `az login` legitimately
 // block waiting on an out-of-band step (finishing an OAuth flow in a
 // browser, entering a device code, etc.) that can easily take far longer
-// than DEFAULT_TERMINAL_OUTPUT_WAIT_MS. Without this check, the ordinary
+// than DEFAULT_TERMINAL_OUTPUT_WAIT_MS. Without a check, the ordinary
 // "wait timed out -> interrupt the process" handling below would send
 // Ctrl+C to a login that's still in progress and report it back to chat as
 // failed, when really the user just hadn't finished signing in yet.
 //
-// This only matches actual login/auth subcommands - not any occurrence of
-// those words in the raw command text - so things like
-// `curl https://host/auth` (a URL, not a subcommand) or `sleep 100 # login`
-// (a trailing comment) aren't mistaken for an interactive login and don't
-// disable the ordinary timeout.
-const LOGIN_SUBCOMMAND_TOKENS = new Set([
-  "login",
-  "signin",
-  "sign-in",
-  "authenticate",
-]);
-// Tokens that can participate in a login pattern either directly (as a
-// subcommand) or as the first half of an adjacent pair (`auth login`,
-// `sso login`). Used below to avoid ever mistaking one of these for an
-// option's value.
-const LOGIN_RELEVANT_TOKENS = new Set([
-  ...LOGIN_SUBCOMMAND_TOKENS,
-  "auth",
-  "sso",
-]);
-const CHAINED_COMMAND_SEPARATOR_REGEX = /(?:&&|\|\||[;|])/;
-const ENV_ASSIGNMENT_TOKEN_REGEX = /^[A-Za-z_][A-Za-z0-9_]*=/;
-const OPTION_TOKEN_REGEX = /^-/;
-const MAX_INTERACTIVE_COMMAND_TOKENS_TO_INSPECT = 4;
+// Rather than guessing this from the command's name/arguments (which
+// requires either a fragile text match or a maintained allowlist of
+// "login-capable" executables that's always one new CLI tool behind), this
+// looks at what the command has *actually printed* by the time its wait
+// times out. Device-code/OAuth login flows across virtually every major
+// CLI (gh, az, aws sso, gcloud, heroku, npm, docker, ...) surface a small,
+// consistent set of prompts - a code to enter, a URL/browser to open, or an
+// explicit "waiting for you to..." message - regardless of which
+// executable is being run. Matching on that output is both more general
+// (works for any tool, present or future, without a maintained list) and
+// safer (an unrelated stalled command like `grep login /dev/zero` or
+// `sleep 100 # login` never produces this kind of output, so it isn't
+// mistaken for an interactive login).
+const INTERACTIVE_LOGIN_PROMPT_PATTERNS: RegExp[] = [
+  /\bdevice[\s-]?code\b/i,
+  /\bone-time code\b/i,
+  /\bverification code\b/i,
+  /\bauthorization code\b/i,
+  /enter (?:the )?(?:following )?code\b/i,
+  /waiting for (?:you|the)?[^\n]{0,20}\b(?:authoriz|authenticat|sign[\s-]?in|log[\s-]?in|browser)/i,
+  /press (?:enter|any key)[^\n]{0,20}\b(?:open|continue|log ?in|sign ?in)/i,
+  /open(?:ing)? (?:your |the )?(?:default )?browser/i,
+  /(?:visit|open|go to)[^\n]{0,30}\b(?:following (?:url|link|page)|this (?:url|link|page))/i,
+  /sign[\s-]?in (?:to|with) your (?:account|browser)/i,
+  /log[\s-]?in (?:to|with) your (?:account|browser)/i,
+  /authoriz(?:e|ation)[^\n]{0,20}\b(?:this|the)\b[^\n]{0,20}\b(?:device|application|request)/i,
+];
 
-const commandSegmentLikelyRequiresInteractiveInput = (
-  segment: string,
+export const outputLikelyIndicatesInteractiveLoginPrompt = (
+  output: string | undefined,
 ): boolean => {
-  const rawTokens = segment.trim().split(/\s+/).filter(Boolean);
-
-  // Skip inline env var assignments (FOO=bar cmd) and a leading `sudo` so
-  // the executable name is the first token we inspect.
-  let start = 0;
-  while (
-    start < rawTokens.length &&
-    (rawTokens[start] === "sudo" ||
-      ENV_ASSIGNMENT_TOKEN_REGEX.test(rawTokens[start]))
-  ) {
-    start += 1;
-  }
-
-  // Only inspect the executable and its first couple of non-option
-  // arguments/subcommands, stopping at a shell comment (`#`) - matching
-  // deep into a long argument list or a trailing comment is how
-  // `sleep 100 # login` produced a false positive. Global options (and the
-  // value that follows them, e.g. `--profile work`) are skipped entirely
-  // rather than counted against this budget, so option-heavy invocations
-  // like `aws --profile work sso login` still reach the login subcommand.
-  const tokens: string[] = [];
-  let i = start;
-  while (
-    i < rawTokens.length &&
-    tokens.length < MAX_INTERACTIVE_COMMAND_TOKENS_TO_INSPECT
-  ) {
-    const rawToken = rawTokens[i];
-    if (rawToken.startsWith("#")) {
-      break;
-    }
-    if (OPTION_TOKEN_REGEX.test(rawToken)) {
-      const nextToken = rawTokens[i + 1];
-      const nextTokenLower = nextToken?.toLowerCase();
-      // `--flag=value` carries its value inline, so the next token is
-      // always a separate argument. For `--flag value` we can't know
-      // whether `--flag` is a boolean switch or takes a value (that's
-      // tool-specific), so only treat the next token as a consumed value
-      // when it *isn't* itself part of a login pattern - otherwise a
-      // boolean flag immediately before the subcommand (`docker --debug
-      // login`) would wrongly swallow `login` as if it were `--debug`'s
-      // value.
-      const consumesNextAsValue =
-        !rawToken.includes("=") &&
-        typeof nextToken === "string" &&
-        !nextToken.startsWith("#") &&
-        !OPTION_TOKEN_REGEX.test(nextToken) &&
-        !LOGIN_RELEVANT_TOKENS.has(nextTokenLower as string);
-      i += consumesNextAsValue ? 2 : 1;
-      continue;
-    }
-    tokens.push(rawToken.toLowerCase());
-    i += 1;
-  }
-
-  for (let i = 0; i < tokens.length; i += 1) {
-    const token = tokens[i];
-    if (LOGIN_SUBCOMMAND_TOKENS.has(token)) {
-      return true;
-    }
-    // `gcloud auth login`, `doctl auth login`, etc: "auth" is only a login
-    // subcommand when immediately followed by "login"/"signin" - bare
-    // "auth" (e.g. `docker auth`) is too generic to assume interactively.
-    if (token === "auth" && LOGIN_SUBCOMMAND_TOKENS.has(tokens[i + 1] || "")) {
-      return true;
-    }
-    // `aws sso login`
-    if (token === "sso" && tokens[i + 1] === "login") {
-      return true;
-    }
-  }
-
-  return false;
-};
-
-export const commandLikelyRequiresInteractiveInput = (
-  command: string | undefined,
-): boolean => {
-  if (typeof command !== "string" || !command.trim()) {
+  if (typeof output !== "string" || !output.trim()) {
     return false;
   }
-  return command
-    .split(CHAINED_COMMAND_SEPARATOR_REGEX)
-    .some(commandSegmentLikelyRequiresInteractiveInput);
+  return INTERACTIVE_LOGIN_PROMPT_PATTERNS.some((pattern) =>
+    pattern.test(output),
+  );
 };
 
 export const forwardAbortSignal = (
@@ -610,17 +536,14 @@ export const executeCommandConfirmation = async ({
         typeof confirmation?.toolArgs?.timeout === "number"
           ? Number(confirmation.toolArgs.timeout)
           : NaN;
-      const requiresInteractiveInput = commandLikelyRequiresInteractiveInput(
-        confirmation?.command,
-      );
-      // Note: interactive commands intentionally keep the ordinary
-      // (bounded) polling interval below rather than widening it to
-      // MAX_TERMINAL_OUTPUT_WAIT_MS. The retry loop already gives login
-      // commands unlimited effective wait time by re-issuing this wait on
-      // every timeout; widening the interval itself would instead make a
-      // single wait uninterruptible for up to 10 minutes, since
-      // waitForCommandOutput can't be aborted mid-flight - only observed
-      // once it returns - which would badly delay user cancellation.
+      // Note: this intentionally keeps the ordinary (bounded) polling
+      // interval below rather than widening it to MAX_TERMINAL_OUTPUT_WAIT_MS.
+      // The retry loop already gives a detected login prompt unlimited
+      // effective wait time by re-issuing this wait on every timeout;
+      // widening the interval itself would instead make a single wait
+      // uninterruptible for up to 10 minutes, since waitForCommandOutput
+      // can't be aborted mid-flight - only observed once it returns -
+      // which would badly delay user cancellation.
       const waitTimeoutMs = Number.isFinite(toolTimeoutMsRaw)
         ? Math.max(DEFAULT_TERMINAL_OUTPUT_WAIT_MS, Math.min(toolTimeoutMsRaw + 2000, MAX_TERMINAL_OUTPUT_WAIT_MS))
         : DEFAULT_TERMINAL_OUTPUT_WAIT_MS;
@@ -649,21 +572,21 @@ export const executeCommandConfirmation = async ({
             );
           }
 
-          // Commands like `heroku login`/`gh auth login` legitimately wait on
-          // the user finishing an out-of-band step (a browser OAuth flow, a
-          // device code, etc.) with no fixed upper bound. Rather than giving
-          // up and interrupting the process once a single wait cycle times
-          // out, keep re-issuing the wait — i.e. keep listening to the
-          // command — for as long as it's still just timing out (not
-          // actually done) and nobody has asked to cancel it. The user
-          // explicitly killing the task (abortRequested, set by the abort
-          // listener above, which also sends Ctrl+C) is the only thing that
-          // breaks this loop early.
+          // Commands blocked on an out-of-band step (finishing a browser
+          // OAuth flow, entering a device code, etc.) have no fixed upper
+          // bound. Rather than giving up and interrupting the process once
+          // a single wait cycle times out, keep re-issuing the wait - i.e.
+          // keep listening to the command - for as long as its own output
+          // actually looks like it's showing the user such a prompt, it's
+          // still just timing out (not actually done), and nobody has asked
+          // to cancel it. The user explicitly killing the task
+          // (abortRequested, set by the abort listener above, which also
+          // sends Ctrl+C) is the only thing that breaks this loop early.
           while (
-            requiresInteractiveInput &&
             !abortRequested &&
             polledOutput?.timedOut === true &&
-            polledOutput?.completed !== true
+            polledOutput?.completed !== true &&
+            outputLikelyIndicatesInteractiveLoginPrompt(polledOutput?.output)
           ) {
             throwIfAborted(abortSignal);
             polledOutput = await waitForCommandOutput({
