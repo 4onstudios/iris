@@ -17,6 +17,10 @@
     word-break: break-word;
     box-sizing: border-box;
     min-width: 0;
+    /* #messages is a column flexbox; without this, flex's default shrink
+       behavior collapses bubbles with overflow:hidden (see :not(.aiResponse)
+       below) down to their padding once the list overflows its viewport. */
+    flex-shrink: 0;
 }
 
 .messageContainer {
