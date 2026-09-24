@@ -48,6 +48,7 @@ const LOGIN_SUBCOMMAND_TOKENS = new Set([
 ]);
 const CHAINED_COMMAND_SEPARATOR_REGEX = /(?:&&|\|\||[;|])/;
 const ENV_ASSIGNMENT_TOKEN_REGEX = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const OPTION_TOKEN_REGEX = /^-/;
 const MAX_INTERACTIVE_COMMAND_TOKENS_TO_INSPECT = 4;
 
 const commandSegmentLikelyRequiresInteractiveInput = (
@@ -66,21 +67,38 @@ const commandSegmentLikelyRequiresInteractiveInput = (
     start += 1;
   }
 
-  // Only inspect the executable and its first couple of
+  // Only inspect the executable and its first couple of non-option
   // arguments/subcommands, stopping at a shell comment (`#`) - matching
   // deep into a long argument list or a trailing comment is how
-  // `sleep 100 # login` produced a false positive.
+  // `sleep 100 # login` produced a false positive. Global options (and the
+  // value that follows them, e.g. `--profile work`) are skipped entirely
+  // rather than counted against this budget, so option-heavy invocations
+  // like `aws --profile work sso login` still reach the login subcommand.
   const tokens: string[] = [];
-  for (
-    let i = start;
+  let i = start;
+  while (
     i < rawTokens.length &&
-    tokens.length < MAX_INTERACTIVE_COMMAND_TOKENS_TO_INSPECT;
-    i += 1
+    tokens.length < MAX_INTERACTIVE_COMMAND_TOKENS_TO_INSPECT
   ) {
-    if (rawTokens[i].startsWith("#")) {
+    const rawToken = rawTokens[i];
+    if (rawToken.startsWith("#")) {
       break;
     }
-    tokens.push(rawTokens[i].toLowerCase());
+    if (OPTION_TOKEN_REGEX.test(rawToken)) {
+      const nextToken = rawTokens[i + 1];
+      // `--flag=value` carries its value inline; `--flag value` doesn't, so
+      // skip the following token too (unless it's itself another option or
+      // a comment) rather than mistaking it for a subcommand.
+      const consumesNextAsValue =
+        !rawToken.includes("=") &&
+        typeof nextToken === "string" &&
+        !nextToken.startsWith("#") &&
+        !OPTION_TOKEN_REGEX.test(nextToken);
+      i += consumesNextAsValue ? 2 : 1;
+      continue;
+    }
+    tokens.push(rawToken.toLowerCase());
+    i += 1;
   }
 
   for (let i = 0; i < tokens.length; i += 1) {

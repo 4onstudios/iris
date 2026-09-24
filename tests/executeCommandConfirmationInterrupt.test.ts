@@ -600,6 +600,10 @@ describe("commandLikelyRequiresInteractiveInput", () => {
     "sudo heroku login",
     "FOO=bar gh auth login",
     "heroku login && echo done",
+    "aws --profile work sso login",
+    "aws --profile=work sso login",
+    "aws --profile work --region us-east-1 sso login",
+    "gh --hostname github.com auth login",
   ])("detects %s as an interactive login command", (command) => {
     expect(commandLikelyRequiresInteractiveInput(command)).toBe(true);
   });
