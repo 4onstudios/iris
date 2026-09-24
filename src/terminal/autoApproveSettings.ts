@@ -1,4 +1,4 @@
-import { escapeRegExp } from "./regexEscape";
+import { escapeRegExp } from "../library/regexEscape";
 
 export type TerminalAutoApproveRuleValue =
   | boolean

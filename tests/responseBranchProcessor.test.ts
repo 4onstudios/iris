@@ -57,6 +57,7 @@ describe("responseBranchProcessor", () => {
       response: "Need your choice",
       waitingForUserInput: true,
       isMaxStepsPrompt: true,
+      suspendedTools: [{ name: "askUser", suspendPayload: {} }],
     });
     expect(conversationHistory).toEqual([
       {

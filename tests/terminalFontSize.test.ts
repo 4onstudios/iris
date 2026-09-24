@@ -6,9 +6,9 @@ jest.mock("xterm", () => ({
   Terminal: jest.fn(),
 }));
 
-jest.mock("../src/styles/Xterm.css", () => ({}), { virtual: true });
-jest.mock("../src/styles/TerminalPanel.css", () => ({}), { virtual: true });
-jest.mock("../src/styles/TerminalSecurity.css", () => ({}), { virtual: true });
+jest.mock("../src/terminal/Xterm.css", () => ({}), { virtual: true });
+jest.mock("../src/terminal/TerminalPanel.css", () => ({}), { virtual: true });
+jest.mock("../src/terminal/TerminalSecurity.css", () => ({}), { virtual: true });
 
 jest.mock("xterm-addon-fit", () => ({
   FitAddon: jest.fn(),
@@ -69,13 +69,13 @@ import {
   parseCompletionSignalFromTerminalOutput,
   parseCwdSignalFromTerminalOutput,
   sanitizeTerminalOutputForDisplay,
-} from "../src/components/TerminalPanel";
+} from "../src/terminal/TerminalPanel";
 import {
   DEFAULT_TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS,
   loadTerminalAllowOutsideWorkspaceLinks,
   parseTerminalAllowOutsideWorkspaceLinks,
   TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS_STORAGE_KEY,
-} from "../src/library/terminalLinkSettings";
+} from "../src/terminal/linkSettings";
 
 describe("getTerminalFontSize", () => {
   it("uses CSS terminal base font-size variable", () => {

@@ -4,8 +4,8 @@ import {
   isCommandTaskOwnershipCurrent,
   pruneSettledCommandTasks,
   runSerializedTerminalOperation,
-} from "../src/components/TerminalPanel";
-import type { CommandTaskInfo } from "../src/types/terminalBridge";
+} from "../src/terminal/TerminalPanel";
+import type { CommandTaskInfo } from "../src/terminal/bridge";
 
 describe("runSerializedTerminalOperation", () => {
   it("orders a newer terminal claim after an in-flight interrupt write", async () => {

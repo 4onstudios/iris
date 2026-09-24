@@ -11,12 +11,15 @@ import { getStoredMcpServersForApi } from "../../library/mcpSettings";
 import { knowledgeGraph } from "../../library/knowledgeGraph";
 import { isTauri } from "../../library/tauri";
 import { getModelContextWindow } from "../../components/ModelSelector";
-import { buildTerminalContextAttachment, type TerminalContext } from "../../agent/chat/terminalContext";
+import {
+  buildTerminalContextAttachment,
+  type TerminalContext,
+} from "../../terminal/context";
 import { isAbsoluteWorkspacePath } from "../../components/fileExplorer";
 import {
   getStoredTerminalAutoApproveRules,
   saveTerminalAutoApproveRule,
-} from "../../library/terminalAutoApproveSettings";
+} from "../../terminal/autoApproveSettings";
 import { getStoredApiKeys } from "../../library/localRuntime";
 import { orchestrateAgentSseStream } from "./streamOrchestrator";
 import { accumulateContextFromToolResults } from "./contextAccumulator";

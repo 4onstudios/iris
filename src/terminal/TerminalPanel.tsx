@@ -22,11 +22,20 @@ import {
   loadTerminalAllowOutsideWorkspaceLinks,
   parseTerminalAllowOutsideWorkspaceLinks,
   TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS_SETTING_ID,
-} from "../library/terminalLinkSettings";
+} from "./linkSettings";
 import { uiZoomLevelToScale } from "../library/appZoom";
 import { ICON_SIZE } from "../library/iconSizes";
 import { eventBus, Events } from "../library/eventBus";
-import { Folder, Warning, Zap, Edit, Refresh, Close, Minimize, PlusCircle } from "./icons";
+import {
+  Folder,
+  Warning,
+  Zap,
+  Edit,
+  Refresh,
+  Close,
+  Minimize,
+  PlusCircle,
+} from "../components/icons";
 import type {
   CommandTaskInfo,
   CommandTaskStatus,
@@ -37,10 +46,10 @@ import type {
   TerminalContext,
   WaitForCommandOutputParams,
   WaitForCommandOutputResult,
-} from "../types/terminalBridge";
-import "../styles/Xterm.css";
-import "../styles/TerminalPanel.css";
-import "../styles/TerminalSecurity.css";
+} from "./bridge";
+import "./Xterm.css";
+import "./TerminalPanel.css";
+import "./TerminalSecurity.css";
 
 // Shared registries are namespaced by instance key to avoid cross-instance collisions.
 const globalTerminalSessions = new Map();

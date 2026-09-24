@@ -5,7 +5,6 @@ declare module "*.css" {
 }
 
 declare module "xterm/css/xterm.css" { }
-declare module "../styles/Xterm.css" { }
 declare module "diff";
 declare module "*.mdx" {
   import React from "react";

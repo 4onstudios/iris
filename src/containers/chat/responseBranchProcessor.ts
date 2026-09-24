@@ -104,6 +104,7 @@ export const buildSuspensionBranchResult = ({
     usage,
     waitingForUserInput: true,
     isMaxStepsPrompt: true,
+    suspendedTools,
     toolResults: allExecutedToolResults,
   };
 };

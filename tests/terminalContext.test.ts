@@ -1,9 +1,9 @@
-import { buildTerminalContextAttachment } from "../src/agent/chat/terminalContext";
+import { buildTerminalContextAttachment } from "../src/terminal/context";
 import {
   commandsMatchForTerminalCompletion,
   parseCommandLineSignalFromTerminalOutput,
   shouldAcceptTerminalCompletion,
-} from "../src/components/TerminalPanel";
+} from "../src/terminal/TerminalPanel";
 
 describe("buildTerminalContextAttachment", () => {
   it("includes the terminal working directory", () => {

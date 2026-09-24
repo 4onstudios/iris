@@ -1,15 +1,7 @@
-import type { AnyRecord } from "./types";
+import type { AnyRecord } from "../agent/chat/types";
+import type { TerminalContext } from "./types";
 
-export type TerminalContext = {
-  workingDirectory?: string;
-  lastCommand?: string;
-  lastCommandOutput?: string;
-  selectedText?: string;
-};
-
-export type TerminalContextProvider = {
-  getTerminalContext: () => TerminalContext;
-};
+export type { TerminalContext, TerminalContextProvider } from "./types";
 
 const MAX_CONTEXT_CHARS = 12000;
 

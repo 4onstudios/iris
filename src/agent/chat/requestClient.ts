@@ -11,7 +11,7 @@ import {
   isLocalModelId,
 } from "../../library/localRuntime";
 import { getStoredMcpServersForApi } from "../../library/mcpSettings";
-import { getStoredTerminalAutoApproveRules } from "../../library/terminalAutoApproveSettings";
+import { getStoredTerminalAutoApproveRules } from "../../terminal/autoApproveSettings";
 import { consumeAgentChatSse } from "../../containers/utils/chatSseStream";
 import type { SseResponseLike } from "../../containers/utils/chatSseStream";
 import type { AnyRecord } from "./types";
