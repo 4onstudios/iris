@@ -27,6 +27,21 @@ const POST_INTERRUPT_COMPLETION_WAIT_MS = 5000;
 const ATTACHMENT_PREVIEW_MAX_EDGE_PX = 240;
 const MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH = 180_000;
 
+// Commands like `heroku login`, `gh auth login`, or `az login` legitimately
+// block waiting on an out-of-band step (finishing an OAuth flow in a
+// browser, entering a device code, etc.) that can easily take far longer
+// than DEFAULT_TERMINAL_OUTPUT_WAIT_MS. Without this check, the ordinary
+// "wait timed out -> interrupt the process" handling below would send
+// Ctrl+C to a login that's still in progress and report it back to chat as
+// failed, when really the user just hadn't finished signing in yet.
+const INTERACTIVE_LOGIN_COMMAND_REGEX =
+  /\b(?:login|log-?in|sign-?in|auth(?:enticate)?)\b/i;
+
+export const commandLikelyRequiresInteractiveInput = (
+  command: string | undefined,
+): boolean =>
+  typeof command === "string" && INTERACTIVE_LOGIN_COMMAND_REGEX.test(command);
+
 export const forwardAbortSignal = (
   parentSignal: AbortSignal | undefined,
   childController: AbortController,
@@ -489,9 +504,14 @@ export const executeCommandConfirmation = async ({
         typeof confirmation?.toolArgs?.timeout === "number"
           ? Number(confirmation.toolArgs.timeout)
           : NaN;
+      const requiresInteractiveInput = commandLikelyRequiresInteractiveInput(
+        confirmation?.command,
+      );
       const waitTimeoutMs = Number.isFinite(toolTimeoutMsRaw)
         ? Math.max(DEFAULT_TERMINAL_OUTPUT_WAIT_MS, Math.min(toolTimeoutMsRaw + 2000, MAX_TERMINAL_OUTPUT_WAIT_MS))
-        : DEFAULT_TERMINAL_OUTPUT_WAIT_MS;
+        : requiresInteractiveInput
+          ? MAX_TERMINAL_OUTPUT_WAIT_MS
+          : DEFAULT_TERMINAL_OUTPUT_WAIT_MS;
 
       if (typeof commandMarkerId === "number") {
         if (typeof waitForCommandOutput === "function") {
@@ -515,6 +535,35 @@ export const executeCommandConfirmation = async ({
             throw new Error(
               `Terminal command ${taskId || "unknown"} lost terminal ownership`,
             );
+          }
+
+          // Commands like `heroku login`/`gh auth login` legitimately wait on
+          // the user finishing an out-of-band step (a browser OAuth flow, a
+          // device code, etc.) with no fixed upper bound. Rather than giving
+          // up and interrupting the process once a single wait cycle times
+          // out, keep re-issuing the wait — i.e. keep listening to the
+          // command — for as long as it's still just timing out (not
+          // actually done) and nobody has asked to cancel it. The user
+          // explicitly killing the task (abortRequested, set by the abort
+          // listener above, which also sends Ctrl+C) is the only thing that
+          // breaks this loop early.
+          while (
+            requiresInteractiveInput &&
+            !abortRequested &&
+            polledOutput?.timedOut === true &&
+            polledOutput?.completed !== true
+          ) {
+            throwIfAborted(abortSignal);
+            polledOutput = await waitForCommandOutput({
+              sinceChunkId: commandMarkerId,
+              taskId,
+              timeoutMs: waitTimeoutMs,
+            });
+            if (polledOutput?.superseded === true) {
+              throw new Error(
+                `Terminal command ${taskId || "unknown"} lost terminal ownership`,
+              );
+            }
           }
 
           if (polledOutput?.timedOut === true && polledOutput?.completed !== true) {

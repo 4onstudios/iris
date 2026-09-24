@@ -439,4 +439,150 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
 
     expect(interruptCommand).not.toHaveBeenCalled();
   });
+
+  it("keeps listening to a login-style command through repeated timeouts instead of interrupting it", async () => {
+    const executeInTerminal = jest.fn(async () => ({
+      success: true,
+      commandMarkerId: 20,
+      taskId: "task-login",
+    }));
+    const interruptCommand = jest.fn(async () => ({ success: true }));
+    const waitForCommandOutput = jest
+      .fn()
+      .mockResolvedValueOnce({
+        success: true,
+        output: "Logging in... open the browser to finish",
+        chunkCount: 1,
+        completed: false,
+        timedOut: true,
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        output: "Logging in... waiting for browser",
+        chunkCount: 1,
+        completed: false,
+        timedOut: true,
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        output: "Logged in as user@example.com",
+        chunkCount: 2,
+        completed: true,
+        timedOut: false,
+      });
+    const terminalRef = {
+      current: {
+        isTerminalReady: () => true,
+        executeInTerminal,
+        waitForCommandOutput,
+        interruptCommand,
+        getOutput: jest.fn(() => ({ output: "", chunkCount: 0 })),
+      },
+    };
+
+    const result = await executeCommandConfirmation({
+      confirmation: { command: "heroku login", toolArgs: {} },
+      terminalRef,
+      abortSignal: new AbortController().signal,
+    });
+
+    // Two timeouts were re-listened to (not treated as failure/interrupted)
+    // before the third call reported completion.
+    expect(waitForCommandOutput).toHaveBeenCalledTimes(3);
+    expect(interruptCommand).not.toHaveBeenCalled();
+    expect(result.result).toMatchObject({
+      taskId: "task-login",
+      completed: true,
+      timedOut: false,
+    });
+  });
+
+  it("stops listening to a login-style command and interrupts it once the user cancels", async () => {
+    const executeInTerminal = jest.fn(async () => ({
+      success: true,
+      commandMarkerId: 22,
+      taskId: "task-login-cancelled",
+    }));
+    const interruptCommand = jest.fn(async () => ({ success: true }));
+
+    let waitCallCount = 0;
+    let resolveSecondWait: ((value: unknown) => void) | undefined;
+    const abortController = new AbortController();
+    const waitForCommandOutput = jest.fn(() => {
+      waitCallCount += 1;
+      if (waitCallCount === 1) {
+        return Promise.resolve({
+          success: true,
+          output: "Logging in...",
+          chunkCount: 1,
+          completed: false,
+          timedOut: true,
+        });
+      }
+      if (waitCallCount === 2) {
+        // Represents the loop re-listening; only resolves once the
+        // abort/interrupt has been observed below, breaking the loop.
+        return new Promise((resolve) => {
+          resolveSecondWait = resolve;
+        });
+      }
+      // The post-interrupt grace wait (triggered once the loop exits after
+      // cancellation) never sees completion either, so the command is
+      // reported as failed rather than left hanging forever.
+      return Promise.resolve({
+        success: true,
+        output: "",
+        chunkCount: 0,
+        completed: false,
+        timedOut: true,
+      });
+    });
+
+    const terminalRef = {
+      current: {
+        isTerminalReady: () => true,
+        executeInTerminal,
+        waitForCommandOutput,
+        interruptCommand,
+        getOutput: jest.fn(() => ({ output: "", chunkCount: 0 })),
+      },
+    };
+
+    const resultPromise = executeCommandConfirmation({
+      confirmation: { command: "gh auth login", toolArgs: {} },
+      terminalRef,
+      abortSignal: abortController.signal,
+    });
+    resultPromise.catch(() => undefined);
+
+    // Let the first wait cycle (timeout, no completion) resolve and the loop
+    // re-enter waitForCommandOutput a second time.
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(waitForCommandOutput).toHaveBeenCalledTimes(2);
+    expect(interruptCommand).not.toHaveBeenCalled();
+
+    abortController.abort();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // The explicit cancel is the only thing allowed to interrupt a
+    // login-style command.
+    expect(interruptCommand).toHaveBeenCalledWith("task-login-cancelled");
+
+    resolveSecondWait?.({
+      success: true,
+      output: "",
+      chunkCount: 0,
+      completed: false,
+      timedOut: true,
+    });
+
+    await expect(resultPromise).rejects.toThrow(
+      "did not finish after interruption",
+    );
+  });
 });
