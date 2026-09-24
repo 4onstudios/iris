@@ -613,6 +613,25 @@ export const parseCommandLineSignalFromTerminalOutput = ({
   return { commandLineSignalBuffer: nextBuffer };
 };
 
+export const commandsMatchForTerminalCompletion = (
+  expectedCommand: string,
+  observedCommand: string,
+): boolean =>
+  expectedCommand.trim().replace(/\r\n?/g, "\n") ===
+  observedCommand.trim().replace(/\r\n?/g, "\n");
+
+export const shouldAcceptTerminalCompletion = ({
+  completionObserved,
+  requireMatchingCommand,
+  matchingCommandObserved,
+}: {
+  completionObserved: boolean;
+  requireMatchingCommand: boolean;
+  matchingCommandObserved: boolean;
+}): boolean =>
+  completionObserved &&
+  (!requireMatchingCommand || matchingCommandObserved);
+
 export const parseCwdSignalFromTerminalOutput = ({
   cwdSignalBuffer,
   terminalOutputChunk,
@@ -1621,7 +1640,12 @@ const TerminalPanel = forwardRef(
         let superseded = false;
         let completionExitCode: number | undefined;
         let completionSignalBuffer = "";
+        let commandLineSignalBuffer = "";
+        let matchingCommandObserved = false;
         let lastBufferedTerminalChunkId = 0;
+        const expectedCommand = trackedTask?.command;
+        const requireMatchingCommand =
+          typeof expectedCommand === "string" && expectedCommand.trim().length > 0;
 
         if (hasTrackedTask && taskId) {
           upsertCommandTask(taskId, { status: "running" });
@@ -1661,6 +1685,37 @@ const TerminalPanel = forwardRef(
               chunk.source === "terminal" &&
               matchesTaskTerminal(chunk),
           );
+          const newTerminalChunks = terminalChunks.filter(
+            (chunk) => chunk.id > lastBufferedTerminalChunkId,
+          );
+          if (newTerminalChunks.length === 0) {
+            return;
+          }
+
+          const commandLineResult = parseCommandLineSignalFromTerminalOutput({
+            commandLineSignalBuffer,
+            terminalOutputChunk: newTerminalChunks.map((chunk) => chunk.text).join(""),
+          });
+          commandLineSignalBuffer = commandLineResult.commandLineSignalBuffer;
+          if (commandLineResult.command) {
+            const isMatch = Boolean(
+              expectedCommand &&
+                commandsMatchForTerminalCompletion(
+                  expectedCommand,
+                  commandLineResult.command,
+                ),
+            );
+            console.log("🔎 [terminal-wait] observed E signal", {
+              taskId,
+              expectedCommand,
+              observedCommand: commandLineResult.command,
+              isMatch,
+            });
+            if (isMatch) {
+              matchingCommandObserved = true;
+            }
+          }
+
           const completionResult = parseCompletionSignalFromTerminalChunks({
             completionSignalBuffer,
             lastBufferedTerminalChunkId,
@@ -1671,8 +1726,23 @@ const TerminalPanel = forwardRef(
             completionResult.lastBufferedTerminalChunkId;
 
           if (completionResult.completed) {
-            completionExitCode = completionResult.exitCode;
-            completed = true;
+            const accepted = shouldAcceptTerminalCompletion({
+              completionObserved: completionResult.completed,
+              requireMatchingCommand,
+              matchingCommandObserved,
+            });
+            console.log("🔎 [terminal-wait] observed D signal", {
+              taskId,
+              expectedCommand,
+              requireMatchingCommand,
+              matchingCommandObserved,
+              accepted,
+              exitCode: completionResult.exitCode,
+            });
+            if (accepted) {
+              completionExitCode = completionResult.exitCode;
+              completed = true;
+            }
           }
         };
 

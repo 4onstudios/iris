@@ -1,5 +1,9 @@
 import { buildTerminalContextAttachment } from "../src/agent/chat/terminalContext";
-import { parseCommandLineSignalFromTerminalOutput } from "../src/components/TerminalPanel";
+import {
+  commandsMatchForTerminalCompletion,
+  parseCommandLineSignalFromTerminalOutput,
+  shouldAcceptTerminalCompletion,
+} from "../src/components/TerminalPanel";
 
 describe("buildTerminalContextAttachment", () => {
   it("includes the terminal working directory", () => {
@@ -37,7 +41,7 @@ describe("parseCommandLineSignalFromTerminalOutput", () => {
   it("reads shell-integration commands, including escaped characters", () => {
     const result = parseCommandLineSignalFromTerminalOutput({
       commandLineSignalBuffer: "",
-      terminalOutputChunk: "\u001b]633;E;npm run test\\x3b echo \\\\done\u0007",
+      terminalOutputChunk: "\u001b]633;E;npm\\x20run\\x20test\\x3b\\x20echo\\x20\\\\done\u0007",
     });
 
     expect(result.command).toBe("npm run test; echo \\done");
@@ -56,5 +60,32 @@ describe("parseCommandLineSignalFromTerminalOutput", () => {
 
     expect(partial.command).toBeUndefined();
     expect(complete.command).toBe("git status");
+  });
+});
+
+describe("terminal command completion correlation", () => {
+  const countdown =
+    'python3 -c "import time; [(print(i, flush=True), time.sleep(1)) for i in range(20, 0, -1)]';
+
+  it("requires the completion event to identify the submitted command", () => {
+    expect(commandsMatchForTerminalCompletion(countdown, "git status")).toBe(false);
+    expect(commandsMatchForTerminalCompletion(countdown, countdown)).toBe(true);
+  });
+
+  it("rejects a stale completion before the submitted command is observed", () => {
+    expect(
+      shouldAcceptTerminalCompletion({
+        completionObserved: true,
+        requireMatchingCommand: true,
+        matchingCommandObserved: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldAcceptTerminalCompletion({
+        completionObserved: true,
+        requireMatchingCommand: true,
+        matchingCommandObserved: true,
+      }),
+    ).toBe(true);
   });
 });
