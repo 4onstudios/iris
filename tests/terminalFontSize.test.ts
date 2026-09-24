@@ -242,6 +242,7 @@ describe("mergeCommandTask", () => {
     status: "running" as const,
     startedAt: 100,
     finishedAt: undefined,
+    inputGeneration: 4,
   };
 
   it("persists exitCode from patch", () => {
@@ -286,6 +287,25 @@ describe("mergeCommandTask", () => {
     });
 
     expect(merged.exitCode).toBe(5);
+  });
+
+  it("preserves input generation from creation through later status updates", () => {
+    const created = mergeCommandTask({
+      taskId: "task-generation",
+      patch: {},
+      base: baseTaskFields,
+      now: 200,
+    });
+
+    const completed = mergeCommandTask({
+      taskId: "task-generation",
+      patch: { status: "completed" },
+      current: created,
+      now: 300,
+    });
+
+    expect(created.inputGeneration).toBe(4);
+    expect(completed.inputGeneration).toBe(4);
   });
 });
 

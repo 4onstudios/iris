@@ -654,6 +654,10 @@ export const mergeCommandTask = ({
     updatedAt: now,
     finishedAt: patch.finishedAt ?? current?.finishedAt ?? base?.finishedAt,
     exitCode: patch.exitCode ?? current?.exitCode ?? base?.exitCode,
+    inputGeneration:
+      patch.inputGeneration ??
+      current?.inputGeneration ??
+      base?.inputGeneration,
   };
 };
 
