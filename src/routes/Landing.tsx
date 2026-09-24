@@ -3,74 +3,12 @@ import { withRouter } from "../library/utilities";
 import "../styles/Landing.css";
 import FaqSection from "../components/faq";
 import { EditorPreview, Integrations, MetricsBar, SiteFooter, Testimonials } from "../components/Section";
+import FeaturesSection from "../components/landing/FeaturesSection";
+import PricingSection from "../components/landing/PricingSection";
+import ShortcutsSection from "../components/landing/ShortcutsSection";
 import { isTauri } from "../library/tauri";
 import { AppleIcon, LinuxIcon, WindowsIcon } from "../components/icons/PlatfromIcons";
 import { Sun, Moon, Auto } from "../components/icons";
-import {
-  WorkflowIcon,
-  ShieldCheckIcon,
-  KeyRoundIcon,
-  Code2Icon,
-  RouteIcon,
-  MessageSquareIcon,
-  BugIcon,
-  MonitorSmartphoneIcon,
-  PaletteIcon,
-} from "../components/icons/FeatureIcons";
-
-
-const APIKEYS = "/images/apikeys.png";
-const CHAT_IMAGE = "/images/chat.png";
-const MODELS = "/images/models.png";
-const DESKWEB_IMAGE = "/images/deskweb.png";
-const PRIVACY = "/images/privacy.png";
-const DEBUG_IMAGE = "/images/debug.png";
-const OPENSOURCE = "/images/opensource.png";
-const WORKFLOWS = "/images/workflow.png";
-const T1 = "/images/d1.png";
-const T2 = "/images/d2.png";
-const T3 = "/images/d3.png";
-
-type ThemeSlide = { image: string; name: string };
-
-const THEME_SLIDES: ThemeSlide[] = [
-  { image: T1, name: "Hopscotch" },
-  { image: T2, name: "Pojoaque" },
-  { image: T3, name: "Solarized Light" },
-];
-
-function ThemeCarousel({ slides, interval = 1500 }: { slides: ThemeSlide[]; interval?: number }) {
-  const [index, setIndex] = React.useState(0);
-
-  React.useEffect(() => {
-    const timer = setInterval(() => {
-      setIndex((prev) => (prev + 1) % slides.length);
-    }, interval);
-    return () => clearInterval(timer);
-  }, [slides.length, interval]);
-
-  return (
-    <div className="theme-carousel">
-      <img
-        key={index}
-        src={slides[index].image}
-        alt={slides[index].name}
-        loading="lazy"
-        className="theme-carousel-image"
-      />
-      <div className="theme-carousel-name">{slides[index].name}</div>
-      <div className="theme-carousel-dots">
-        {slides.map((_, i) => (
-          <span
-            key={i}
-            className={`theme-dot${i === index ? " active" : ""}`}
-            onClick={() => setIndex(i)}
-          />
-        ))}
-      </div>
-    </div>
-  );
-}
 
 type LandingAuthUser = {
   sub?: string;
@@ -115,50 +53,6 @@ const HERO_COMMENTS = [
   "Hugging Face support available alongside OpenAI, Anthropic, and Google",
 ];
 
-type LandingShortcut = { mac: string; win: string; action: string };
-
-const LANDING_SHORTCUT_GROUPS: Array<{ label: string; shortcuts: LandingShortcut[] }> = [
-  {
-    label: "Workspace",
-    shortcuts: [
-      { mac: "⌘ + B", win: "Ctrl + B", action: "Toggle sidebar" },
-      { mac: "⌘ + J", win: "Ctrl + J", action: "Toggle AI assistant panel" },
-      { mac: "⌘ + P", win: "Ctrl + P", action: "Quick open file" },
-      { mac: "⌘ + `", win: "Ctrl + `", action: "Toggle terminal" },
-    ],
-  },
-  {
-    label: "Editor",
-    shortcuts: [
-      { mac: "⌘ + S", win: "Ctrl + S", action: "Save current file" },
-      { mac: "⌘ + /", win: "Ctrl + /", action: "Toggle line comment" },
-      { mac: "⌘ + ⇧ + F", win: "Ctrl + ⇧ + F", action: "Search across workspace" },
-      { mac: "F12", win: "F12", action: "Go to definition" },
-    ],
-  },
-  {
-    label: "Review changes",
-    shortcuts: [
-      { mac: "⌘ + Enter", win: "Ctrl + Enter", action: "Accept all changes" },
-      { mac: "⌘ + ⌫", win: "Ctrl + ⌫", action: "Undo all changes" },
-      { mac: "]", win: "]", action: "Next hunk" },
-      { mac: "[", win: "[", action: "Previous hunk" },
-    ],
-  },
-];
-
-function ShortcutKeys({ value }: { value: string }) {
-  return (
-    <span className="landing-shortcut-keys" aria-label={value}>
-      {value.split("+").map((key, index) => (
-        <React.Fragment key={`${key}-${index}`}>
-          {index > 0 && <span className="landing-shortcut-plus">+</span>}
-          <kbd>{key.trim()}</kbd>
-        </React.Fragment>
-      ))}
-    </span>
-  );
-}
 
 class Landing extends Component<LandingProps, LandingState> {
   private heroCommentTimer: ReturnType<typeof setInterval> | null = null;
@@ -466,43 +360,7 @@ class Landing extends Component<LandingProps, LandingState> {
           </div>
         </div>
         <MetricsBar />
-        <section id="features" className="section reveal-on-scroll">
-          <p className="section-label">Capabilities</p>
-          <h2 className="section-title">Everything your team needs,<br />nothing you don't.</h2>
-          <p className="section-sub">
-            Built for real software delivery with model choice, codebase context, and approval-based execution.
-          </p>
-          <div className="features-grid">
-            {[
-              { icon: WorkflowIcon, title: "Agent workflows", desc: "Orchestrate multi-step coding tasks across your entire codebase with context-aware AI agents.", image: WORKFLOWS },
-              { icon: ShieldCheckIcon, title: "Local-first privacy", desc: "Your code stays on your machine. Credentials under your policy, telemetry you control.", image: PRIVACY },
-              { icon: KeyRoundIcon, title: "Bring your own keys", desc: "Connect your own provider keys and keep billing, access, and rotation in your control.", image: APIKEYS },
-              { icon: Code2Icon, title: "Open source core", desc: "Iris core code is open source so teams can inspect behavior and validate BYOK transparency.", image: OPENSOURCE },
-              { icon: RouteIcon, title: "OpenRouter gateway", desc: "Use one OpenRouter key to access multiple providers through openrouter/<provider>/<model> routing.", image: MODELS },
-              { icon: MessageSquareIcon, title: "AIRIS Chat", desc: "A deeply integrated chat panel that understands your codebase, imports, and runtime state.", image: CHAT_IMAGE },
-              { icon: BugIcon, title: "Intelligent debug", desc: "One-click debugging sessions that trace errors, suggest fixes, and apply them with your approval.", image: DEBUG_IMAGE },
-              { icon: MonitorSmartphoneIcon, title: "Desktop + web", desc: "Run in browser or as a lightweight Tauri desktop app with local file system support.", image: DESKWEB_IMAGE },
-              { icon: PaletteIcon, title: "Beautiful theme change", desc: "Airis supports dynamic theme switching as one of its unique features.", image: T1 },
-            ].map(({ icon: Icon, title, desc, image }) => (
-              <div key={title} className="feat-card">
-                <div className="feat-card-visual">
-                  {title === "Beautiful theme change" ? (
-                    <ThemeCarousel slides={THEME_SLIDES} interval={1500} />
-                  ) : (
-                    <img src={image} alt={title} loading="lazy" />
-                  )}
-                </div>
-                <div className="feat-card-body">
-                  <div className="feat-icon">
-                    <Icon scale={20} strokeWidth={1.75} />
-                  </div>
-                  <div className="feat-title">{title}</div>
-                  <div className="feat-desc">{desc}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
+        <FeaturesSection />
 
         <EditorPreview />
 
@@ -525,103 +383,19 @@ class Landing extends Component<LandingProps, LandingState> {
           </div>
         </section>
 
-        <section id="shortcuts" className="shortcuts-section reveal-on-scroll" aria-labelledby="shortcuts-title">
-          <div className="shortcuts-heading">
-            <div>
-              <p className="section-label shortcuts-label">AIRIS Shortcuts</p>
-              <h2 id="shortcuts-title" className="shortcuts-title">Stay in the flow.</h2>
-              <p className="shortcuts-subtitle">Everyday AIRIS actions are ready at your fingertips, so your hands can stay on the keyboard.</p>
-            </div>
-            <div className="shortcuts-platform-toggle" role="group" aria-label="Shortcut platform">
-              <button
-                className={shortcutPlatform === "mac" ? "active" : ""}
-                onClick={() => this.setState({ shortcutPlatform: "mac" })}
-                aria-pressed={shortcutPlatform === "mac"}
-              >macOS</button>
-              <button
-                className={shortcutPlatform === "win" ? "active" : ""}
-                onClick={() => this.setState({ shortcutPlatform: "win" })}
-                aria-pressed={shortcutPlatform === "win"}
-              >Windows / Linux</button>
-            </div>
-          </div>
-          <div className="shortcuts-grid">
-            {LANDING_SHORTCUT_GROUPS.map((group) => (
-              <div className="landing-shortcut-group" key={group.label}>
-                <h3>{group.label}</h3>
-                <div className="landing-shortcut-list">
-                  {group.shortcuts.map((shortcut) => (
-                    <div className="landing-shortcut-row" key={shortcut.action}>
-                      <span>{shortcut.action}</span>
-                      <ShortcutKeys value={shortcut[shortcutPlatform]} />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-          <a className="shortcuts-reference-link" href="/docs/keyboard-shortcuts">View the complete shortcut reference <span aria-hidden="true">→</span></a>
-        </section>
+        <ShortcutsSection
+          platform={shortcutPlatform}
+          onPlatformChange={(platform) => this.setState({ shortcutPlatform: platform })}
+        />
 
         <Integrations />
 
         <Testimonials />
 
-        <section id="pricing" className="pricing-section reveal-on-scroll">
-          <p className="section-label centered">Pricing</p>
-          <h2 className="section-title centered">Scale with confidence.</h2>
-          <p className="section-sub centered">
-            Start free. Move to higher tiers as your team grows. No vendor lock-in, ever.
-          </p>
-          <div className="plans">
-            <div className="plan">
-              <div className="plan-top">
-                <span className="plan-eyebrow">AIRIS</span>
-              </div>
-              <div className="plan-name">Free</div>
-              <div className="plan-desc">For solo developers exploring AIRIS.</div>
-              <div className="plan-price">$0<span>/month</span></div>
-              <div className="plan-highlight">Base usage allowance included</div>
-              <div className="plan-divider" />
-              {["50 AI completions/day", "50 chat messages/day", "Local-first mode"].map(f => (
-                <div key={f} className="plan-feature"><span className="check">✓</span>{f}</div>
-              ))}
-              <button className="plan-btn ghost" onClick={this.onGetStarted}>Get started</button>
-            </div>
-
-            <div className="plan featured">
-              <div className="plan-top">
-                <span className="plan-eyebrow">AIRIS</span>
-                <span className="plan-badge">Popular</span>
-              </div>
-              <div className="plan-name">Unlimited</div>
-              <div className="plan-desc">For developers who ship daily.</div>
-              <div className="plan-price">$5<span>/month</span></div>
-              <div className="plan-highlight">Everything in Free, plus unlimited usage</div>
-              <div className="plan-divider" />
-              {["Unlimited completions", "Unlimited chat", "BYOK support"].map(f => (
-                <div key={f} className="plan-feature"><span className="check">✓</span>{f}</div>
-              ))}
-              <button className="plan-btn solid" onClick={() => navigate("/subscription")}>Start free trial</button>
-            </div>
-
-            <div className="plan max">
-              <div className="plan-top">
-                <span className="plan-eyebrow">AIRIS</span>
-                <span className="plan-badge max-badge">Max Usage</span>
-              </div>
-              <div className="plan-name">Power</div>
-              <div className="plan-desc">For teams who need it all.</div>
-              <div className="plan-price">$15<span>/month</span></div>
-              <div className="plan-highlight">Everything in Unlimited, plus team tools</div>
-              <div className="plan-divider" />
-              {["Everything in Unlimited", "GitHub import", "On-site code execution"].map(f => (
-                <div key={f} className="plan-feature"><span className="check">✓</span>{f}</div>
-              ))}
-              <button className="plan-btn ghost" onClick={() => navigate("/subscription")}>Contact sales</button>
-            </div>
-          </div>
-        </section>
+        <PricingSection
+          onGetStarted={this.onGetStarted}
+          onSubscription={() => navigate("/subscription")}
+        />
 
         <FaqSection />
 
