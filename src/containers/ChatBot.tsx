@@ -1,5 +1,4 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
-import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import {
   AuiProvider,
   ExternalThread,
@@ -269,55 +268,6 @@ type TodoPanelState = {
   inProgress: number;
   completed: number;
   failed: number;
-};
-
-type AssistantThreadVirtualizedMessagesProps = {
-  messagesVirtuosoRef: React.MutableRefObject<VirtuosoHandle | null>;
-  virtuosoComponents: React.ComponentProps<typeof Virtuoso>["components"];
-  assistantUiMessageIds: readonly string[];
-  renderChatMessageByAssistantUiId: (assistantMessageId: string) => React.ReactNode;
-  onAtBottomStateChange: (atBottom: boolean) => void;
-  reserveTurnStartSpace: boolean;
-};
-
-const AssistantThreadVirtualizedMessages = ({
-  messagesVirtuosoRef,
-  virtuosoComponents,
-  assistantUiMessageIds,
-  renderChatMessageByAssistantUiId,
-  onAtBottomStateChange,
-  reserveTurnStartSpace,
-}: AssistantThreadVirtualizedMessagesProps) => {
-  const components = useMemo(
-    () => ({
-      ...virtuosoComponents,
-      Footer: () =>
-        reserveTurnStartSpace ? (
-          <div className="chatbot-turn-start-scroll-space" aria-hidden="true" />
-        ) : null,
-    }),
-    [reserveTurnStartSpace, virtuosoComponents],
-  );
-
-  return (
-    <Virtuoso
-      ref={messagesVirtuosoRef}
-      style={{ height: "100%", width: "100%" }}
-      totalCount={assistantUiMessageIds.length}
-      components={components}
-      defaultItemHeight={220}
-      increaseViewportBy={{ top: 560, bottom: 860 }}
-      computeItemKey={(index) => assistantUiMessageIds[index] || `msg-${index}`}
-      itemContent={(index) => {
-        const assistantMessageId = assistantUiMessageIds[index];
-        if (!assistantMessageId) {
-          return null;
-        }
-        return renderChatMessageByAssistantUiId(assistantMessageId);
-      }}
-      atBottomStateChange={onAtBottomStateChange}
-    />
-  );
 };
 
 const RENDERED_MESSAGE_CACHE_MAX_ENTRIES = 300;
@@ -1268,8 +1218,6 @@ const ChatBot = ({
   );
   const filesInContextRef = useRef(filesInContext);
   const previousMessageCountRef = useRef(0);
-  const shouldUseVirtualizedMessages = process.env.NODE_ENV !== "test";
-  const messagesVirtuosoRef = useRef<VirtuosoHandle | null>(null);
   const messagesScrollContainerRef = useRef<HTMLDivElement | null>(null);
   const footerRef = useRef<HTMLDivElement | null>(null);
   const scrollRafRef = useRef<number | null>(null);
@@ -1508,9 +1456,6 @@ const ChatBot = ({
     assistantThreadCacheRef.current = nextCache;
     return mapped;
   }, [messages]);
-  // Track message count via ref so virtuosoComponents can read it without depending on it.
-  const assistantThreadMessageCountRef = useRef(0);
-  assistantThreadMessageCountRef.current = assistantThreadMessages.length;
   const assistantUiAui = useAui({
     thread: ExternalThread({
       messages: assistantThreadMessages,
@@ -2294,8 +2239,6 @@ const ChatBot = ({
         typeof window.matchMedia === "function" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       const effectiveBehavior: ScrollBehavior = prefersReducedMotion ? "auto" : behavior;
-      const virtuosoBehavior: "auto" | "smooth" =
-        effectiveBehavior === "smooth" ? "smooth" : "auto";
 
       const messages = messagesRef.current;
       const messageCount = messages.length;
@@ -2308,43 +2251,33 @@ const ChatBot = ({
           }
         }
       }
-      if (messagesVirtuosoRef.current && (force || scrollLockRef.current) && messageCount > 0) {
+      const container = messagesScrollContainerRef.current;
+      if (container && (force || scrollLockRef.current)) {
         beginProgrammaticScroll();
-        messagesVirtuosoRef.current.scrollToIndex({
-          index: Math.max(0, targetIndex),
-          align,
-          behavior: virtuosoBehavior,
-        });
-      } else {
-        const container = messagesScrollContainerRef.current;
-        if (container && (force || scrollLockRef.current)) {
-          beginProgrammaticScroll();
-          const messageElements = container.querySelectorAll<HTMLElement>(
-            ".assistant-ui-message-root",
-          );
-          const targetElement = messageElements[Math.max(0, targetIndex)];
-          if (targetElement && align === "start") {
-            targetElement.scrollIntoView({ block: "start", behavior: effectiveBehavior });
-            scrollRafRef.current = null;
-            return;
-          }
-          const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
-          if (typeof container.scrollTo === "function") {
-            container.scrollTo({
-              top: align === "start" ? 0 : maxTop,
-              behavior: effectiveBehavior,
-            });
-          } else {
-            container.scrollTop = align === "start" ? 0 : maxTop;
-          }
+        const messageElements = container.querySelectorAll<HTMLElement>(
+          ".assistant-ui-message-root",
+        );
+        const targetElement = messageElements[Math.max(0, targetIndex)];
+        if (targetElement && align === "start") {
+          targetElement.scrollIntoView({ block: "start", behavior: effectiveBehavior });
+          scrollRafRef.current = null;
+          return;
+        }
+        const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
+        if (typeof container.scrollTo === "function") {
+          container.scrollTo({
+            top: align === "start" ? 0 : maxTop,
+            behavior: effectiveBehavior,
+          });
+        } else {
+          container.scrollTop = align === "start" ? 0 : maxTop;
         }
       }
       scrollRafRef.current = null;
     };
 
     // Smooth scrolls need to wait for the next paint so row heights are
-    // up-to-date and the final index is known; otherwise Virtuoso can target
-    // stale geometry and stop short of the bottom.
+    // up-to-date before targeting the final scroll position.
     scrollRafRef.current =
       behavior === "smooth"
         ? requestAnimationFrame(() => requestAnimationFrame(scheduleScroll))
@@ -2770,7 +2703,7 @@ const ChatBot = ({
       return;
     }
 
-    if (!messagesVirtuosoRef.current && !messagesScrollContainerRef.current) {
+    if (!messagesScrollContainerRef.current) {
       return;
     }
 
@@ -3082,11 +3015,6 @@ const ChatBot = ({
     indexMap.set(assistantMessage.id, index);
   });
 
-  const assistantUiMessageIds = useMemo(
-    () => assistantThreadMessages.map((assistantMessage) => assistantMessage.id),
-    [assistantThreadMessages],
-  );
-
   const renderChatMessageByAssistantUiId = useCallback((assistantMessageId: string): React.ReactNode => {
     const index = assistantUiMessageIndexByIdRef.current.get(assistantMessageId);
     if (typeof index !== "number") {
@@ -3095,146 +3023,6 @@ const ChatBot = ({
 
     return renderChatMessageAtIndex(index);
   }, [renderChatMessageAtIndex]);
-
-  const handleVirtuosoAtBottomStateChange = useCallback((atBottom: boolean) => {
-    if (programmaticScrollRef.current || suppressAutoScrollRef.current) {
-      return;
-    }
-    if (atBottom) {
-      if (scrollUnlockRafRef.current !== null) {
-        cancelAnimationFrame(scrollUnlockRafRef.current);
-        scrollUnlockRafRef.current = null;
-      }
-      setScrollFollowLocked(true);
-      return;
-    }
-
-    if (scrollUnlockRafRef.current !== null) {
-      return;
-    }
-
-    // Defer unlock one frame so we can ignore transient measurement jitter.
-    scrollUnlockRafRef.current = requestAnimationFrame(() => {
-      scrollUnlockRafRef.current = null;
-      const container = messagesScrollContainerRef.current;
-      if (!container) {
-        setScrollFollowLocked(false);
-        return;
-      }
-
-      const stillAtBottom = isAtBottom(container);
-      if (stillAtBottom) {
-        setScrollFollowLocked(true);
-        return;
-      }
-
-      if (shouldKeepScrollLockDuringStreamingDrift({
-        atBottom: stillAtBottom,
-        isGenerating: isGeneratingRef.current,
-        wasScrollLocked: scrollLockRef.current,
-        scrollTop: container.scrollTop,
-        clientHeight: container.clientHeight,
-        scrollHeight: container.scrollHeight,
-        gracePx: STREAMING_SCROLL_UNLOCK_GRACE_PX,
-      })) {
-        return;
-      }
-
-      setScrollFollowLocked(false);
-    });
-  }, [setScrollFollowLocked]);
-
-  const virtuosoComponents = useMemo(() => {
-    return {
-      Scroller: React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
-        (props, ref) => {
-          const { onScroll, children, ...restProps } = props;
-          return (
-            <div
-              {...restProps}
-              id="messages"
-              ref={(node) => {
-                messagesScrollContainerRef.current = node;
-                if (
-                  node &&
-                  pendingScrollToLatestRef.current &&
-                  assistantThreadMessageCountRef.current > 0
-                ) {
-                  requestAnimationFrame(() => {
-                    if (!pendingScrollToLatestRef.current) {
-                      return;
-                    }
-                    const latestMessage = messagesRef.current[messagesRef.current.length - 1];
-                    if (
-                      pendingScrollToLatestWaitForAssistantRef.current &&
-                      latestMessage?.isUserSubmitted === true
-                    ) {
-                      return;
-                    }
-                    setScrollFollowLocked(true);
-                    scrollToBottom("auto");
-                    pendingScrollToLatestRef.current = false;
-                    pendingScrollToLatestWaitForAssistantRef.current = false;
-                  });
-                }
-                if (typeof ref === "function") {
-                  ref(node);
-                } else if (ref) {
-                  ref.current = node;
-                }
-              }}
-              onScroll={(event) => {
-                if (typeof onScroll === "function") {
-                  onScroll(event);
-                }
-                handleMessagesScroll(event as React.UIEvent<HTMLDivElement>);
-              }}
-            >
-              {children}
-            </div>
-          );
-        },
-      ),
-      List: React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
-        (props, ref) => {
-          const { className, children, ...restProps } = props;
-          return (
-            <div
-              {...restProps}
-              ref={ref}
-              className={[
-                className,
-                "chatbot-virtuoso-list",
-              ]
-                .filter(Boolean)
-                .join(" ")}
-            >
-              {children}
-            </div>
-          );
-        },
-      ),
-      Item: React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
-        (props, ref) => {
-          const { className, children, ...restProps } = props;
-          return (
-            <div
-              {...restProps}
-              ref={ref}
-              className={[
-                className,
-                "chatbot-virtuoso-item",
-              ]
-                .filter(Boolean)
-                .join(" ")}
-            >
-              {children}
-            </div>
-          );
-        },
-      ),
-    };
-  }, [handleMessagesScroll, scrollToBottom, setScrollFollowLocked]);
 
   const handleRemoveFile = useCallback((index: number) => {
     setFilesInContext((prev) => {
@@ -4643,26 +4431,18 @@ const ChatBot = ({
               <WelcomeBackdrop />
             ) : (
               <div className="chatbot-messages-shell">
-                {shouldUseVirtualizedMessages ? (
-                  <AssistantThreadVirtualizedMessages
-                    messagesVirtuosoRef={messagesVirtuosoRef}
-                    virtuosoComponents={virtuosoComponents}
-                    assistantUiMessageIds={assistantUiMessageIds}
-                    renderChatMessageByAssistantUiId={renderChatMessageByAssistantUiId}
-                    onAtBottomStateChange={handleVirtuosoAtBottomStateChange}
-                    reserveTurnStartSpace={reserveTurnStartSpace}
-                  />
-                ) : (
-                  <div
-                    id="messages"
-                    ref={messagesScrollContainerRef}
-                    onScroll={handleMessagesScroll}
-                  >
-                    <ThreadPrimitive.Messages>
-                      {({ message }) => renderChatMessageByAssistantUiId(message.id)}
-                    </ThreadPrimitive.Messages>
-                  </div>
-                )}
+                <div
+                  id="messages"
+                  ref={messagesScrollContainerRef}
+                  onScroll={handleMessagesScroll}
+                >
+                  <ThreadPrimitive.Messages>
+                    {({ message }) => renderChatMessageByAssistantUiId(message.id)}
+                  </ThreadPrimitive.Messages>
+                  {reserveTurnStartSpace ? (
+                    <div className="chatbot-turn-start-scroll-space" aria-hidden="true" />
+                  ) : null}
+                </div>
                 {showScrollToLatestButton ? (
                   <button
                     type="button"

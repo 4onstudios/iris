@@ -949,31 +949,12 @@
     scrollbar-color: var(--color-border) transparent;
 }
 
-#messages .chatbot-virtuoso-list {
-    width: 100%;
-    min-width: 0;
-    box-sizing: border-box;
-}
-
-#messages .chatbot-virtuoso-item {
-    width: 100%;
-    max-width: 100%;
-    min-width: 0;
-    box-sizing: border-box;
-    padding-right: 12px;
-}
-
 @media (max-width: 700px) {
     #messages {
         padding-left: 16px;
         padding-right: 24px;
         padding-top: 10px;
         padding-bottom: 8px;
-    }
-    #messages .chatbot-virtuoso-item {
-        width: 100%;
-        max-width: 100%;
-        padding-right: 8px;
     }
 }
 

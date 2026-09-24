@@ -29,23 +29,6 @@ jest.mock("../src/library/chatWorkingPhrases", () => ({
   maybePickFunWorkingMessage: () => undefined,
 }));
 
-// react-virtuoso is not exercised while streaming, but mock it defensively so
-// the import resolves cleanly in the test environment.
-jest.mock("react-virtuoso", () => {
-  const React = require("react");
-  return {
-    __esModule: true,
-    Virtuoso: ({ totalCount, itemContent }: any) =>
-      React.createElement(
-        "div",
-        null,
-        Array.from({ length: totalCount }).map((_, i) =>
-          React.createElement("div", { key: i }, itemContent(i)),
-        ),
-      ),
-  };
-});
-
 import ChatMessage, {
   globalOpenedDiffs,
   type ChatTurn,

@@ -31,21 +31,6 @@ jest.mock("../src/library/diff/diffEventBridge", () => ({
   clearAllDiffs: jest.fn(),
 }));
 
-jest.mock("react-virtuoso", () => {
-  const React = require("react");
-  return {
-    __esModule: true,
-    Virtuoso: ({ totalCount, itemContent }: any) =>
-      React.createElement(
-        "div",
-        null,
-        Array.from({ length: totalCount }).map((_, i) =>
-          React.createElement("div", { key: i }, itemContent(i)),
-        ),
-      ),
-  };
-});
-
 import ChatMessage, { globalOpenedDiffs } from "../src/containers/ChatMessage";
 import { openDiffTab } from "../src/library/diff";
 

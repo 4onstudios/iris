@@ -1,5 +1,4 @@
 import React, { memo, useState, useRef, useEffect, useMemo } from "react";
-import { Virtuoso } from "react-virtuoso";
 import { CheckMark, Warning } from "./icons";
 import { TimelineKindIcon } from "./icons/TimelineKindIcon";
 import {
@@ -42,8 +41,6 @@ interface AgentTimelineProps {
   isComplete?: boolean;
   /** Agent reasoning steps shown as a collapsible "Thinking" row first */
   thinking?: string[];
-  /** Use virtual list once this many events are present (0 = never) */
-  virtualizeAfter?: number;
 }
 
 // ─── Icon / label maps ────────────────────────────────────────────────────────
@@ -680,9 +677,7 @@ export const AgentTimeline = memo(({
   isStreaming = false,
   isComplete = false,
   thinking = [],
-  virtualizeAfter = 30,
 }: AgentTimelineProps) => {
-  const virtuosoRef = useRef<any>(null);
   const itemsRef = useRef<HTMLDivElement | null>(null);
   const prevLen = useRef(events.length);
   const prevStreaming = useRef(isStreaming);
@@ -720,14 +715,6 @@ export const AgentTimeline = memo(({
     // Use instant (auto) scroll during streaming to avoid competing smooth
     // animations that cause jank when events arrive in rapid succession.
     const rafId = requestAnimationFrame(() => {
-      if (virtuosoRef.current) {
-        virtuosoRef.current.scrollToIndex({
-          index: lastIndex,
-          behavior: "auto",
-        });
-        return;
-      }
-
       const el = itemsRef.current;
       if (el && typeof el.scrollTo === "function") {
         el.scrollTo({ top: el.scrollHeight, behavior: "auto" });
@@ -756,12 +743,6 @@ export const AgentTimeline = memo(({
     .reverse()
     .find((e) => e.status === "running" || e.status === "pending");
   const taskSummary = activeAction?.label;
-  // Only virtualize large, settled feeds. While streaming we always use the
-  // animated path so the connector "rail" links rows and Framer Motion layout
-  // animations run smoothly in real time (Virtuoso absolutely-positions each
-  // row, which breaks the connecting line and entrance animations).
-  const useVirtual =
-    !effectiveStreaming && virtualizeAfter > 0 && mergedEvents.length >= virtualizeAfter;
 
   // Keep the task list pinned to the latest step while streaming.
   // Re-runs whenever events grow or streaming state changes.
@@ -770,14 +751,6 @@ export const AgentTimeline = memo(({
     if (!stickToBottomRef.current) return;
 
     const rafId = requestAnimationFrame(() => {
-      if (virtuosoRef.current) {
-        virtuosoRef.current.scrollToIndex({
-          index: allItems.length - 1,
-          behavior: "auto",
-        });
-        return;
-      }
-
       const el = itemsRef.current;
       if (el && typeof el.scrollTo === "function") {
         el.scrollTo({ top: el.scrollHeight, behavior: "auto" });
@@ -788,13 +761,6 @@ export const AgentTimeline = memo(({
   }, [effectiveStreaming, allItems.length]);
 
   useEffect(() => {
-    if (useVirtual) {
-      // Virtuoso provides top/bottom state callbacks; initialize with bottom fade.
-      setShowTaskTopFade(false);
-      setShowTaskBottomFade(allItems.length > 0);
-      return;
-    }
-
     const el = itemsRef.current;
     if (!el) {
       setShowTaskTopFade(false);
@@ -806,7 +772,7 @@ export const AgentTimeline = memo(({
     const threshold = 4;
     setShowTaskTopFade(el.scrollTop > threshold);
     setShowTaskBottomFade(maxTop > 0 && el.scrollTop < maxTop - threshold);
-  }, [useVirtual, allItems.length]);
+  }, [allItems.length]);
 
   const renderItem = (index: number, item: TimelineEvent | "tail") => {
     if (item === "tail") return <StreamingTail key="tail" />;
@@ -837,38 +803,20 @@ export const AgentTimeline = memo(({
           showTopFade={showTaskTopFade}
           showBottomFade={showTaskBottomFade}
         >
-          {useVirtual ? (
-            <Virtuoso
-              ref={virtuosoRef}
-              style={{ height: "100%" }}
-              totalCount={allItems.length}
-              itemContent={(index) => renderItem(index, allItems[index])}
-              followOutput="smooth"
-              increaseViewportBy={{ top: 64, bottom: 64 }}
-              atTopStateChange={(atTop) => {
-                setShowTaskTopFade(!atTop);
-              }}
-              atBottomStateChange={(atBottom) => {
-                stickToBottomRef.current = atBottom;
-                setShowTaskBottomFade(!atBottom);
-              }}
-            />
-          ) : (
-            <div
-              className="atl-items"
-              ref={itemsRef}
-              onScroll={(e) => {
-                const el = e.currentTarget;
-                const maxTop = el.scrollHeight - el.clientHeight;
-                const threshold = 4;
-                stickToBottomRef.current = maxTop <= 0 || el.scrollTop >= maxTop - 4;
-                setShowTaskTopFade(el.scrollTop > threshold);
-                setShowTaskBottomFade(maxTop > 0 && el.scrollTop < maxTop - threshold);
-              }}
-            >
-              {allItems.map((item, i) => renderItem(i, item))}
-            </div>
-          )}
+          <div
+            className="atl-items"
+            ref={itemsRef}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              const maxTop = el.scrollHeight - el.clientHeight;
+              const threshold = 4;
+              stickToBottomRef.current = maxTop <= 0 || el.scrollTop >= maxTop - 4;
+              setShowTaskTopFade(el.scrollTop > threshold);
+              setShowTaskBottomFade(maxTop > 0 && el.scrollTop < maxTop - threshold);
+            }}
+          >
+            {allItems.map((item, i) => renderItem(i, item))}
+          </div>
         </ActionGroupRow>
       )}
     </div>
