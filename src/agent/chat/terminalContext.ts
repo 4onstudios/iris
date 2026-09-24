@@ -39,7 +39,10 @@ export const buildTerminalContextAttachment = (
   }
 
   if (context.lastCommand) {
-    parts.push(`Last terminal command: ${context.lastCommand}`);
+    parts.push(
+      `Last terminal command (already executed): ${context.lastCommand}\n` +
+        "Use the captured output as the result of that execution. Do not request or run this command again unless the user explicitly asks to rerun it.",
+    );
   }
 
   if (context.lastCommandOutput) {

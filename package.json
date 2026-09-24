@@ -7,7 +7,7 @@
     "node": ">=22.13.0"
   },
   "dependencies": {
-    "@4onstudios/iris-agent": "^0.2.7",
+    "@4onstudios/iris-agent": "^0.2.8",
     "@assistant-ui/react": "^0.15.19",
     "@monaco-editor/react": "^4.7.0",
     "@tauri-apps/api": "^2.11.1",
