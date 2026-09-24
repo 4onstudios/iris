@@ -1811,6 +1811,17 @@ const TerminalPanel = forwardRef(
           }
         }
 
+        // Derive a single terminal reason once, rather than letting
+        // `aborted` and a wall-clock-recomputed `timedOut` disagree: the
+        // while loop above only exits without setting completed/superseded/
+        // aborted when its time-bound condition itself became false, so
+        // "none of the above" is the only case that's a genuine timeout.
+        // Recomputing timedOut from Date.now() again down here could
+        // otherwise report both aborted and timedOut as true if the final
+        // chunk-parsing work below happened to cross timeoutMs after an
+        // early abort.
+        const timedOut = !completed && !superseded && !aborted;
+
         const matchedChunks = terminalOutputChunksRef.current.filter(
           (chunk) =>
             chunk.id >= sinceChunkId &&
@@ -1841,7 +1852,7 @@ const TerminalPanel = forwardRef(
               status: "failed",
               finishedAt: Date.now(),
             });
-          } else if (Date.now() - startTime >= timeoutMs) {
+          } else if (timedOut) {
             upsertCommandTask(taskId, {
               status: "timed_out",
               finishedAt: Date.now(),
@@ -1865,13 +1876,11 @@ const TerminalPanel = forwardRef(
           chunkCount: matchedChunks.length,
           completed,
           exitCode: completionExitCode,
-          timedOut: !completed && Date.now() - startTime >= timeoutMs,
+          timedOut,
           superseded,
-          // Only ever true when the wait ended purely because of the
-          // caller's signal - if completion/timeout/ownership-loss was
-          // also detected in the same final check above, those take
-          // precedence and aborted is left false.
-          aborted: aborted && !completed && !superseded,
+          // Mutually exclusive with completed/superseded/timedOut by
+          // construction of `timedOut` above.
+          aborted,
         };
       },
       interruptCommand: async (

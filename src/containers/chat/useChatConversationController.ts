@@ -61,13 +61,30 @@ const MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH = 180_000;
 //    instruction to enter/copy the code, the code's value being presented,
 //    an explicit "waiting for you to ..." message, etc.) rather than
 //    treating the noun alone as sufficient evidence.
+// 3. A generic "opening ... browser" message alone isn't login-specific -
+//    plenty of ordinary tools (dev servers, docs generators, `xdg-open`
+//    wrappers, etc.) print exactly that and then keep running normally, so
+//    matching it standalone would keep re-entering the retry loop for a
+//    long-running dev server forever. That pattern therefore requires
+//    nearby authentication/login/device-flow wording either just before or
+//    just after the browser mention (e.g. "opening your browser to sign
+//    in", "please authorize this device... opening browser").
+const AUTH_VERB_PATTERN =
+  "(?:log(?:g?ing)?[\\s-]?in|sign(?:ing)?[\\s-]?in|authoriz|authenticat|device (?:code|flow))";
 const INTERACTIVE_LOGIN_PROMPT_PATTERNS: RegExp[] = [
   /\b(?:enter|type|use|copy|note)\b[^\n]{0,25}\b(?:device|one-time|verification|authorization)[\s-]?code\b/i,
   /\b(?:device|one-time|verification|authorization)[\s-]?code\b\s*(?:is|:)\s*\S/i,
   /enter (?:the )?(?:following )?code\b/i,
   /waiting for (?:you|the)?[^\n]{0,20}\b(?:authoriz|authenticat|sign[\s-]?in|log[\s-]?in|browser)/i,
   /press (?:enter|any key)[^\n]{0,20}\b(?:open|continue|log ?in|sign ?in)/i,
-  /open(?:ing)? (?:your |the )?(?:default )?browser/i,
+  new RegExp(
+    `${AUTH_VERB_PATTERN}[^\\n]{0,40}\\bopen(?:ing)? (?:your |the )?(?:default )?browser\\b`,
+    "i",
+  ),
+  new RegExp(
+    `open(?:ing)? (?:your |the )?(?:default )?browser\\b[^\\n]{0,40}\\b(?:to |and )?${AUTH_VERB_PATTERN}`,
+    "i",
+  ),
   /(?:visit|open|go to)[^\n]{0,30}\b(?:following (?:url|link|page)|this (?:url|link|page))/i,
   /sign[\s-]?in (?:to|with) your (?:account|browser)/i,
   /log[\s-]?in (?:to|with) your (?:account|browser)/i,

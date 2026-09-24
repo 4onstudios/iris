@@ -729,6 +729,11 @@ describe("outputLikelyIndicatesInteractiveLoginPrompt", () => {
     // not sufficient evidence - e.g. a log line that merely mentions one.
     "Verification code stored in cache for later use.",
     "This build includes device code support for the new SDK.",
+    // A local dev/docs server that opens a browser tab as a convenience is
+    // not an interactive login prompt - it keeps running normally afterward,
+    // so matching this standalone would wrongly keep the retry loop engaged
+    // forever on an otherwise healthy long-running server.
+    "Compiled successfully!\n\nYou can now view app in the browser.\n\n  Local:            http://localhost:3000\n\nOpening the default browser at http://localhost:3000 ...",
   ])("does not treat %s as an interactive login prompt", (output) => {
     expect(outputLikelyIndicatesInteractiveLoginPrompt(output)).toBe(false);
   });
