@@ -14,6 +14,7 @@ jest.mock("../src/library/tauri", () => ({
 }));
 
 import {
+  commandLikelyRequiresInteractiveInput,
   executeCommandConfirmation,
   forwardAbortSignal,
 } from "../src/containers/chat/useChatConversationController";
@@ -585,4 +586,37 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
       "did not finish after interruption",
     );
   });
+});
+
+describe("commandLikelyRequiresInteractiveInput", () => {
+  it.each([
+    "heroku login",
+    "gh auth login",
+    "az login",
+    "npm login",
+    "docker login",
+    "gcloud auth login",
+    "aws sso login",
+    "sudo heroku login",
+    "FOO=bar gh auth login",
+    "heroku login && echo done",
+  ])("detects %s as an interactive login command", (command) => {
+    expect(commandLikelyRequiresInteractiveInput(command)).toBe(true);
+  });
+
+  it.each([
+    "curl https://host/auth",
+    "sleep 100 # login",
+    "docker auth",
+    "echo signing-in soon",
+    "ls -la",
+    "npm run build",
+    undefined,
+    "",
+  ])(
+    "does not treat %s as an interactive login command",
+    (command) => {
+      expect(commandLikelyRequiresInteractiveInput(command)).toBe(false);
+    },
+  );
 });

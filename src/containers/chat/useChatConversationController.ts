@@ -34,13 +34,85 @@ const MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH = 180_000;
 // "wait timed out -> interrupt the process" handling below would send
 // Ctrl+C to a login that's still in progress and report it back to chat as
 // failed, when really the user just hadn't finished signing in yet.
-const INTERACTIVE_LOGIN_COMMAND_REGEX =
-  /\b(?:login|log-?in|sign-?in|auth(?:enticate)?)\b/i;
+//
+// This only matches actual login/auth subcommands - not any occurrence of
+// those words in the raw command text - so things like
+// `curl https://host/auth` (a URL, not a subcommand) or `sleep 100 # login`
+// (a trailing comment) aren't mistaken for an interactive login and don't
+// disable the ordinary timeout.
+const LOGIN_SUBCOMMAND_TOKENS = new Set([
+  "login",
+  "signin",
+  "sign-in",
+  "authenticate",
+]);
+const CHAINED_COMMAND_SEPARATOR_REGEX = /(?:&&|\|\||[;|])/;
+const ENV_ASSIGNMENT_TOKEN_REGEX = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const MAX_INTERACTIVE_COMMAND_TOKENS_TO_INSPECT = 4;
+
+const commandSegmentLikelyRequiresInteractiveInput = (
+  segment: string,
+): boolean => {
+  const rawTokens = segment.trim().split(/\s+/).filter(Boolean);
+
+  // Skip inline env var assignments (FOO=bar cmd) and a leading `sudo` so
+  // the executable name is the first token we inspect.
+  let start = 0;
+  while (
+    start < rawTokens.length &&
+    (rawTokens[start] === "sudo" ||
+      ENV_ASSIGNMENT_TOKEN_REGEX.test(rawTokens[start]))
+  ) {
+    start += 1;
+  }
+
+  // Only inspect the executable and its first couple of
+  // arguments/subcommands, stopping at a shell comment (`#`) - matching
+  // deep into a long argument list or a trailing comment is how
+  // `sleep 100 # login` produced a false positive.
+  const tokens: string[] = [];
+  for (
+    let i = start;
+    i < rawTokens.length &&
+    tokens.length < MAX_INTERACTIVE_COMMAND_TOKENS_TO_INSPECT;
+    i += 1
+  ) {
+    if (rawTokens[i].startsWith("#")) {
+      break;
+    }
+    tokens.push(rawTokens[i].toLowerCase());
+  }
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (LOGIN_SUBCOMMAND_TOKENS.has(token)) {
+      return true;
+    }
+    // `gcloud auth login`, `doctl auth login`, etc: "auth" is only a login
+    // subcommand when immediately followed by "login"/"signin" - bare
+    // "auth" (e.g. `docker auth`) is too generic to assume interactively.
+    if (token === "auth" && LOGIN_SUBCOMMAND_TOKENS.has(tokens[i + 1] || "")) {
+      return true;
+    }
+    // `aws sso login`
+    if (token === "sso" && tokens[i + 1] === "login") {
+      return true;
+    }
+  }
+
+  return false;
+};
 
 export const commandLikelyRequiresInteractiveInput = (
   command: string | undefined,
-): boolean =>
-  typeof command === "string" && INTERACTIVE_LOGIN_COMMAND_REGEX.test(command);
+): boolean => {
+  if (typeof command !== "string" || !command.trim()) {
+    return false;
+  }
+  return command
+    .split(CHAINED_COMMAND_SEPARATOR_REGEX)
+    .some(commandSegmentLikelyRequiresInteractiveInput);
+};
 
 export const forwardAbortSignal = (
   parentSignal: AbortSignal | undefined,
@@ -507,11 +579,17 @@ export const executeCommandConfirmation = async ({
       const requiresInteractiveInput = commandLikelyRequiresInteractiveInput(
         confirmation?.command,
       );
+      // Note: interactive commands intentionally keep the ordinary
+      // (bounded) polling interval below rather than widening it to
+      // MAX_TERMINAL_OUTPUT_WAIT_MS. The retry loop already gives login
+      // commands unlimited effective wait time by re-issuing this wait on
+      // every timeout; widening the interval itself would instead make a
+      // single wait uninterruptible for up to 10 minutes, since
+      // waitForCommandOutput can't be aborted mid-flight - only observed
+      // once it returns - which would badly delay user cancellation.
       const waitTimeoutMs = Number.isFinite(toolTimeoutMsRaw)
         ? Math.max(DEFAULT_TERMINAL_OUTPUT_WAIT_MS, Math.min(toolTimeoutMsRaw + 2000, MAX_TERMINAL_OUTPUT_WAIT_MS))
-        : requiresInteractiveInput
-          ? MAX_TERMINAL_OUTPUT_WAIT_MS
-          : DEFAULT_TERMINAL_OUTPUT_WAIT_MS;
+        : DEFAULT_TERMINAL_OUTPUT_WAIT_MS;
 
       if (typeof commandMarkerId === "number") {
         if (typeof waitForCommandOutput === "function") {
