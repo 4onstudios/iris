@@ -425,6 +425,13 @@ type RunConversationLoopParams<T extends AnyRecord> = {
   markConfirmationPending: (confirmation: AnyRecord) => string[];
   markResolvedFromKeys: (keys: string[]) => void;
   clearPendingFromKeys: (keys: string[]) => void;
+  // 0 when no confirmation flow is active; otherwise the token identifying
+  // the currently active flow (see commandConfirmationFlow.ts).
+  confirmationFlowActiveRef: MutableRefObject<number>;
+  invalidatedConfirmationFlowTokensRef: MutableRefObject<Set<number>>;
+  confirmationFlowExecutingRef: MutableRefObject<boolean>;
+  confirmationExecutionControllerRef: MutableRefObject<AbortController | null>;
+  notifyConfirmationFlowChanged: () => void;
 };
 
 export async function runConversationLoop<T extends AnyRecord>({
@@ -457,6 +464,11 @@ export async function runConversationLoop<T extends AnyRecord>({
   markConfirmationPending,
   markResolvedFromKeys,
   clearPendingFromKeys,
+  confirmationFlowActiveRef,
+  invalidatedConfirmationFlowTokensRef,
+  confirmationFlowExecutingRef,
+  confirmationExecutionControllerRef,
+  notifyConfirmationFlowChanged,
 }: RunConversationLoopParams<T>): Promise<AnyRecord> {
   let continueLoop = true;
   let emptyPostToolResponseRetries = 0;
@@ -893,6 +905,25 @@ export async function runConversationLoop<T extends AnyRecord>({
           };
         }
 
+        if (abortSignal.aborted) {
+          // The parent run was stopped (or its session/flow invalidated)
+          // while this response was in flight. Starting a new sequential
+          // confirmation flow here would show a live, approvable card
+          // after the stop — approving it could still execute the
+          // command. Resolve these confirmations as seen without ever
+          // creating the flow, mirroring markResolvedFromKeys usage
+          // elsewhere so they can't re-trigger on a later response.
+          confirmationsToHandle.forEach((confirmation) => {
+            const confirmationKeys = markConfirmationPending(confirmation);
+            markResolvedFromKeys(confirmationKeys);
+          });
+          return {
+            success: true,
+            requiresConfirmation: false,
+            response: "",
+          };
+        }
+
         if (approvalMode !== "Default Approvals") {
           const autoExecutedToolResults: ChatToolResult[] = [];
           let failedApprovals = 0;
@@ -919,6 +950,14 @@ export async function runConversationLoop<T extends AnyRecord>({
               });
               markResolvedFromKeys(confirmationKeys);
             } catch (error) {
+              if (
+                abortSignal.aborted ||
+                (error instanceof Error && error.name === "AbortError")
+              ) {
+                markResolvedFromKeys(confirmationKeys);
+                throw error;
+              }
+
               failedApprovals++;
               autoExecutedToolResults.push({
                 tool: confirmation.toolName,
@@ -966,6 +1005,11 @@ export async function runConversationLoop<T extends AnyRecord>({
           executeCommandConfirmation,
           terminalRef,
           onOpenTerminal,
+          confirmationFlowActiveRef,
+          invalidatedConfirmationFlowTokensRef,
+          confirmationFlowExecutingRef,
+          confirmationExecutionControllerRef,
+          notifyConfirmationFlowChanged,
         });
       };
 
@@ -1124,8 +1168,19 @@ export async function runConversationLoop<T extends AnyRecord>({
             shouldWaitForNavigation: shouldWaitForKeepUndoNavigation(firstSuspension),
           });
 
-          pendingKeepUndoResumeRef.current =
-            keepUndoResult.pendingKeepUndoResumeState || null;
+          // The parent run may have been stopped (or its session switched
+          // away from) in the gap between the response arriving and this
+          // branch running — the earlier abortSignal.aborted check above
+          // only covers the pending-confirmation path, not this one.
+          // Writing the ref here regardless would let its waiter
+          // (waitForKeepUndoNavigationAndResume) resume this continuation
+          // later into a stopped or already-switched-away session, since
+          // onStopGeneration only clears the ref for races it wins, not
+          // ones that land after this check. Skip the write entirely when
+          // aborted so there is nothing left for the waiter to resume.
+          pendingKeepUndoResumeRef.current = abortSignal.aborted
+            ? null
+            : keepUndoResult.pendingKeepUndoResumeState || null;
           return keepUndoResult;
         }
 
@@ -1426,6 +1481,14 @@ export async function runConversationLoop<T extends AnyRecord>({
       };
     } catch (error: unknown) {
       const err = error as AnyRecord;
+      if (
+        abortSignal.aborted ||
+        err.name === "AbortError" ||
+        err.name === "CanceledError"
+      ) {
+        throw error;
+      }
+
       console.error("❌ Error in conversation loop:", error);
       console.error("🔍 Error details:");
       console.error("  - error.message:", err.message);

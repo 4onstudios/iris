@@ -173,6 +173,154 @@ const TERMINAL_WORKSPACE_SIGNAL_IDLE_MS = 500;
 
 type TerminalCommandTask = CommandTaskInfo;
 
+const globalTerminalCommandTasks = new Map<string, TerminalCommandTask>();
+const globalTerminalActiveTaskIds = new Map<string, string>();
+const globalTerminalInputGenerations = new Map<string, number>();
+const globalTerminalWriteQueues = new Map<string, Promise<void>>();
+const globalTerminalOutputChunks: TerminalOutputChunk[] = [];
+const globalTerminalOutputChunkCounts = new Map<string, number>();
+const globalNextTerminalOutputChunkIdRef = { current: 1 };
+const globalPendingTerminalCleanupIds = new Set<string>();
+const observedTerminalCleanupTails = new WeakSet<Promise<void>>();
+
+export const pruneSettledCommandTasks = (
+  tasks: Map<string, TerminalCommandTask>,
+  maxTasks = MAX_TRACKED_COMMAND_TASKS,
+): void => {
+  if (tasks.size <= maxTasks) {
+    return;
+  }
+
+  const settledTasks = Array.from(tasks.values())
+    .filter((task) => task.status === "completed" || task.status === "failed")
+    .sort((a, b) => a.updatedAt - b.updatedAt);
+  const removalCount = Math.min(tasks.size - maxTasks, settledTasks.length);
+  for (let index = 0; index < removalCount; index += 1) {
+    tasks.delete(settledTasks[index].taskId);
+  }
+};
+
+export const isCommandTaskOwnershipCurrent = ({
+  taskId,
+  task,
+  activeTaskId,
+  inputGeneration,
+}: {
+  taskId: string;
+  task?: TerminalCommandTask;
+  activeTaskId?: string;
+  inputGeneration?: number;
+}): boolean =>
+  Boolean(
+    task &&
+      task.taskId === taskId &&
+      task.status !== "completed" &&
+      task.status !== "failed" &&
+      activeTaskId === taskId &&
+      task.inputGeneration === inputGeneration,
+  );
+
+export const canDiscardTerminalOwnership = ({
+  terminalId,
+  tasks,
+  activeTaskIds,
+  writeQueues,
+}: {
+  terminalId: string;
+  tasks: Map<string, TerminalCommandTask>;
+  activeTaskIds: Map<string, string>;
+  writeQueues: Map<string, Promise<void>>;
+}): boolean => {
+  if (writeQueues.has(terminalId)) {
+    return false;
+  }
+
+  const activeTaskId = activeTaskIds.get(terminalId);
+  const activeTask = activeTaskId ? tasks.get(activeTaskId) : undefined;
+  return (
+    !activeTask ||
+    activeTask.status === "completed" ||
+    activeTask.status === "failed"
+  );
+};
+
+type TerminalGlobalCleanupState = {
+  tasks: Map<string, TerminalCommandTask>;
+  activeTaskIds: Map<string, string>;
+  inputGenerations: Map<string, number>;
+  writeQueues: Map<string, Promise<void>>;
+  outputChunks: TerminalOutputChunk[];
+  outputChunkCounts: Map<string, number>;
+  pendingCleanupIds: Set<string>;
+};
+
+export const flushDeferredTerminalCleanup = (
+  terminalId: string,
+  state: TerminalGlobalCleanupState,
+): boolean => {
+  if (
+    !state.pendingCleanupIds.has(terminalId) ||
+    !canDiscardTerminalOwnership({
+      terminalId,
+      tasks: state.tasks,
+      activeTaskIds: state.activeTaskIds,
+      writeQueues: state.writeQueues,
+    })
+  ) {
+    return false;
+  }
+
+  const retainedChunks = state.outputChunks.filter(
+    (chunk) => chunk.terminalId !== terminalId,
+  );
+  state.outputChunks.splice(0, state.outputChunks.length, ...retainedChunks);
+  state.outputChunkCounts.delete(terminalId);
+  state.activeTaskIds.delete(terminalId);
+  state.inputGenerations.delete(terminalId);
+  for (const [taskId, task] of state.tasks) {
+    if (task.terminalId === terminalId) {
+      state.tasks.delete(taskId);
+    }
+  }
+  state.pendingCleanupIds.delete(terminalId);
+  return true;
+};
+
+const globalTerminalCleanupState: TerminalGlobalCleanupState = {
+  tasks: globalTerminalCommandTasks,
+  activeTaskIds: globalTerminalActiveTaskIds,
+  inputGenerations: globalTerminalInputGenerations,
+  writeQueues: globalTerminalWriteQueues,
+  outputChunks: globalTerminalOutputChunks,
+  outputChunkCounts: globalTerminalOutputChunkCounts,
+  pendingCleanupIds: globalPendingTerminalCleanupIds,
+};
+
+const flushGlobalTerminalCleanup = (terminalId: string): boolean => {
+  const cleaned = flushDeferredTerminalCleanup(
+    terminalId,
+    globalTerminalCleanupState,
+  );
+  if (cleaned) {
+    return true;
+  }
+
+  const queueTail = globalTerminalWriteQueues.get(terminalId);
+  if (queueTail && !observedTerminalCleanupTails.has(queueTail)) {
+    observedTerminalCleanupTails.add(queueTail);
+    void queueTail.finally(() => {
+      observedTerminalCleanupTails.delete(queueTail);
+      flushGlobalTerminalCleanup(terminalId);
+    });
+  }
+  return false;
+};
+
+const requestGlobalTerminalCleanup = (terminalId: string): boolean => {
+  globalPendingTerminalCleanupIds.add(terminalId);
+  return flushGlobalTerminalCleanup(terminalId);
+};
+
 type TerminalTab = {
   id: string;
 };
@@ -302,6 +450,40 @@ export const countSubmittedTerminalLines = (data: string): number => {
   return (data.match(/\r\n|\r|\n/g) || []).length;
 };
 
+// Sentinel stored in terminalActiveTaskIdByTerminalIdRef when a user submits
+// a command by typing directly into the terminal (the onData path), rather
+// than through executeInTerminal. Manual input never gets its own taskId,
+// but it does take over the PTY's foreground process just like an
+// executeInTerminal-launched command would — so any previously-approved
+// taskId recorded for that terminal must stop being considered "current"
+// the moment the user submits their own command line, otherwise
+// interruptCommand could still send Ctrl+C to that unrelated manual command.
+export const MANUAL_TERMINAL_INPUT_TASK_MARKER = "manual-terminal-input";
+
+export async function runSerializedTerminalOperation<T>(
+  queue: Map<string, Promise<void>>,
+  terminalId: string,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const previousOperation = queue.get(terminalId) ?? Promise.resolve();
+  const operationResult = previousOperation
+    .catch(() => undefined)
+    .then(operation);
+  const queueTail = operationResult.then(
+    () => undefined,
+    () => undefined,
+  );
+  queue.set(terminalId, queueTail);
+
+  try {
+    return await operationResult;
+  } finally {
+    if (queue.get(terminalId) === queueTail) {
+      queue.delete(terminalId);
+    }
+  }
+}
+
 type CompletionSignalParseResult = {
   completionSignalBuffer: string;
   completed: boolean;
@@ -349,6 +531,40 @@ export const parseCompletionSignalFromTerminalOutput = ({
     completed: true,
     completionCount: completionMatches.length,
     exitCode: Number.isFinite(parsedExitCode) ? parsedExitCode : undefined,
+  };
+};
+
+export const parseCompletionSignalFromTerminalChunks = ({
+  completionSignalBuffer,
+  lastBufferedTerminalChunkId,
+  terminalChunks,
+}: {
+  completionSignalBuffer: string;
+  lastBufferedTerminalChunkId: number;
+  terminalChunks: Array<{ id: number; text: string }>;
+}): CompletionSignalParseResult & { lastBufferedTerminalChunkId: number } => {
+  const newTerminalChunks = terminalChunks.filter(
+    (chunk) => chunk.id > lastBufferedTerminalChunkId,
+  );
+  if (newTerminalChunks.length === 0) {
+    return {
+      completionSignalBuffer,
+      completed: false,
+      completionCount: 0,
+      exitCode: undefined,
+      lastBufferedTerminalChunkId,
+    };
+  }
+
+  const latestTerminalChunkId = newTerminalChunks[newTerminalChunks.length - 1].id;
+  const completionResult = parseCompletionSignalFromTerminalOutput({
+    completionSignalBuffer,
+    terminalOutputChunk: newTerminalChunks.map((chunk) => chunk.text).join(""),
+  });
+
+  return {
+    ...completionResult,
+    lastBufferedTerminalChunkId: latestTerminalChunkId,
   };
 };
 
@@ -520,6 +736,10 @@ export const mergeCommandTask = ({
     updatedAt: now,
     finishedAt: patch.finishedAt ?? current?.finishedAt ?? base?.finishedAt,
     exitCode: patch.exitCode ?? current?.exitCode ?? base?.exitCode,
+    inputGeneration:
+      patch.inputGeneration ??
+      current?.inputGeneration ??
+      base?.inputGeneration,
   };
 };
 
@@ -708,16 +928,36 @@ const TerminalPanel = forwardRef(
   const terminalTabWrapperRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const xtermRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
-  const terminalOutputChunksRef = useRef<TerminalOutputChunk[]>([]);
-  const terminalOutputChunkCountsRef = useRef<Map<string, number>>(new Map());
-  const nextTerminalOutputChunkIdRef = useRef(1);
+  const terminalOutputChunksRef = useRef(globalTerminalOutputChunks);
+  const terminalOutputChunkCountsRef = useRef(globalTerminalOutputChunkCounts);
+  const nextTerminalOutputChunkIdRef = globalNextTerminalOutputChunkIdRef;
   const lastExecutedCommandByTerminalIdRef = useRef<Map<string, string>>(new Map());
   const terminalCwdRef = useRef<string | null>(workingDir);
   const terminalCwdSignalBufferRef = useRef<string>("");
   const terminalCwdByTerminalIdRef = useRef<Map<string, string>>(new Map());
   const terminalCwdSignalBufferByTerminalIdRef = useRef<Map<string, string>>(new Map());
   const activeSessionKeyRef = useRef<string>("");
-  const terminalCommandTasksRef = useRef<Map<string, TerminalCommandTask>>(new Map());
+  const terminalCommandTasksRef = useRef(globalTerminalCommandTasks);
+  // Tracks, per terminalId, the taskId of the most recently started command
+  // for that PTY. interruptCommand uses this to refuse sending Ctrl+C when
+  // the caller's taskId is no longer the terminal's current foreground
+  // command — e.g. it already completed and a newer, unrelated command has
+  // since started in the same tab — instead of only checking that some
+  // (possibly stale) task entry exists for that terminalId.
+  const terminalActiveTaskIdByTerminalIdRef = useRef(globalTerminalActiveTaskIds);
+  // The per-terminal write queue serializes ownership changes with PTY
+  // writes. This generation additionally protects the short gap after a
+  // queued command write resolves but before executeInTerminal records its
+  // taskId: if the next queued operation claims the terminal first, the
+  // older command must not overwrite that newer ownership marker.
+  const terminalInputGenerationByTerminalIdRef = useRef(globalTerminalInputGenerations);
+  const terminalWriteQueueByTerminalIdRef = useRef(globalTerminalWriteQueues);
+  const claimTerminalForNewInput = (terminalId: string): number => {
+    const nextGeneration =
+      (terminalInputGenerationByTerminalIdRef.current.get(terminalId) ?? 0) + 1;
+    terminalInputGenerationByTerminalIdRef.current.set(terminalId, nextGeneration);
+    return nextGeneration;
+  };
   activeSessionKeyRef.current = getScopedSessionKey(
     getWorkspaceSessionKey(
       workingDirRef.current || workingDir || "default",
@@ -796,21 +1036,7 @@ const TerminalPanel = forwardRef(
   }, []);
 
   const cleanupTrackedTasks = useCallback(() => {
-    const tasks = terminalCommandTasksRef.current;
-    if (tasks.size <= MAX_TRACKED_COMMAND_TASKS) {
-      return;
-    }
-
-    const sorted = Array.from(tasks.values()).sort(
-      (a, b) => a.updatedAt - b.updatedAt,
-    );
-    const overflow = sorted.length - MAX_TRACKED_COMMAND_TASKS;
-    for (let i = 0; i < overflow; i++) {
-      const task = sorted[i];
-      if (task) {
-        tasks.delete(task.taskId);
-      }
-    }
+    pruneSettledCommandTasks(terminalCommandTasksRef.current);
   }, []);
 
   const upsertCommandTask = useCallback(
@@ -832,6 +1058,9 @@ const TerminalPanel = forwardRef(
 
       terminalCommandTasksRef.current.set(taskId, next);
       cleanupTrackedTasks();
+      if (next.terminalId && globalPendingTerminalCleanupIds.has(next.terminalId)) {
+        flushGlobalTerminalCleanup(next.terminalId);
+      }
       return next;
     },
     [cleanupTrackedTasks],
@@ -842,10 +1071,10 @@ const TerminalPanel = forwardRef(
       return;
     }
 
-    terminalOutputChunksRef.current = terminalOutputChunksRef.current.filter(
-      (chunk) => chunk.terminalId !== terminalId,
-    );
-    terminalOutputChunkCountsRef.current.delete(terminalId);
+    if (!requestGlobalTerminalCleanup(terminalId)) {
+      return;
+    }
+
     lastExecutedCommandByTerminalIdRef.current.delete(terminalId);
     terminalCwdByTerminalIdRef.current.delete(terminalId);
     terminalCwdSignalBufferByTerminalIdRef.current.delete(terminalId);
@@ -1190,7 +1419,10 @@ const TerminalPanel = forwardRef(
   useImperativeHandle(
     ref,
     (): TerminalBridgeHandle => ({
-      executeInTerminal: async (command: string): Promise<ExecuteInTerminalResult> => {
+      executeInTerminal: async (
+        command: string,
+        options?: { signal?: AbortSignal },
+      ): Promise<ExecuteInTerminalResult> => {
         console.log("📡 executeInTerminal called with command:", command);
         console.log("📡 useRealTerminal:", useRealTerminal, "isOpen:", isOpen);
 
@@ -1218,49 +1450,73 @@ const TerminalPanel = forwardRef(
         let taskStartedAt: number | undefined;
         try {
           terminalId = session.terminalId as string;
-
-          // Capture the marker *before* appending the command line so the
-          // output returned to the agent includes the command itself, matching
-          // VS Code's getTerminalOutput behavior. appendTerminalOutputChunk
-          // assigns the current ref value to the new chunk then increments it,
-          // so reading the ref afterwards would point past the command line and
-          // exclude it from the captured output.
-          commandMarkerId = nextTerminalOutputChunkIdRef.current;
-          appendTerminalOutputChunk(`${command}\n`, "synthetic", terminalId);
-          lastExecutedCommandByTerminalIdRef.current.set(terminalId, command);
           taskId = `cmd-task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-          taskStartedAt = Date.now();
           const terminalInput = `${command}\n`;
           const submittedLineCount = countSubmittedTerminalLines(terminalInput);
-          // Increment before awaiting the write because the PTY can flush a
-          // completion before invoke() resolves. Count each submission so a
-          // multi-line command reserves one slot per completion.
-          pendingWorkspaceSignalRef.current += submittedLineCount;
-          try {
-            // Write the command to the terminal with newline to execute it
-            await invoke("write_to_terminal", {
-              terminalId,
-              data: terminalInput,
-            });
-          } catch (writeError) {
-            pendingWorkspaceSignalRef.current = Math.max(
-              0,
-              pendingWorkspaceSignalRef.current - submittedLineCount,
-            );
-            throw writeError;
-          }
-          upsertCommandTask(taskId, {}, {
-            command,
-            commandMarkerId,
+
+          const launchResult = await runSerializedTerminalOperation(
+            terminalWriteQueueByTerminalIdRef.current,
             terminalId,
-            status: "running",
-            startedAt: taskStartedAt,
-          });
+            async () => {
+              if (options?.signal?.aborted) {
+                const abortError = new Error("Terminal command launch was cancelled");
+                abortError.name = "AbortError";
+                throw abortError;
+              }
+
+              // The output marker, synthetic command chunk, ownership claim,
+              // task registration, and PTY write must be ordered together.
+              // Otherwise an already-queued manual command can execute first
+              // while its output is still captured after this task's marker.
+              const markerId = nextTerminalOutputChunkIdRef.current;
+              appendTerminalOutputChunk(`${command}\n`, "synthetic", terminalId);
+              lastExecutedCommandByTerminalIdRef.current.set(terminalId, command);
+              const startedAt = Date.now();
+              const inputGeneration = claimTerminalForNewInput(terminalId);
+              pendingWorkspaceSignalRef.current += submittedLineCount;
+              upsertCommandTask(taskId, {}, {
+                command,
+                commandMarkerId: markerId,
+                terminalId,
+                status: "running",
+                startedAt,
+                inputGeneration,
+              });
+
+              try {
+                await invoke("write_to_terminal", {
+                  terminalId,
+                  data: terminalInput,
+                });
+              } catch (writeError) {
+                pendingWorkspaceSignalRef.current = Math.max(
+                  0,
+                  pendingWorkspaceSignalRef.current - submittedLineCount,
+                );
+                upsertCommandTask(taskId, {
+                  status: "failed",
+                  finishedAt: Date.now(),
+                });
+                throw writeError;
+              }
+
+              if (
+                terminalInputGenerationByTerminalIdRef.current.get(terminalId) ===
+                inputGeneration
+              ) {
+                terminalActiveTaskIdByTerminalIdRef.current.set(terminalId, taskId);
+              }
+
+              return { markerId, startedAt };
+            },
+          );
+          commandMarkerId = launchResult.markerId;
+          taskStartedAt = launchResult.startedAt;
           console.log("✅ Command successfully sent to terminal");
           return { success: true, commandMarkerId, taskId };
         } catch (error) {
           console.error("❌ Failed to execute command in terminal:", error);
-          if (taskId) {
+          if (taskId && terminalCommandTasksRef.current.has(taskId)) {
             if (terminalId && commandMarkerId !== undefined) {
               upsertCommandTask(taskId, {}, {
                 command,
@@ -1298,6 +1554,7 @@ const TerminalPanel = forwardRef(
         const resolvedTerminalId = trackedTask?.terminalId;
 
         let completed = false;
+        let superseded = false;
         let completionExitCode: number | undefined;
         let completionSignalBuffer = "";
         let lastBufferedTerminalChunkId = 0;
@@ -1317,47 +1574,73 @@ const TerminalPanel = forwardRef(
           return chunk.terminalId === undefined || chunk.terminalId === resolvedTerminalId;
         };
 
-        while (Date.now() - startTime < timeoutMs) {
-          const chunks = terminalOutputChunksRef.current.filter(
+        const stillOwnsTerminal = (): boolean => {
+          if (!taskId || !trackedTask?.terminalId) {
+            return true;
+          }
+          return isCommandTaskOwnershipCurrent({
+            taskId,
+            task: terminalCommandTasksRef.current.get(taskId),
+            activeTaskId: terminalActiveTaskIdByTerminalIdRef.current.get(
+              trackedTask.terminalId,
+            ),
+            inputGeneration: terminalInputGenerationByTerminalIdRef.current.get(
+              trackedTask.terminalId,
+            ),
+          });
+        };
+
+        const consumeAvailableCompletionSignals = (): void => {
+          const terminalChunks = terminalOutputChunksRef.current.filter(
             (chunk) =>
               chunk.id >= sinceChunkId &&
+              chunk.source === "terminal" &&
               matchesTaskTerminal(chunk),
           );
-          const terminalChunks = chunks.filter((chunk) => chunk.source === "terminal");
-          const latestTerminalChunkId =
-            terminalChunks.length > 0
-              ? terminalChunks[terminalChunks.length - 1].id
-              : 0;
-          if (latestTerminalChunkId > lastBufferedTerminalChunkId) {
-            const newTerminalOutput = terminalChunks
-              .filter((chunk) => chunk.id > lastBufferedTerminalChunkId)
-              .map((chunk) => chunk.text)
-              .join("");
+          const completionResult = parseCompletionSignalFromTerminalChunks({
+            completionSignalBuffer,
+            lastBufferedTerminalChunkId,
+            terminalChunks,
+          });
+          completionSignalBuffer = completionResult.completionSignalBuffer;
+          lastBufferedTerminalChunkId =
+            completionResult.lastBufferedTerminalChunkId;
 
-            lastBufferedTerminalChunkId = latestTerminalChunkId;
+          if (completionResult.completed) {
+            completionExitCode = completionResult.exitCode;
+            completed = true;
+          }
+        };
 
-            if (newTerminalOutput) {
-              const completionResult = parseCompletionSignalFromTerminalOutput({
-                completionSignalBuffer,
-                terminalOutputChunk: newTerminalOutput,
-              });
-              completionSignalBuffer = completionResult.completionSignalBuffer;
-
-              if (completionResult.completed) {
-                completionExitCode = completionResult.exitCode;
-                completed = true;
-                break;
-              }
-            }
+        while (Date.now() - startTime < timeoutMs) {
+          if (!stillOwnsTerminal()) {
+            superseded = true;
+            break;
+          }
+          consumeAvailableCompletionSignals();
+          if (completed) {
+            break;
           }
 
           await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
         }
 
+        // A completion signal can arrive during the final polling sleep. Read
+        // and parse that last snapshot before reporting a timeout; otherwise
+        // the caller may send Ctrl+C to a command that already completed.
+        if (!completed && !superseded && stillOwnsTerminal()) {
+          consumeAvailableCompletionSignals();
+        } else if (!completed && !superseded) {
+          superseded = true;
+        }
+
         const matchedChunks = terminalOutputChunksRef.current.filter(
           (chunk) =>
             chunk.id >= sinceChunkId &&
-            matchesTaskTerminal(chunk),
+            matchesTaskTerminal(chunk) &&
+            (!superseded ||
+              chunk.source !== "terminal" ||
+              chunk.id <= lastBufferedTerminalChunkId),
         );
         const combined = sanitizeTerminalOutputForDisplay(
           matchedChunks.map((chunk) => chunk.text).join(""),
@@ -1375,6 +1658,11 @@ const TerminalPanel = forwardRef(
               status: getCommandTaskStatusForCompletion(completionExitCode),
               finishedAt: Date.now(),
               exitCode: completionExitCode,
+            });
+          } else if (superseded) {
+            upsertCommandTask(taskId, {
+              status: "failed",
+              finishedAt: Date.now(),
             });
           } else if (Date.now() - startTime >= timeoutMs) {
             upsertCommandTask(taskId, {
@@ -1401,7 +1689,99 @@ const TerminalPanel = forwardRef(
           completed,
           exitCode: completionExitCode,
           timedOut: !completed && Date.now() - startTime >= timeoutMs,
+          superseded,
         };
+      },
+      interruptCommand: async (
+        taskId?: string,
+      ): Promise<{ success: boolean; error?: string }> => {
+        // A caller-supplied taskId identifies a *specific* command's PTY. A
+        // long-running task can be evicted from the bounded task map (by
+        // other commands) or the panel can be recreated while that PTY is
+        // still alive, so if the task was supplied but isn't tracked, we
+        // must not guess by falling back to whatever terminal happens to be
+        // active right now — that could send Ctrl+C to an unrelated,
+        // unapproved command in another tab. Only fall back to the active
+        // session when no taskId was supplied at all (caller has no
+        // specific target in mind).
+        if (taskId) {
+          const trackedTask = terminalCommandTasksRef.current.get(taskId);
+          if (!trackedTask?.terminalId) {
+            return {
+              success: false,
+              error: `No tracked terminal session for task ${taskId}; refusing to interrupt an unrelated terminal`,
+            };
+          }
+
+          // A tracked task entry alone doesn't prove this command still
+          // owns its PTY's foreground process: the map retains completed
+          // tasks until evicted, and the same terminalId can be reused by a
+          // later, unrelated command. Refuse unless the task is still
+          // actually running AND is still the most recently started command
+          // on that terminalId — otherwise sending Ctrl+C could interrupt
+          // whatever unrelated work has since taken over that terminal.
+          try {
+            return await runSerializedTerminalOperation(
+              terminalWriteQueueByTerminalIdRef.current,
+              trackedTask.terminalId,
+              async () => {
+                const currentTask = terminalCommandTasksRef.current.get(taskId);
+                const isTaskFinished =
+                  currentTask?.status === "completed" ||
+                  currentTask?.status === "failed";
+                const stillOwnsTerminal =
+                  currentTask?.terminalId === trackedTask.terminalId &&
+                  terminalActiveTaskIdByTerminalIdRef.current.get(trackedTask.terminalId) === taskId;
+                if (isTaskFinished || !stillOwnsTerminal) {
+                  return {
+                    success: false,
+                    error: `Task ${taskId} is no longer the active command on its terminal; refusing to interrupt an unrelated terminal`,
+                  };
+                }
+
+                await invoke("write_to_terminal", {
+                  terminalId: trackedTask.terminalId,
+                  data: "\x03",
+                });
+                return { success: true };
+              },
+            );
+          } catch (error) {
+            console.error("❌ Failed to interrupt terminal command:", error);
+            return {
+              success: false,
+              error: error instanceof Error ? error.message : String(error),
+            };
+          }
+        }
+
+        const terminalId = getActiveTerminalSession()?.terminalId;
+
+        if (!terminalId) {
+          return {
+            success: false,
+            error: "No terminal session available to interrupt",
+          };
+        }
+
+        try {
+          // Write Ctrl+C (SIGINT) directly to the PTY — the same signal a
+          // user pressing Ctrl+C in the terminal would send — so an
+          // approved-but-cancelled command is actually asked to stop
+          // running instead of merely being abandoned by the JS-side wait.
+          await runSerializedTerminalOperation(
+            terminalWriteQueueByTerminalIdRef.current,
+            terminalId,
+            () => invoke("write_to_terminal", { terminalId, data: "\x03" }),
+          );
+          return { success: true };
+        } catch (error) {
+          console.error("❌ Failed to interrupt terminal command:", error);
+          return {
+            success: false,
+            error: error instanceof Error ? error.message : String(error),
+          };
+        }
       },
       getCommandTaskStatus: (taskId: string): CommandTaskInfo | null => {
         if (!taskId) {
@@ -1409,6 +1789,15 @@ const TerminalPanel = forwardRef(
         }
         const task = terminalCommandTasksRef.current.get(taskId);
         return task ? { ...task } : null;
+      },
+      markCommandTaskFailed: (taskId: string): void => {
+        if (!terminalCommandTasksRef.current.has(taskId)) {
+          return;
+        }
+        upsertCommandTask(taskId, {
+          status: "failed",
+          finishedAt: Date.now(),
+        });
       },
       listCommandTasks: (): CommandTaskInfo[] => {
         return Array.from(terminalCommandTasksRef.current.values()).sort(
@@ -1707,10 +2096,23 @@ const TerminalPanel = forwardRef(
           }
           if (id) {
             try {
-              await invoke("write_to_terminal", {
-                terminalId: id,
-                data: data,
-              });
+              await runSerializedTerminalOperation(
+                terminalWriteQueueByTerminalIdRef.current,
+                id,
+                async () => {
+                if (submittedLineCount > 0) {
+                  claimTerminalForNewInput(id);
+                  terminalActiveTaskIdByTerminalIdRef.current.set(
+                    id,
+                    MANUAL_TERMINAL_INPUT_TASK_MARKER,
+                  );
+                }
+                await invoke("write_to_terminal", {
+                  terminalId: id,
+                  data,
+                });
+              },
+              );
             } catch (writeError) {
               pendingWorkspaceSignalRef.current = Math.max(
                 0,
@@ -2958,10 +3360,21 @@ const TerminalPanel = forwardRef(
 
       if (session?.terminalId) {
         try {
-          await invoke("write_to_terminal", {
-            terminalId: session.terminalId,
-            data: "\u0015\fpwd\n",
-          });
+          await runSerializedTerminalOperation(
+            terminalWriteQueueByTerminalIdRef.current,
+            session.terminalId,
+            async () => {
+              claimTerminalForNewInput(session.terminalId);
+              terminalActiveTaskIdByTerminalIdRef.current.set(
+                session.terminalId,
+                MANUAL_TERMINAL_INPUT_TASK_MARKER,
+              );
+              await invoke("write_to_terminal", {
+                terminalId: session.terminalId,
+                data: "\u0015\fpwd\n",
+              });
+            },
+          );
           return;
         } catch (error) {
           console.warn("Failed to clear backend terminal:", error);

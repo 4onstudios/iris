@@ -40,42 +40,58 @@ jest.mock("../src/components/WelcomeBackdrop", () => ({
 
 jest.mock("../src/containers/TextField", () => ({
   __esModule: true,
-  default: ({ onSubmit }: { onSubmit: (value: string) => void }) => (
-    <button data-testid="send" onClick={() => onSubmit("test prompt")}>Send</button>
+  default: ({
+    onSubmit,
+    disabled,
+  }: {
+    onSubmit: (value: string) => void;
+    disabled?: boolean;
+  }) => (
+    <button
+      data-testid="send"
+      disabled={disabled}
+      onClick={() => onSubmit("test prompt")}
+    >
+      Send
+    </button>
+  ),
+}));
+
+jest.mock("../src/components/CommandConfirmation", () => ({
+  __esModule: true,
+  CommandConfirmationMessage: ({
+    command,
+    onApprove,
+    onAlwaysAllow,
+    onSkip,
+  }: {
+    command: string;
+    onApprove: () => void;
+    onAlwaysAllow?: () => void;
+    onSkip: () => void;
+  }) => (
+    <div data-testid="confirmation-message">
+      <div data-testid="confirmation-command">{command}</div>
+      <button data-testid="confirm-allow" onClick={() => void onApprove()}>
+        Allow
+      </button>
+      {typeof onAlwaysAllow === "function" ? (
+        <button data-testid="confirm-always-allow" onClick={() => void onAlwaysAllow()}>
+          Always Allow
+        </button>
+      ) : null}
+      <button data-testid="confirm-skip" onClick={() => void onSkip()}>
+        Skip
+      </button>
+    </div>
   ),
 }));
 
 jest.mock("../src/containers/ChatMessage", () => ({
   __esModule: true,
-  default: ({ children }: { children?: any }) => {
-    if (children && typeof children === "object" && children.type === "command_confirmation") {
-      return (
-        <div data-testid="confirmation-message">
-          <div data-testid="confirmation-command">{children.command}</div>
-          {typeof children.onApprove === "function" ? (
-            <button data-testid="confirm-allow" onClick={() => void children.onApprove()}>
-              Allow
-            </button>
-          ) : null}
-          {typeof children.onAlwaysAllow === "function" ? (
-            <button
-              data-testid="confirm-always-allow"
-              onClick={() => void children.onAlwaysAllow()}
-            >
-              Always Allow
-            </button>
-          ) : null}
-          {typeof children.onSkip === "function" ? (
-            <button data-testid="confirm-skip" onClick={() => children.onSkip()}>
-              Skip
-            </button>
-          ) : null}
-        </div>
-      );
-    }
-
-    return <div data-testid="chat-message">{typeof children === "string" ? children : ""}</div>;
-  },
+  default: ({ children }: { children?: any }) => (
+    <div data-testid="chat-message">{typeof children === "string" ? children : ""}</div>
+  ),
 }));
 
 jest.mock("../src/components/ModelSelector", () => ({
@@ -321,6 +337,7 @@ describe("ChatBot approval modes", () => {
     await flush();
 
     expect(container.querySelector('[data-testid="confirmation-message"]')?.textContent).toContain("echo hello");
+    expect((container.querySelector('[data-testid="send"]') as HTMLButtonElement).disabled).toBe(true);
 
     const calledUrls = fetchMock.mock.calls.map((call) => String(call[0]));
     expect(calledUrls).toContain("/api/agent/chat");
@@ -597,7 +614,10 @@ describe("ChatBot approval modes", () => {
     expect(container.textContent).not.toContain("build ok");
     expect(container.textContent).not.toContain("all tests passed");
 
-    expect(executeInTerminal).toHaveBeenCalledWith("npm test");
+    expect(executeInTerminal).toHaveBeenCalledWith(
+      "npm test",
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     expect(waitForCommandOutput).toHaveBeenCalledWith(
       expect.objectContaining({ sinceChunkId: 17 }),
     );
@@ -1126,7 +1146,7 @@ describe("ChatBot approval modes", () => {
     expect(String(lastHistoryEntry.content)).toContain("approved");
   });
 
-  it("keeps newer chat turns when approving an older confirmation", async () => {
+  it("blocks newer chat turns while a confirmation is pending", async () => {
     let chatRequestCount = 0;
     fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {
       const requestUrl = String(url);
@@ -1209,15 +1229,16 @@ describe("ChatBot approval modes", () => {
       "echo from old turn",
     );
 
-    // Newer turn while old confirmation is still visible.
+    // A newer turn must be blocked while the old confirmation is pending.
     await act(async () => {
       sendButton.click();
     });
     await flush(6);
 
-    expect(container.textContent).toContain("Second response");
+    expect(chatRequestCount).toBe(1);
+    expect(container.textContent).not.toContain("Second response");
 
-    // Approve old confirmation; this must NOT wipe newer turns.
+    // Approve the pending confirmation, then the original turn can continue.
     const allowButton = container.querySelector('[data-testid="confirm-allow"]') as HTMLButtonElement;
     expect(allowButton).toBeTruthy();
 
@@ -1227,7 +1248,7 @@ describe("ChatBot approval modes", () => {
     await flush(8);
 
     expect(container.textContent).toContain("Second response");
-    expect(container.textContent).toContain("Continuation after old confirmation");
+    expect(container.textContent).not.toContain("Continuation after old confirmation");
   });
 
   it("continues agent turn with skip result when confirmation is skipped", async () => {

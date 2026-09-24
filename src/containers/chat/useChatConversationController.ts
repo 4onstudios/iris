@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { CompletionTracker } from "../../agent/utils/contextStore";
 import { agentHeaders, resolveApiUrl } from "../../library/agentApi";
 import { clearAllDiffs } from "../../library/diff";
@@ -10,6 +10,7 @@ import { getContextEntryKind, getContextPreviewSource } from "./contextEntry";
 import { runModelProviderPreflight } from "./providerPreflight";
 import { initializeConversationSetup } from "./conversationSetup";
 import { runConversationLoop } from "./conversationRunner";
+import { isConfirmationFlowGuardActive } from "./commandConfirmationFlow";
 import { patchAssistantMessage } from "./messageState";
 import { normalizeAndDedupeToolResults } from "./finalResultProcessor";
 import type { AnyRecord, ChatToolResult } from "./core";
@@ -22,8 +23,26 @@ const TERMINAL_REF_TIMEOUT = 6000;
 const TERMINAL_READY_TIMEOUT = 15000;
 const DEFAULT_TERMINAL_OUTPUT_WAIT_MS = 25000;
 const MAX_TERMINAL_OUTPUT_WAIT_MS = 10 * 60 * 1000;
+const POST_INTERRUPT_COMPLETION_WAIT_MS = 5000;
 const ATTACHMENT_PREVIEW_MAX_EDGE_PX = 240;
 const MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH = 180_000;
+
+export const forwardAbortSignal = (
+  parentSignal: AbortSignal | undefined,
+  childController: AbortController,
+): (() => void) => {
+  if (!parentSignal) {
+    return () => undefined;
+  }
+
+  const forwardAbort = () => childController.abort();
+  parentSignal.addEventListener("abort", forwardAbort, { once: true });
+  if (parentSignal.aborted) {
+    childController.abort();
+  }
+
+  return () => parentSignal.removeEventListener("abort", forwardAbort);
+};
 
 type CommandExecutionResult = {
   result: AnyRecord;
@@ -51,6 +70,7 @@ type UseChatConversationControllerArgs = {
   markConfirmationPending: (confirmation: AnyRecord) => string[];
   markResolvedFromKeys: (keys: string[]) => void;
   clearPendingFromKeys: (keys: string[]) => void;
+  pendingCommandConfirmationRef: MutableRefObject<boolean>;
   buildQuestionKnowledgeContext: (args: {
     question: string;
     anchorId?: string;
@@ -73,11 +93,47 @@ type UseChatConversationControllerResult = {
       preserveLastMessage?: boolean;
       continuationMessageId?: string;
       toolResults?: ChatToolResult[];
+      continuationGeneration?: number;
+      continuationGuard?: () => boolean;
+      abortSignal?: AbortSignal;
     },
   ) => Promise<void>;
   onStopGeneration: () => void;
   handleQueuedPromptSelect: (index: number) => void;
   handleQueuedPromptRemove: (index: number) => void;
+  // Holds 0 when no confirmation flow is active, or the token identifying
+  // the currently active flow (see commandConfirmationFlow.ts). Callers
+  // should treat any nonzero value as an additional send-blocking signal
+  // alongside isGenerating.
+  confirmationFlowActiveRef: MutableRefObject<number>;
+  // Tokens of confirmation flows that have been invalidated (force-end,
+  // session switch) — see invalidateActiveConfirmationFlow in
+  // commandConfirmationFlow.ts, which callers should use instead of
+  // resetting confirmationFlowActiveRef.current directly.
+  invalidatedConfirmationFlowTokensRef: MutableRefObject<Set<number>>;
+  // True only while a command confirmed by the active flow is genuinely
+  // executing (network request in flight / awaiting terminal output).
+  // invalidateActiveConfirmationFlow reads this to decide whether the guard
+  // can be released immediately or must wait for that execution to settle.
+  confirmationFlowExecutingRef: MutableRefObject<boolean>;
+  // Version counter that increments every time
+  // confirmationFlowActiveRef.current actually changes. Depend on this
+  // (not the ref itself) in any memo/prop that needs to recompute when the
+  // guard's value changes, since mutating a ref does not itself schedule a
+  // render.
+  confirmationFlowVersion: number;
+  // Call after invoking invalidateActiveConfirmationFlow (or any other
+  // direct mutation of confirmationFlowActiveRef.current) from outside this
+  // hook, so confirmationFlowVersion is bumped and dependents re-render.
+  notifyConfirmationFlowChanged: () => void;
+  // Canonical "is a confirmation flow currently holding the send guard?"
+  // value, already correctly derived from confirmationFlowVersion.
+  // Consumers (e.g. ChatBot.tsx's composer `disabled` prop) should use this
+  // instead of computing their own `Boolean(confirmationFlowActiveRef.current)`
+  // — see isConfirmationFlowGuardActive in commandConfirmationFlow.ts for
+  // why duplicating that check invites the same staleness bug in a new
+  // spot.
+  isConfirmationFlowActive: boolean;
 };
 
 export const registerActiveRunController = (
@@ -127,6 +183,68 @@ const waitForCondition = (
     };
     check();
   });
+};
+
+// Throws if the given signal is already aborted. Used to bail out of the
+// terminal execution path early (best-effort — the underlying terminal
+// command itself keeps running, but the app stops waiting on it) so an
+// invalidated confirmation flow's guard can settle promptly instead of
+// only once a long timeout elapses.
+const throwIfAborted = (abortSignal?: AbortSignal): void => {
+  if (abortSignal?.aborted) {
+    throw new DOMException("Command execution cancelled", "AbortError");
+  }
+};
+
+// Races a promise against an abort signal, rejecting as soon as the signal
+// fires instead of waiting for the promise to settle on its own. Only
+// appropriate when abandoning the promise early has no side effect the
+// caller needs to keep guarding against (e.g. nothing has been launched
+// yet) — see registerAbortListener for the case where an abort must
+// instead trigger real cancellation while still awaiting settlement.
+const raceWithAbort = <T = any,>(promise: Promise<T>, abortSignal?: AbortSignal): Promise<T> => {
+  if (!abortSignal) {
+    return promise;
+  }
+
+  throwIfAborted(abortSignal);
+
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Command execution cancelled", "AbortError"));
+    abortSignal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        abortSignal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        abortSignal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+};
+
+// Registers a listener that fires onAbort as soon as abortSignal fires (or
+// immediately, if it's already aborted), and returns a cleanup function to
+// remove that listener once the caller no longer needs it. Unlike
+// raceWithAbort, this does not itself resolve/reject anything — it's used
+// where an abort needs to trigger a real side effect (e.g. sending a
+// terminal interrupt) while the caller keeps awaiting the original promise
+// to settle on its own, so the send guard isn't released until whatever
+// that abort triggered has actually had a chance to take effect.
+const registerAbortListener = (abortSignal: AbortSignal | undefined, onAbort: () => void): (() => void) => {
+  if (!abortSignal) {
+    return () => undefined;
+  }
+
+  if (abortSignal.aborted) {
+    onAbort();
+    return () => undefined;
+  }
+
+  abortSignal.addEventListener("abort", onAbort, { once: true });
+  return () => abortSignal.removeEventListener("abort", onAbort);
 };
 
 const createMessageId = (prefix: "user" | "assistant" | "system" = "assistant"): string => {
@@ -265,7 +383,9 @@ const getSkippedContextReason = (file: AnyRecord): string | null => {
   return null;
 };
 
-const executeCommandConfirmation = async ({
+// Exported (alongside registerActiveRunController et al.) purely so it can
+// be unit-tested in isolation without rendering the full ChatBot component.
+export const executeCommandConfirmation = async ({
   confirmation,
   terminalRef,
   onOpenTerminal,
@@ -279,13 +399,15 @@ const executeCommandConfirmation = async ({
   const isTauriMode = isTauri();
 
   if (isTauriMode) {
+    throwIfAborted(abortSignal);
+
     if (onOpenTerminal && !terminalRef?.current?.isTerminalReady?.()) {
       onOpenTerminal();
     }
 
-    const refAvailable = await waitForCondition(
-      () => !!terminalRef?.current,
-      TERMINAL_REF_TIMEOUT,
+    const refAvailable = await raceWithAbort(
+      waitForCondition(() => !!terminalRef?.current, TERMINAL_REF_TIMEOUT),
+      abortSignal,
     );
 
     if (!refAvailable) {
@@ -297,9 +419,9 @@ const executeCommandConfirmation = async ({
     }
 
     if (!terminalRef.current?.isTerminalReady()) {
-      const terminalReady = await waitForCondition(
-        () => terminalRef.current?.isTerminalReady(),
-        TERMINAL_READY_TIMEOUT,
+      const terminalReady = await raceWithAbort(
+        waitForCondition(() => terminalRef.current?.isTerminalReady(), TERMINAL_READY_TIMEOUT),
+        abortSignal,
       );
 
       if (!terminalReady) {
@@ -307,74 +429,173 @@ const executeCommandConfirmation = async ({
       }
     }
 
-    const terminalExecutionResult =
-      await terminalRef.current?.executeInTerminal(confirmation.command);
+    throwIfAborted(abortSignal);
 
-    if (!terminalExecutionResult?.success) {
-      throw new Error(
-        terminalExecutionResult?.error || "Failed to execute in terminal",
-      );
+    const launchBridge = terminalRef.current;
+    if (!launchBridge) {
+      throw new Error("Terminal ref not available");
     }
 
-    const commandMarkerId = terminalExecutionResult?.commandMarkerId;
-    const taskId = terminalExecutionResult?.taskId;
-    const waitForCommandOutput = terminalRef.current?.waitForCommandOutput;
-    const getOutput = terminalRef.current?.getOutput;
-    const toolTimeoutMsRaw =
-      typeof confirmation?.toolArgs?.timeout === "number"
-        ? Number(confirmation.toolArgs.timeout)
-        : NaN;
-    const waitTimeoutMs = Number.isFinite(toolTimeoutMsRaw)
-      ? Math.max(DEFAULT_TERMINAL_OUTPUT_WAIT_MS, Math.min(toolTimeoutMsRaw + 2000, MAX_TERMINAL_OUTPUT_WAIT_MS))
-      : DEFAULT_TERMINAL_OUTPUT_WAIT_MS;
+    let taskId: string | undefined;
+    let abortRequested = false;
+    let interruptRequested = false;
+    let interruptPromise: Promise<void> | null = null;
+    const interruptLaunchedTask = (): Promise<void> => {
+      abortRequested = true;
+      const interrupt = launchBridge.interruptCommand;
+      if (
+        typeof interrupt !== "function" ||
+        !taskId
+      ) {
+        return interruptPromise ?? Promise.resolve();
+      }
 
-    if (typeof commandMarkerId === "number") {
-      if (typeof waitForCommandOutput === "function") {
-        const polledOutput = await waitForCommandOutput({
-          sinceChunkId: commandMarkerId,
-          taskId,
-          timeoutMs: waitTimeoutMs,
+      if (!interruptRequested) {
+        interruptRequested = true;
+        interruptPromise = interrupt(taskId).then(
+          () => undefined,
+          () => undefined,
+        );
+      }
+      return interruptPromise ?? Promise.resolve();
+    };
+    const removeAbortInterruptListener = registerAbortListener(
+      abortSignal,
+      interruptLaunchedTask,
+    );
+
+    try {
+      const terminalExecutionResult =
+        await launchBridge.executeInTerminal(confirmation.command, {
+          signal: abortSignal,
         });
-        if (!polledOutput?.output && typeof getOutput === "function") {
-          const fallback = getOutput({ sinceChunkId: commandMarkerId });
+
+      const commandMarkerId = terminalExecutionResult?.commandMarkerId;
+      taskId = terminalExecutionResult?.taskId;
+      if (abortRequested) {
+        await interruptLaunchedTask();
+      }
+
+      if (!terminalExecutionResult?.success) {
+        throwIfAborted(abortSignal);
+        throw new Error(
+          terminalExecutionResult?.error || "Failed to execute in terminal",
+        );
+      }
+
+      const waitForCommandOutput = launchBridge.waitForCommandOutput;
+      const getOutput = launchBridge.getOutput;
+      const toolTimeoutMsRaw =
+        typeof confirmation?.toolArgs?.timeout === "number"
+          ? Number(confirmation.toolArgs.timeout)
+          : NaN;
+      const waitTimeoutMs = Number.isFinite(toolTimeoutMsRaw)
+        ? Math.max(DEFAULT_TERMINAL_OUTPUT_WAIT_MS, Math.min(toolTimeoutMsRaw + 2000, MAX_TERMINAL_OUTPUT_WAIT_MS))
+        : DEFAULT_TERMINAL_OUTPUT_WAIT_MS;
+
+      if (typeof commandMarkerId === "number") {
+        if (typeof waitForCommandOutput === "function") {
+          // The command has already been written to the PTY at this point, so
+          // unlike the earlier waits above, abandoning this one early would
+          // only stop the JS side from watching it — the underlying process
+          // would keep running with nothing left guarding against a new turn
+          // overlapping with it. Instead, on abort we (a) send a best-effort
+          // terminal interrupt (Ctrl+C) so the command is actually asked to
+          // stop, and (b) keep awaiting this same wait — rather than racing
+          // it away — so the guard is only released once the command's own
+          // output reflects that it actually finished (or this wait's own
+          // timeout elapses), not the moment cancellation was requested.
+          let polledOutput: AnyRecord = await waitForCommandOutput({
+            sinceChunkId: commandMarkerId,
+            taskId,
+            timeoutMs: waitTimeoutMs,
+          });
+
+          if (polledOutput?.superseded === true) {
+            throw new Error(
+              `Terminal command ${taskId || "unknown"} lost terminal ownership`,
+            );
+          }
+
+          if (polledOutput?.timedOut === true && polledOutput?.completed !== true) {
+            // A wait timeout is not process completion. Interrupt the task
+            // while ownership is still verified, then allow a bounded grace
+            // wait for its completion signal. If the process ignores SIGINT
+            // or the signal never arrives, fail explicitly instead of keeping
+            // the confirmation/session guard active forever.
+            await interruptLaunchedTask();
+            polledOutput = await waitForCommandOutput({
+              sinceChunkId: commandMarkerId,
+              taskId,
+              timeoutMs: POST_INTERRUPT_COMPLETION_WAIT_MS,
+            });
+          }
+
+          if (polledOutput?.superseded === true) {
+            throw new Error(
+              `Terminal command ${taskId || "unknown"} lost terminal ownership`,
+            );
+          }
+
+          if (polledOutput?.timedOut === true && polledOutput?.completed !== true) {
+            if (typeof taskId === "string") {
+              launchBridge.markCommandTaskFailed?.(
+                taskId,
+                "Command did not finish after interruption",
+              );
+            }
+            throw new Error(
+              `Terminal command ${taskId || "unknown"} did not finish after interruption`,
+            );
+          }
+
+          throwIfAborted(abortSignal);
+
+          if (!polledOutput?.output && typeof getOutput === "function") {
+            const fallback = getOutput({ sinceChunkId: commandMarkerId });
+            return {
+              result: {
+                ...(typeof taskId === "string" ? { taskId } : {}),
+                commandMarkerId,
+                ...polledOutput,
+                output: fallback.output || polledOutput.output,
+              },
+            };
+          }
           return {
             result: {
               ...(typeof taskId === "string" ? { taskId } : {}),
               commandMarkerId,
-              ...polledOutput,
-              output: fallback.output || polledOutput.output,
+              ...(polledOutput || {}),
             },
           };
         }
-        return {
-          result: {
-            ...(typeof taskId === "string" ? { taskId } : {}),
-            commandMarkerId,
-            ...(polledOutput || {}),
-          },
-        };
+
+        if (typeof getOutput === "function") {
+          throwIfAborted(abortSignal);
+          const snapshot = getOutput({ sinceChunkId: commandMarkerId });
+          return {
+            result: {
+              ...(typeof taskId === "string" ? { taskId } : {}),
+              commandMarkerId,
+              output: snapshot.output,
+              chunkCount: snapshot.chunkCount,
+            },
+          };
+        }
       }
 
-      if (typeof getOutput === "function") {
-        const snapshot = getOutput({ sinceChunkId: commandMarkerId });
-        return {
-          result: {
-            ...(typeof taskId === "string" ? { taskId } : {}),
-            commandMarkerId,
-            output: snapshot.output,
-            chunkCount: snapshot.chunkCount,
-          },
-        };
-      }
+      throwIfAborted(abortSignal);
+      return {
+        result: {
+          output: "Command sent to terminal",
+          ...(typeof taskId === "string" ? { taskId } : {}),
+          ...(typeof commandMarkerId === "number" ? { commandMarkerId } : {}),
+        },
+      };
+    } finally {
+      removeAbortInterruptListener();
     }
-
-    return {
-      result: {
-        output: "Command sent to terminal",
-        ...(typeof taskId === "string" ? { taskId } : {}),
-        ...(typeof commandMarkerId === "number" ? { commandMarkerId } : {}),
-      },
-    };
   }
 
   const execRes = await fetch(resolveApiUrl("/api/agent/command-confirmation"), {
@@ -537,14 +758,62 @@ export const useChatConversationController = ({
   markConfirmationPending,
   markResolvedFromKeys,
   clearPendingFromKeys,
+  pendingCommandConfirmationRef,
   buildQuestionKnowledgeContext,
   setComposerValue,
   consumeContextEntries,
 }: UseChatConversationControllerArgs): UseChatConversationControllerResult => {
   const [isGenerating, setIsGenerating] = useState(false);
+  const sendLifecycleGenerationRef = useRef(0);
   const [queuedPrompts, setQueuedPrompts] = useState<string[]>([]);
   const [activeQueuedPromptIndex, setActiveQueuedPromptIndex] = useState(0);
   const activeRunControllersRef = useRef<Map<string, AbortController>>(new Map());
+  // 0 when no confirmation flow is active, or the token identifying
+  // whichever flow is currently active — from the moment a command
+  // confirmation card is shown until the full chain (approve/skip ->
+  // execute -> continuation send) settles. Unlike isGenerating (which drops
+  // as soon as the run yields a pending confirmation) this stays nonzero
+  // across the entire window, so it can gate new sends even while an
+  // approved command is still executing or its continuation hasn't started
+  // yet. The token identity also lets a flow detect whether it has been
+  // superseded or invalidated before it clears the guard or resumes.
+  const confirmationFlowActiveRef = useRef(0);
+  // Tokens of confirmation flows invalidated (force-end, session switch)
+  // while their command was still executing. See
+  // invalidateActiveConfirmationFlow in commandConfirmationFlow.ts.
+  const invalidatedConfirmationFlowTokensRef = useRef<Set<number>>(new Set());
+  // True only while the active flow's confirmed command is genuinely
+  // executing (a request/terminal wait is in flight).
+  const confirmationFlowExecutingRef = useRef(false);
+  // AbortController scoped to the active flow's command execution, so
+  // onStopGeneration (force-end / session switch) can cancel an
+  // approved-but-still-running command's network request instead of only
+  // suppressing its eventual result.
+  const confirmationExecutionControllerRef = useRef<AbortController | null>(null);
+  // Pure "something changed" version counter, bumped every time
+  // confirmationFlowActiveRef.current actually changes (see
+  // notifyConfirmationFlowChanged below). confirmationFlowActiveRef is a
+  // plain ref so mutating it does not itself schedule a render; consumers
+  // that need to recompute derived UI (e.g. a `disabled` prop) whenever the
+  // guard's value changes should depend on this counter instead of reading
+  // the ref directly during render.
+  const [confirmationFlowVersion, setConfirmationFlowVersion] = useState(0);
+  const notifyConfirmationFlowChanged = useCallback(() => {
+    setConfirmationFlowVersion((version) => version + 1);
+  }, []);
+  // Single source of truth for "is a confirmation flow currently holding
+  // the send guard?", derived from isConfirmationFlowGuardActive (see
+  // commandConfirmationFlow.ts). Depending on confirmationFlowVersion here
+  // (rather than reading confirmationFlowActiveRef.current directly at each
+  // call site) is what actually makes render paths and effects recompute
+  // when the guard changes — every other place in this file/ChatBot.tsx
+  // that needs this should consume this value instead of re-deriving its
+  // own copy of the same check.
+  const isConfirmationFlowActive = useMemo(
+    () => isConfirmationFlowGuardActive(confirmationFlowActiveRef),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [confirmationFlowVersion],
+  );
 
   // currentFile / filesInContext change on every file click (auto-add to
   // context). They are only read at send time, so route them through refs —
@@ -564,6 +833,9 @@ export const useChatConversationController = ({
         preserveLastMessage?: boolean;
         continuationMessageId?: string;
         toolResults?: ChatToolResult[];
+        continuationGeneration?: number;
+        continuationGuard?: () => boolean;
+        abortSignal?: AbortSignal;
       },
     ) => {
       // Snapshot the latest context state for this send.
@@ -578,8 +850,16 @@ export const useChatConversationController = ({
       const normalizedMessage = typeof message === "string" ? message.trimEnd() : "";
       const incomingToolResults = Array.isArray(options?.toolResults) ? options.toolResults : [];
       const hasIncomingToolResults = incomingToolResults.length > 0;
+      const continuationIsCurrent = () =>
+        (options?.continuationGeneration === undefined ||
+          options.continuationGeneration === sendLifecycleGenerationRef.current) &&
+        (options?.continuationGuard?.() ?? true) &&
+        !options?.abortSignal?.aborted;
 
-      if (!normalizedMessage.trim() && !hasIncomingToolResults) {
+      if (
+        (!normalizedMessage.trim() && !hasIncomingToolResults) ||
+        !continuationIsCurrent()
+      ) {
         console.groupEnd();
         return;
       }
@@ -617,29 +897,54 @@ export const useChatConversationController = ({
           ? options.continuationMessageId
           : null;
       const assistantMessageId = continuationMessageId || createMessageId("assistant");
+      const abortController = new AbortController();
+      const removeForwardedAbort = forwardAbortSignal(
+        options?.abortSignal,
+        abortController,
+      );
+      registerActiveRunController(
+        activeRunControllersRef.current,
+        assistantMessageId,
+        abortController,
+      );
 
       const imageContextFiles =
         !isRegeneration && !hasIncomingToolResults
           ? filesInContext.filter((file) => getContextEntryKind(file) === "image")
           : [];
       const latestImageContext = imageContextFiles[imageContextFiles.length - 1];
-      const contextAttachments: ContextMessageAttachment[] = latestImageContext
-        ? [
-            {
-              id: getContextFileId(latestImageContext),
-              kind: "image" as const,
-              name:
-                typeof latestImageContext.name === "string"
-                  ? latestImageContext.name
-                  : undefined,
-              path:
-                typeof latestImageContext.path === "string"
-                  ? latestImageContext.path
-                  : undefined,
-              previewUrl: await resolveAttachmentPreviewUrl(latestImageContext),
-            },
-          ].filter((entry) => entry.id.length > 0)
-        : [];
+      let contextAttachments: ContextMessageAttachment[];
+      try {
+        contextAttachments = latestImageContext
+          ? [
+              {
+                id: getContextFileId(latestImageContext),
+                kind: "image" as const,
+                name:
+                  typeof latestImageContext.name === "string"
+                    ? latestImageContext.name
+                    : undefined,
+                path:
+                  typeof latestImageContext.path === "string"
+                    ? latestImageContext.path
+                    : undefined,
+                previewUrl: await raceWithAbort(
+                  resolveAttachmentPreviewUrl(latestImageContext),
+                  abortController.signal,
+                ),
+              },
+            ].filter((entry) => entry.id.length > 0)
+          : [];
+        abortController.signal.throwIfAborted();
+        if (!continuationIsCurrent()) {
+          abortController.abort();
+          throw new DOMException("Continuation invalidated", "AbortError");
+        }
+      } catch (error) {
+        removeForwardedAbort();
+        activeRunControllersRef.current.delete(assistantMessageId);
+        throw error;
+      }
       const consumedContextEntryIds = imageContextFiles.map((file) => getContextFileId(file));
 
       const shouldStageTurnStart = !isRegeneration && !hasIncomingToolResults;
@@ -680,13 +985,6 @@ export const useChatConversationController = ({
       console.log("📨 New messages array length:", newMessages.length);
 
       setIsGenerating(true);
-
-      const abortController = new AbortController();
-      registerActiveRunController(
-        activeRunControllersRef.current,
-        assistantMessageId,
-        abortController,
-      );
 
       try {
         if (shouldStageTurnStart) {
@@ -1045,6 +1343,11 @@ export const useChatConversationController = ({
           markConfirmationPending,
           markResolvedFromKeys,
           clearPendingFromKeys,
+          confirmationFlowActiveRef,
+          invalidatedConfirmationFlowTokensRef,
+          confirmationFlowExecutingRef,
+          confirmationExecutionControllerRef,
+          notifyConfirmationFlowChanged,
         });
         const resultData = result as AnyRecord;
         const responseModelId =
@@ -1093,6 +1396,7 @@ export const useChatConversationController = ({
                 : "skip";
 
           const confirmationId = `question-confirm-${Date.now()}`;
+          const continuationGeneration = sendLifecycleGenerationRef.current;
 
           setMessages((prev: ChatMessagePayload[]) => {
             const withoutAddressedAssistant = prev.filter(
@@ -1109,11 +1413,13 @@ export const useChatConversationController = ({
                 onApprove: async () => {
                   await onSendMessage(runValue, true, {
                     continuationMessageId: confirmationId,
+                    continuationGeneration,
                   });
                 },
                 onSkip: () => {
                   void onSendMessage(skipValue, true, {
                     continuationMessageId: confirmationId,
+                    continuationGeneration,
                   });
                 },
                 isUserSubmitted: false,
@@ -1236,6 +1542,7 @@ export const useChatConversationController = ({
         console.groupEnd();
       } finally {
         console.log("🏁 Cleaning up...");
+        removeForwardedAbort();
         setIsGenerating(
           releaseActiveRunController(
             activeRunControllersRef.current,
@@ -1273,14 +1580,24 @@ export const useChatConversationController = ({
   );
 
   useEffect(() => {
-    if (isGenerating || queuedPrompts.length === 0) {
+    if (
+      isGenerating ||
+      pendingCommandConfirmationRef.current ||
+      // Must read the memoized isConfirmationFlowActive (which depends on
+      // confirmationFlowVersion) rather than confirmationFlowActiveRef.current
+      // directly: this effect's dependency array can only see plain values,
+      // and a ref mutation alone would never cause it to rerun once the
+      // flow later clears, permanently stranding any queued prompt.
+      isConfirmationFlowActive ||
+      queuedPrompts.length === 0
+    ) {
       return;
     }
 
     const [nextPrompt, ...remaining] = queuedPrompts;
     setQueuedPrompts(remaining);
     void onSendMessage(nextPrompt, false);
-  }, [isGenerating, onSendMessage, queuedPrompts]);
+  }, [isConfirmationFlowActive, isGenerating, onSendMessage, queuedPrompts]);
 
   useEffect(() => {
     if (queuedPrompts.length === 0) {
@@ -1294,8 +1611,21 @@ export const useChatConversationController = ({
   }, [queuedPrompts]);
 
   const onStopGeneration = useCallback(() => {
+    sendLifecycleGenerationRef.current += 1;
     abortActiveRunControllers(activeRunControllersRef.current);
-  }, []);
+    // Also cancel any command a confirmation flow is currently executing —
+    // otherwise it would keep running (and eventually resolve/continue)
+    // even though the user just asked to stop everything.
+    confirmationExecutionControllerRef.current?.abort();
+    // A keep/undo suspension may have been recorded just before the stop
+    // landed (conversationRunner checks abortSignal before writing this,
+    // but there's an unavoidable gap between "abort requested" and "abort
+    // observed"). Clearing it here closes that window: the waiter in
+    // keepUndoResume.ts becomes a no-op once this ref is null, so a
+    // pending keep/undo continuation can never resume into a stopped or
+    // switched-away session.
+    pendingKeepUndoResumeRef.current = null;
+  }, [pendingKeepUndoResumeRef]);
 
   const handleQueuedPromptSelect = useCallback((index: number) => {
     const selectedPrompt = queuedPrompts[index];
@@ -1321,5 +1651,11 @@ export const useChatConversationController = ({
     onStopGeneration,
     handleQueuedPromptSelect,
     handleQueuedPromptRemove,
+    confirmationFlowActiveRef,
+    invalidatedConfirmationFlowTokensRef,
+    confirmationFlowExecutingRef,
+    confirmationFlowVersion,
+    notifyConfirmationFlowChanged,
+    isConfirmationFlowActive,
   };
 };

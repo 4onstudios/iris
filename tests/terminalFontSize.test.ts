@@ -65,6 +65,7 @@ import {
   getCommandTaskStatusForCompletion,
   decideWorkspaceSignalForOutput,
   mergeCommandTask,
+  parseCompletionSignalFromTerminalChunks,
   parseCompletionSignalFromTerminalOutput,
   parseCwdSignalFromTerminalOutput,
   sanitizeTerminalOutputForDisplay,
@@ -168,6 +169,23 @@ describe("parseCompletionSignalFromTerminalOutput", () => {
   });
 });
 
+describe("parseCompletionSignalFromTerminalChunks", () => {
+  it("detects a completion signal that arrived after the previous poll", () => {
+    const result = parseCompletionSignalFromTerminalChunks({
+      completionSignalBuffer: "still running\n",
+      lastBufferedTerminalChunkId: 10,
+      terminalChunks: [
+        { id: 10, text: "still running\n" },
+        { id: 11, text: "\u001b]633;D;0\u0007" },
+      ],
+    });
+
+    expect(result.completed).toBe(true);
+    expect(result.exitCode).toBe(0);
+    expect(result.lastBufferedTerminalChunkId).toBe(11);
+  });
+});
+
 describe("parseCwdSignalFromTerminalOutput", () => {
   it("parses a cwd signal split across terminal output chunks", () => {
     const partial = parseCwdSignalFromTerminalOutput({
@@ -224,6 +242,7 @@ describe("mergeCommandTask", () => {
     status: "running" as const,
     startedAt: 100,
     finishedAt: undefined,
+    inputGeneration: 4,
   };
 
   it("persists exitCode from patch", () => {
@@ -268,6 +287,25 @@ describe("mergeCommandTask", () => {
     });
 
     expect(merged.exitCode).toBe(5);
+  });
+
+  it("preserves input generation from creation through later status updates", () => {
+    const created = mergeCommandTask({
+      taskId: "task-generation",
+      patch: {},
+      base: baseTaskFields,
+      now: 200,
+    });
+
+    const completed = mergeCommandTask({
+      taskId: "task-generation",
+      patch: { status: "completed" },
+      current: created,
+      now: 300,
+    });
+
+    expect(created.inputGeneration).toBe(4);
+    expect(completed.inputGeneration).toBe(4);
   });
 });
 
