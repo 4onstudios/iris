@@ -27,6 +27,124 @@ const POST_INTERRUPT_COMPLETION_WAIT_MS = 5000;
 const ATTACHMENT_PREVIEW_MAX_EDGE_PX = 240;
 const MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH = 180_000;
 
+// Commands like `heroku login`, `gh auth login`, or `az login` legitimately
+// block waiting on an out-of-band step (finishing an OAuth flow in a
+// browser, entering a device code, etc.) that can easily take far longer
+// than DEFAULT_TERMINAL_OUTPUT_WAIT_MS. Without a check, the ordinary
+// "wait timed out -> interrupt the process" handling below would send
+// Ctrl+C to a login that's still in progress and report it back to chat as
+// failed, when really the user just hadn't finished signing in yet.
+//
+// Rather than guessing this from the command's name/arguments (which
+// requires either a fragile text match or a maintained allowlist of
+// "login-capable" executables that's always one new CLI tool behind), this
+// looks at what the command has *actually printed* by the time its wait
+// times out. Device-code/OAuth login flows across virtually every major
+// CLI (gh, az, aws sso, gcloud, heroku, npm, docker, ...) surface a small,
+// consistent set of prompts - a code to enter, a URL/browser to open, or an
+// explicit "waiting for you to..." message - regardless of which
+// executable is being run. Matching on that output is both more general
+// (works for any tool, present or future, without a maintained list) and
+// safer than the previous name-based approach... with two caveats this
+// deliberately guards against:
+//
+// 1. The terminal echoes back the command text itself (e.g. a shell prompt
+//    followed by what was typed) as part of its output, so a stalled,
+//    unrelated command like `sleep 100 # device-code` would otherwise have
+//    its own echoed comment misread as a genuine login prompt. Before
+//    matching, stripEchoedCommandLine removes the first line that's just
+//    the command being echoed back, so only what the command *itself*
+//    subsequently printed is inspected.
+// 2. Bare nouns like "device code" or "verification code" can appear in
+//    unrelated log lines/comments with no real prompt around them. Each
+//    pattern below therefore requires actual prompt/action phrasing (an
+//    instruction to enter/copy the code, the code's value being presented,
+//    an explicit "waiting for you to ..." message, etc.) rather than
+//    treating the noun alone as sufficient evidence.
+// 3. A generic "opening ... browser" message alone isn't login-specific -
+//    plenty of ordinary tools (dev servers, docs generators, `xdg-open`
+//    wrappers, etc.) print exactly that and then keep running normally, so
+//    matching it standalone would keep re-entering the retry loop for a
+//    long-running dev server forever. That pattern therefore requires
+//    nearby authentication/login/device-flow wording either just before or
+//    just after the browser mention (e.g. "opening your browser to sign
+//    in", "please authorize this device... opening browser").
+// 4. Likewise, "visit/open/go to ... the following URL" alone is what any
+//    long-running docs/dev server prints on every cumulative poll (e.g.
+//    "Visit the following URL: http://localhost:3000"), so it also
+//    requires nearby auth/device-flow wording rather than matching on its
+//    own.
+const AUTH_VERB_PATTERN =
+  "(?:log(?:g?ing)?[\\s-]?in|sign(?:ing)?[\\s-]?in|authoriz|authenticat|device (?:code|flow))";
+const INTERACTIVE_LOGIN_PROMPT_PATTERNS: RegExp[] = [
+  /\b(?:enter|type|use|copy|note)\b[^\n]{0,25}\b(?:device|one-time|verification|authorization)[\s-]?code\b/i,
+  /\b(?:device|one-time|verification|authorization)[\s-]?code\b\s*(?:is|:)\s*\S/i,
+  /enter (?:the )?(?:following )?code\b/i,
+  /waiting for (?:you|the)?[^\n]{0,20}\b(?:authoriz|authenticat|sign[\s-]?in|log[\s-]?in|browser)/i,
+  /press (?:enter|any key)[^\n]{0,20}\b(?:open|log ?in|sign ?in)/i,
+  new RegExp(
+    `${AUTH_VERB_PATTERN}[^\\n]{0,40}\\bopen(?:ing)? (?:your |the )?(?:default )?browser\\b`,
+    "i",
+  ),
+  new RegExp(
+    `open(?:ing)? (?:your |the )?(?:default )?browser\\b[^\\n]{0,40}\\b(?:to |and )?${AUTH_VERB_PATTERN}`,
+    "i",
+  ),
+  new RegExp(
+    `${AUTH_VERB_PATTERN}[^\\n]{0,40}\\b(?:visit|open|go to)\\b[^\\n]{0,30}\\b(?:following (?:url|link|page)|this (?:url|link|page))`,
+    "i",
+  ),
+  new RegExp(
+    `\\b(?:visit|open|go to)\\b[^\\n]{0,30}\\b(?:following (?:url|link|page)|this (?:url|link|page))\\b[^\\n]{0,40}${AUTH_VERB_PATTERN}`,
+    "i",
+  ),
+  /sign[\s-]?in (?:to|with) your (?:account|browser)/i,
+  /log[\s-]?in (?:to|with) your (?:account|browser)/i,
+  /authoriz(?:e|ation)[^\n]{0,20}\b(?:this|the)\b[^\n]{0,20}\b(?:device|application|request)/i,
+];
+
+// Removes the first line of output that's just the command being echoed
+// back by the terminal/shell (e.g. a prompt followed by what was typed),
+// so a stalled command's own text (including trailing comments) isn't
+// mistaken for something it actually printed. Only the first matching line
+// is removed - later output legitimately mentioning the command is left
+// alone.
+const stripEchoedCommandLine = (output: string, command?: string): string => {
+  const trimmedCommand = command?.trim();
+  if (!trimmedCommand) {
+    return output;
+  }
+  const lines = output.split("\n");
+  const echoIndex = lines.findIndex((line) => {
+    const trimmedLine = line.trim();
+    return (
+      trimmedLine === trimmedCommand || trimmedLine.endsWith(trimmedCommand)
+    );
+  });
+  if (echoIndex === -1) {
+    return output;
+  }
+  return [...lines.slice(0, echoIndex), ...lines.slice(echoIndex + 1)].join(
+    "\n",
+  );
+};
+
+export const outputLikelyIndicatesInteractiveLoginPrompt = (
+  output: string | undefined,
+  command?: string,
+): boolean => {
+  if (typeof output !== "string" || !output.trim()) {
+    return false;
+  }
+  const outputWithoutEchoedCommand = stripEchoedCommandLine(output, command);
+  if (!outputWithoutEchoedCommand.trim()) {
+    return false;
+  }
+  return INTERACTIVE_LOGIN_PROMPT_PATTERNS.some((pattern) =>
+    pattern.test(outputWithoutEchoedCommand),
+  );
+};
+
 export const forwardAbortSignal = (
   parentSignal: AbortSignal | undefined,
   childController: AbortController,
@@ -489,6 +607,14 @@ export const executeCommandConfirmation = async ({
         typeof confirmation?.toolArgs?.timeout === "number"
           ? Number(confirmation.toolArgs.timeout)
           : NaN;
+      // Note: this intentionally keeps the ordinary (bounded) polling
+      // interval below rather than widening it to MAX_TERMINAL_OUTPUT_WAIT_MS.
+      // The retry loop already gives a detected login prompt unlimited
+      // effective wait time by re-issuing this wait on every timeout;
+      // widening the interval itself would instead make a single wait
+      // uninterruptible for up to 10 minutes, since waitForCommandOutput
+      // can't be aborted mid-flight - only observed once it returns -
+      // which would badly delay user cancellation.
       const waitTimeoutMs = Number.isFinite(toolTimeoutMsRaw)
         ? Math.max(DEFAULT_TERMINAL_OUTPUT_WAIT_MS, Math.min(toolTimeoutMsRaw + 2000, MAX_TERMINAL_OUTPUT_WAIT_MS))
         : DEFAULT_TERMINAL_OUTPUT_WAIT_MS;
@@ -499,16 +625,19 @@ export const executeCommandConfirmation = async ({
           // unlike the earlier waits above, abandoning this one early would
           // only stop the JS side from watching it — the underlying process
           // would keep running with nothing left guarding against a new turn
-          // overlapping with it. Instead, on abort we (a) send a best-effort
-          // terminal interrupt (Ctrl+C) so the command is actually asked to
-          // stop, and (b) keep awaiting this same wait — rather than racing
-          // it away — so the guard is only released once the command's own
-          // output reflects that it actually finished (or this wait's own
-          // timeout elapses), not the moment cancellation was requested.
+          // overlapping with it. So on abort we still (a) send a best-effort
+          // terminal interrupt (Ctrl+C, via the abort listener registered
+          // above) and (b) fall through below to the same post-interrupt
+          // confirmation wait used for an ordinary timeout — passing
+          // abortSignal here only lets this particular wait return sooner
+          // once cancelled (aborted: true) instead of sitting out its full
+          // bounded interval; it does not skip waiting for the command to
+          // actually stop.
           let polledOutput: AnyRecord = await waitForCommandOutput({
             sinceChunkId: commandMarkerId,
             taskId,
             timeoutMs: waitTimeoutMs,
+            signal: abortSignal,
           });
 
           if (polledOutput?.superseded === true) {
@@ -517,12 +646,52 @@ export const executeCommandConfirmation = async ({
             );
           }
 
-          if (polledOutput?.timedOut === true && polledOutput?.completed !== true) {
-            // A wait timeout is not process completion. Interrupt the task
-            // while ownership is still verified, then allow a bounded grace
-            // wait for its completion signal. If the process ignores SIGINT
-            // or the signal never arrives, fail explicitly instead of keeping
-            // the confirmation/session guard active forever.
+          // Commands blocked on an out-of-band step (finishing a browser
+          // OAuth flow, entering a device code, etc.) have no fixed upper
+          // bound. Rather than giving up and interrupting the process once
+          // a single wait cycle times out, keep re-issuing the wait - i.e.
+          // keep listening to the command - for as long as its own output
+          // actually looks like it's showing the user such a prompt, it's
+          // still just timing out (not actually done), and nobody has asked
+          // to cancel it. The user explicitly killing the task
+          // (abortRequested, set by the abort listener above, which also
+          // sends Ctrl+C) is the only thing that breaks this loop early.
+          while (
+            !abortRequested &&
+            polledOutput?.aborted !== true &&
+            polledOutput?.timedOut === true &&
+            polledOutput?.completed !== true &&
+            outputLikelyIndicatesInteractiveLoginPrompt(
+              polledOutput?.output,
+              confirmation?.command,
+            )
+          ) {
+            throwIfAborted(abortSignal);
+            polledOutput = await waitForCommandOutput({
+              sinceChunkId: commandMarkerId,
+              taskId,
+              timeoutMs: waitTimeoutMs,
+              signal: abortSignal,
+            });
+            if (polledOutput?.superseded === true) {
+              throw new Error(
+                `Terminal command ${taskId || "unknown"} lost terminal ownership`,
+              );
+            }
+          }
+
+          if (
+            (polledOutput?.timedOut === true ||
+              polledOutput?.aborted === true) &&
+            polledOutput?.completed !== true
+          ) {
+            // A wait timeout (or a cancellation that cut this wait short) is
+            // not process completion. Interrupt the task while ownership is
+            // still verified (a no-op if the abort listener above already
+            // sent it), then allow a bounded grace wait for its completion
+            // signal. If the process ignores SIGINT or the signal never
+            // arrives, fail explicitly instead of keeping the
+            // confirmation/session guard active forever.
             await interruptLaunchedTask();
             polledOutput = await waitForCommandOutput({
               sinceChunkId: commandMarkerId,

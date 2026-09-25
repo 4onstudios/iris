@@ -16,6 +16,7 @@ jest.mock("../src/library/tauri", () => ({
 import {
   executeCommandConfirmation,
   forwardAbortSignal,
+  outputLikelyIndicatesInteractiveLoginPrompt,
 } from "../src/containers/chat/useChatConversationController";
 
 describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
@@ -315,6 +316,69 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
     });
   });
 
+  it("treats an early abort signal return (aborted: true) the same as a timeout: interrupts and waits for real completion", async () => {
+    const executeInTerminal = jest.fn(async () => ({
+      success: true,
+      commandMarkerId: 13,
+      taskId: "task-signal-abort",
+    }));
+    const interruptCommand = jest.fn(async () => ({ success: true }));
+    const waitForCommandOutput = jest
+      .fn()
+      .mockResolvedValueOnce({
+        // Simulates waitForCommandOutput itself reacting to the abort
+        // signal and returning early, well before timeoutMs elapses.
+        success: true,
+        output: "still running",
+        chunkCount: 1,
+        completed: false,
+        timedOut: false,
+        aborted: true,
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        output: "interrupted",
+        chunkCount: 2,
+        completed: true,
+        timedOut: false,
+      });
+    const terminalRef = {
+      current: {
+        isTerminalReady: () => true,
+        executeInTerminal,
+        waitForCommandOutput,
+        interruptCommand,
+        getOutput: jest.fn(() => ({ output: "", chunkCount: 0 })),
+      },
+    };
+
+    const abortController = new AbortController();
+
+    const result = await executeCommandConfirmation({
+      confirmation: { command: "sleep 100", toolArgs: {} },
+      terminalRef,
+      abortSignal: abortController.signal,
+    });
+
+    expect(interruptCommand).toHaveBeenCalledWith("task-signal-abort");
+    expect(waitForCommandOutput).toHaveBeenCalledTimes(2);
+    expect(waitForCommandOutput).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ signal: abortController.signal }),
+    );
+    // The post-interrupt grace wait deliberately omits `signal` so it always
+    // runs its full bounded window rather than being raced away again.
+    expect(waitForCommandOutput).toHaveBeenNthCalledWith(
+      2,
+      expect.not.objectContaining({ signal: expect.anything() }),
+    );
+    expect(result.result).toMatchObject({
+      taskId: "task-signal-abort",
+      completed: true,
+      timedOut: false,
+    });
+  });
+
   it("fails when ownership is lost during the post-interrupt grace wait", async () => {
     const executeInTerminal = jest.fn(async () => ({
       success: true,
@@ -439,4 +503,281 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
 
     expect(interruptCommand).not.toHaveBeenCalled();
   });
+
+  it("keeps listening to a command showing an interactive login prompt through repeated timeouts instead of interrupting it", async () => {
+    const executeInTerminal = jest.fn(async () => ({
+      success: true,
+      commandMarkerId: 20,
+      taskId: "task-login",
+    }));
+    const interruptCommand = jest.fn(async () => ({ success: true }));
+    const waitForCommandOutput = jest
+      .fn()
+      .mockResolvedValueOnce({
+        success: true,
+        output: "Logging in... open the browser to finish",
+        chunkCount: 1,
+        completed: false,
+        timedOut: true,
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        output: "Logging in... waiting for browser",
+        chunkCount: 1,
+        completed: false,
+        timedOut: true,
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        output: "Logged in as user@example.com",
+        chunkCount: 2,
+        completed: true,
+        timedOut: false,
+      });
+    const terminalRef = {
+      current: {
+        isTerminalReady: () => true,
+        executeInTerminal,
+        waitForCommandOutput,
+        interruptCommand,
+        getOutput: jest.fn(() => ({ output: "", chunkCount: 0 })),
+      },
+    };
+
+    const result = await executeCommandConfirmation({
+      confirmation: { command: "heroku login", toolArgs: {} },
+      terminalRef,
+      abortSignal: new AbortController().signal,
+    });
+
+    // Two timeouts were re-listened to (not treated as failure/interrupted)
+    // before the third call reported completion.
+    expect(waitForCommandOutput).toHaveBeenCalledTimes(3);
+    expect(interruptCommand).not.toHaveBeenCalled();
+    expect(result.result).toMatchObject({
+      taskId: "task-login",
+      completed: true,
+      timedOut: false,
+    });
+  });
+
+  it("stops listening to a command showing an interactive login prompt and interrupts it once the user cancels", async () => {
+    const executeInTerminal = jest.fn(async () => ({
+      success: true,
+      commandMarkerId: 22,
+      taskId: "task-login-cancelled",
+    }));
+    const interruptCommand = jest.fn(async () => ({ success: true }));
+
+    let waitCallCount = 0;
+    let resolveSecondWait: ((value: unknown) => void) | undefined;
+    const abortController = new AbortController();
+    const waitForCommandOutput = jest.fn(() => {
+      waitCallCount += 1;
+      if (waitCallCount === 1) {
+        return Promise.resolve({
+          success: true,
+          output: "Opening browser to finish sign in...",
+          chunkCount: 1,
+          completed: false,
+          timedOut: true,
+        });
+      }
+      if (waitCallCount === 2) {
+        // Represents the loop re-listening; only resolves once the
+        // abort/interrupt has been observed below, breaking the loop.
+        return new Promise((resolve) => {
+          resolveSecondWait = resolve;
+        });
+      }
+      // The post-interrupt grace wait (triggered once the loop exits after
+      // cancellation) never sees completion either, so the command is
+      // reported as failed rather than left hanging forever.
+      return Promise.resolve({
+        success: true,
+        output: "",
+        chunkCount: 0,
+        completed: false,
+        timedOut: true,
+      });
+    });
+
+    const terminalRef = {
+      current: {
+        isTerminalReady: () => true,
+        executeInTerminal,
+        waitForCommandOutput,
+        interruptCommand,
+        getOutput: jest.fn(() => ({ output: "", chunkCount: 0 })),
+      },
+    };
+
+    const resultPromise = executeCommandConfirmation({
+      confirmation: { command: "gh auth login", toolArgs: {} },
+      terminalRef,
+      abortSignal: abortController.signal,
+    });
+    resultPromise.catch(() => undefined);
+
+    // Let the first wait cycle (timeout, no completion) resolve and the loop
+    // re-enter waitForCommandOutput a second time.
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(waitForCommandOutput).toHaveBeenCalledTimes(2);
+    expect(interruptCommand).not.toHaveBeenCalled();
+
+    abortController.abort();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // The explicit cancel is the only thing allowed to interrupt a
+    // login-style command.
+    expect(interruptCommand).toHaveBeenCalledWith("task-login-cancelled");
+
+    resolveSecondWait?.({
+      success: true,
+      output: "",
+      chunkCount: 0,
+      completed: false,
+      timedOut: true,
+    });
+
+    await expect(resultPromise).rejects.toThrow(
+      "did not finish after interruption",
+    );
+  });
+
+  it("does not retry a stalled command whose output never looks like an interactive login prompt, even if its arguments mention login", async () => {
+    const executeInTerminal = jest.fn(async () => ({
+      success: true,
+      commandMarkerId: 23,
+      taskId: "task-grep-login",
+    }));
+    const interruptCommand = jest.fn(async () => ({ success: true }));
+    const waitForCommandOutput = jest
+      .fn()
+      .mockResolvedValueOnce({
+        success: true,
+        output: "",
+        chunkCount: 0,
+        completed: false,
+        timedOut: true,
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        output: "",
+        chunkCount: 0,
+        completed: false,
+        timedOut: true,
+      });
+    const terminalRef = {
+      current: {
+        isTerminalReady: () => true,
+        executeInTerminal,
+        waitForCommandOutput,
+        interruptCommand,
+        getOutput: jest.fn(() => ({ output: "", chunkCount: 0 })),
+      },
+    };
+
+    await expect(
+      executeCommandConfirmation({
+        confirmation: { command: "grep login /dev/zero", toolArgs: {} },
+        terminalRef,
+        abortSignal: new AbortController().signal,
+      }),
+    ).rejects.toThrow("did not finish after interruption");
+
+    // Only the initial wait plus the bounded post-interrupt grace wait -
+    // the retry loop never engages because nothing in the (empty) output
+    // ever looked like an interactive login prompt.
+    expect(waitForCommandOutput).toHaveBeenCalledTimes(2);
+    expect(interruptCommand).toHaveBeenCalledWith("task-grep-login");
+  });
 });
+
+describe("outputLikelyIndicatesInteractiveLoginPrompt", () => {
+  it.each([
+    "Please visit the following URL to authenticate:\nhttps://example.com/device",
+    "! First copy your one-time code: ABCD-1234\nPress Enter to open github.com in your browser...",
+    "To sign in, use a web browser to open the page https://microsoft.com/devicelogin and enter the code ABC-123 to authenticate.",
+    "Attempting to automatically open the SSO authorization page in your default browser.\nThen enter the code:\n\nABCD-1234",
+    "Go to the following link in your browser:\n\n    https://accounts.google.com/o/oauth2/auth\n\nEnter authorization code:",
+    "Waiting for you to authorize this device...",
+    "Opening browser to https://example.com/login",
+    "Please sign in with your browser to continue.",
+  ])("treats %s as an interactive login prompt", (output) => {
+    expect(outputLikelyIndicatesInteractiveLoginPrompt(output)).toBe(true);
+  });
+
+  it.each([
+    // Real commands that merely happen to have "login"/"auth" appear as a
+    // plain argument, URL, or comment - none of these ever print a real
+    // login-flow prompt, so the timeout must still apply normally.
+    "",
+    undefined,
+    "Binary file /dev/zero matches",
+    "total 0\ndrwxr-xr-x  2 user  staff   64 Jan  1 00:00 login",
+    "curl: (7) Failed to connect to host/auth port 443",
+    "Compiling... done.\nBuild succeeded.",
+    "npm run build\n> tsc && webpack",
+    "Logging in...",
+    // A "code" noun alone, with no surrounding prompt/action language, is
+    // not sufficient evidence - e.g. a log line that merely mentions one.
+    "Verification code stored in cache for later use.",
+    "This build includes device code support for the new SDK.",
+    // A local dev/docs server that opens a browser tab as a convenience is
+    // not an interactive login prompt - it keeps running normally afterward,
+    // so matching this standalone would wrongly keep the retry loop engaged
+    // forever on an otherwise healthy long-running server.
+    "Compiled successfully!\n\nYou can now view app in the browser.\n\n  Local:            http://localhost:3000\n\nOpening the default browser at http://localhost:3000 ...",
+    // Likewise, a docs/dev server that prints "visit the following URL" with
+    // no auth wording nearby keeps running normally afterward - matching it
+    // standalone would wrongly keep the retry loop engaged forever.
+    "Serving documentation on http://localhost:8080\nVisit the following URL in your browser to view the docs.",
+    // A generic "press Enter to continue" prompt (e.g. an installer pause)
+    // isn't auth-specific either - it must not match on "continue" alone,
+    // only on actual open/log-in/sign-in wording.
+    "Installer paused. Press Enter to continue installation.",
+  ])("does not treat %s as an interactive login prompt", (output) => {
+    expect(outputLikelyIndicatesInteractiveLoginPrompt(output)).toBe(false);
+  });
+
+  it("does not treat a stalled command's own echoed comment as an interactive login prompt", () => {
+    // Because the terminal echoes back what was typed, `output` for a
+    // stalled, unrelated command includes the command text itself. A
+    // trailing comment that happens to mention a login-flow noun (e.g.
+    // "# device-code") must not be misread as the command having actually
+    // printed a login prompt - the command is passed so its echoed line
+    // can be excluded from classification.
+    const command = "sleep 100 # device-code";
+    const output = `$ ${command}`;
+    expect(outputLikelyIndicatesInteractiveLoginPrompt(output, command)).toBe(
+      false,
+    );
+  });
+
+  it("still ignores an unrelated stalled command's own echoed line even without a command hint", () => {
+    // Without the command text to strip against, "device-code" appearing
+    // bare (no action verb, no colon+value) still doesn't match on its own
+    // - the tightened noun patterns require actual prompt context.
+    const output = "$ sleep 100 # device-code";
+    expect(outputLikelyIndicatesInteractiveLoginPrompt(output)).toBe(false);
+  });
+
+  it("still detects a genuine login prompt once the echoed command line is excluded", () => {
+    const command = "gh auth login";
+    const output = [
+      `$ ${command}`,
+      "! First copy your one-time code: ABCD-1234",
+      "Press Enter to open github.com in your browser...",
+    ].join("\n");
+    expect(outputLikelyIndicatesInteractiveLoginPrompt(output, command)).toBe(
+      true,
+    );
+  });
+});
+
