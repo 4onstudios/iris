@@ -607,7 +607,8 @@ export const getSharedMonacoEditorOptions = (
   editorZoom = 0,
   options?: { mouseWheelZoom?: boolean },
 ): Record<string, unknown> => ({
-  fontFamily: "monospace",
+  // Keep Monaco aligned with the bundled font used by the terminal and code blocks.
+  fontFamily: "JetBrains Mono",
   fontSize: getCodeEditorFontSizePx(editorZoom),
   mouseWheelZoom: options?.mouseWheelZoom ?? false,
   scrollbar: {
