@@ -1802,10 +1802,16 @@ const TerminalPanel = forwardRef(
         // and parse that last snapshot before reporting a timeout/abort;
         // otherwise the caller may send Ctrl+C to a command that already
         // completed. This check runs even if the signal fired, so an abort
-        // racing with genuine completion still reports the real outcome.
+        // racing with genuine completion still reports the real outcome -
+        // clearing `aborted` below if this read establishes completion,
+        // since the mutual-exclusion contract on the returned result means
+        // the real outcome must win over the earlier abort observation.
         if (!completed && !superseded) {
           if (stillOwnsTerminal()) {
             consumeAvailableCompletionSignals();
+            if (completed) {
+              aborted = false;
+            }
           } else if (!aborted) {
             superseded = true;
           }
