@@ -81,7 +81,7 @@ const INTERACTIVE_LOGIN_PROMPT_PATTERNS: RegExp[] = [
   /\b(?:device|one-time|verification|authorization)[\s-]?code\b\s*(?:is|:)\s*\S/i,
   /enter (?:the )?(?:following )?code\b/i,
   /waiting for (?:you|the)?[^\n]{0,20}\b(?:authoriz|authenticat|sign[\s-]?in|log[\s-]?in|browser)/i,
-  /press (?:enter|any key)[^\n]{0,20}\b(?:open|continue|log ?in|sign ?in)/i,
+  /press (?:enter|any key)[^\n]{0,20}\b(?:open|log ?in|sign ?in)/i,
   new RegExp(
     `${AUTH_VERB_PATTERN}[^\\n]{0,40}\\bopen(?:ing)? (?:your |the )?(?:default )?browser\\b`,
     "i",

@@ -738,6 +738,10 @@ describe("outputLikelyIndicatesInteractiveLoginPrompt", () => {
     // no auth wording nearby keeps running normally afterward - matching it
     // standalone would wrongly keep the retry loop engaged forever.
     "Serving documentation on http://localhost:8080\nVisit the following URL in your browser to view the docs.",
+    // A generic "press Enter to continue" prompt (e.g. an installer pause)
+    // isn't auth-specific either - it must not match on "continue" alone,
+    // only on actual open/log-in/sign-in wording.
+    "Installer paused. Press Enter to continue installation.",
   ])("does not treat %s as an interactive login prompt", (output) => {
     expect(outputLikelyIndicatesInteractiveLoginPrompt(output)).toBe(false);
   });
