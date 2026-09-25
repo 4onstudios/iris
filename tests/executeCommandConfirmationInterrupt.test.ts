@@ -734,6 +734,10 @@ describe("outputLikelyIndicatesInteractiveLoginPrompt", () => {
     // so matching this standalone would wrongly keep the retry loop engaged
     // forever on an otherwise healthy long-running server.
     "Compiled successfully!\n\nYou can now view app in the browser.\n\n  Local:            http://localhost:3000\n\nOpening the default browser at http://localhost:3000 ...",
+    // Likewise, a docs/dev server that prints "visit the following URL" with
+    // no auth wording nearby keeps running normally afterward - matching it
+    // standalone would wrongly keep the retry loop engaged forever.
+    "Serving documentation on http://localhost:8080\nVisit the following URL in your browser to view the docs.",
   ])("does not treat %s as an interactive login prompt", (output) => {
     expect(outputLikelyIndicatesInteractiveLoginPrompt(output)).toBe(false);
   });

@@ -69,6 +69,11 @@ const MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH = 180_000;
 //    nearby authentication/login/device-flow wording either just before or
 //    just after the browser mention (e.g. "opening your browser to sign
 //    in", "please authorize this device... opening browser").
+// 4. Likewise, "visit/open/go to ... the following URL" alone is what any
+//    long-running docs/dev server prints on every cumulative poll (e.g.
+//    "Visit the following URL: http://localhost:3000"), so it also
+//    requires nearby auth/device-flow wording rather than matching on its
+//    own.
 const AUTH_VERB_PATTERN =
   "(?:log(?:g?ing)?[\\s-]?in|sign(?:ing)?[\\s-]?in|authoriz|authenticat|device (?:code|flow))";
 const INTERACTIVE_LOGIN_PROMPT_PATTERNS: RegExp[] = [
@@ -85,7 +90,14 @@ const INTERACTIVE_LOGIN_PROMPT_PATTERNS: RegExp[] = [
     `open(?:ing)? (?:your |the )?(?:default )?browser\\b[^\\n]{0,40}\\b(?:to |and )?${AUTH_VERB_PATTERN}`,
     "i",
   ),
-  /(?:visit|open|go to)[^\n]{0,30}\b(?:following (?:url|link|page)|this (?:url|link|page))/i,
+  new RegExp(
+    `${AUTH_VERB_PATTERN}[^\\n]{0,40}\\b(?:visit|open|go to)\\b[^\\n]{0,30}\\b(?:following (?:url|link|page)|this (?:url|link|page))`,
+    "i",
+  ),
+  new RegExp(
+    `\\b(?:visit|open|go to)\\b[^\\n]{0,30}\\b(?:following (?:url|link|page)|this (?:url|link|page))\\b[^\\n]{0,40}${AUTH_VERB_PATTERN}`,
+    "i",
+  ),
   /sign[\s-]?in (?:to|with) your (?:account|browser)/i,
   /log[\s-]?in (?:to|with) your (?:account|browser)/i,
   /authoriz(?:e|ation)[^\n]{0,20}\b(?:this|the)\b[^\n]{0,20}\b(?:device|application|request)/i,
