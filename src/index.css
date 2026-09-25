@@ -1,11 +1,45 @@
 @import './styles/theme.css';
 
+@font-face {
+  font-family: "Gilroy";
+  src: url("./styles/fonts/Gilroy-Light.otf") format("opentype");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Gilroy";
+  src: url("./styles/fonts/Gilroy-ExtraBold.otf") format("opentype");
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("./styles/fonts/jetbrains-mono/JetBrainsMono-Regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("./styles/fonts/jetbrains-mono/JetBrainsMono-Bold.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
 :root {
   --app-ui-zoom: 1;
   --app-editor-zoom: 1;
-  --app-ui-font-family: 'IBM Plex Sans', 'Inter', 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --app-display-font-family: 'Space Grotesk', 'Satoshi', 'Inter', 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --app-mono-font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+  --font-ui: "Gilroy", system-ui, sans-serif;
+  --font-code: "JetBrains Mono", ui-monospace, monospace;
+  --app-ui-font-family: var(--font-ui);
+  --app-display-font-family: "Gilroy", system-ui, sans-serif;
+  --app-mono-font-family: var(--font-code);
   --app-chat-terminal-font-family: var(--app-mono-font-family);
   --app-ui-font-size: calc(12px * var(--app-ui-zoom));
   --app-ui-title-font-size: calc(10px * var(--app-ui-zoom));
@@ -70,11 +104,18 @@ h4,
 h5,
 h6 {
   font-family: var(--app-display-font-family);
+  font-weight: 800;
 }
 
 code {
   font-family: var(--app-mono-font-family);
   color: var(--color-syntax-variable);
+}
+
+pre,
+.editor,
+.numeric-data {
+  font-family: var(--font-code);
 }
 
 .svg-color-stroke-primary {
