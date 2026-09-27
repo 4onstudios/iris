@@ -628,7 +628,7 @@ export const getSharedMonacoEditorOptions = (
   stickyScroll: { enabled: true, defaultModel: "outlineModel" },
   smoothScrolling: true,
   cursorBlinking: "blink",
-  cursorSmoothCaretAnimation: "on",
+  cursorSmoothCaretAnimation: "off",
   fontLigatures: true,
   renderFinalNewline: "on",
   semanticHighlighting: { enabled: true },

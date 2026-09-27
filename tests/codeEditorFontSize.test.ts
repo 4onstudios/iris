@@ -73,6 +73,13 @@ describe("getCodeEditorFontSizePx", () => {
 });
 
 describe("getSharedMonacoEditorOptions", () => {
+  it("moves the caret immediately when the editor is clicked", () => {
+    const options = getSharedMonacoEditorOptions(0) as {
+      cursorSmoothCaretAnimation?: string;
+    };
+    expect(options.cursorSmoothCaretAnimation).toBe("off");
+  });
+
   it("disables editor mouse wheel zoom by default", () => {
     const options = getSharedMonacoEditorOptions(0) as { mouseWheelZoom?: boolean };
     expect(options.mouseWheelZoom).toBe(false);
