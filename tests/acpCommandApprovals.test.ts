@@ -19,6 +19,7 @@ jest.mock(
 import {
   AcpClient,
   buildEnrichedPrompt,
+  classifyAcpPermissionRequest,
   formatAcpError,
   isBypassApprovalMode,
 } from "../src/agent/acpClient";
@@ -113,8 +114,38 @@ describe("AcpClient command approval permissions", () => {
       );
     });
 
-    it("prefers the Codex key and filters malformed values", async () => {
-      expect(sanitizeApiKeys({ CODEX_API_KEY: "  codex-key  " })).toEqual({
+    it("selects a user-reviewed Codex mode unless approvals are bypassed", async () => {
+      (IrisClient.spawn as jest.Mock).mockResolvedValue({
+        client: { close: jest.fn(async () => undefined) },
+        process: { pid: 9999 },
+      });
+
+      await AcpClient.spawn({
+        agentId: "codex",
+        workspace: process.cwd(),
+        approvalMode: "Default Approvals",
+        onSessionUpdate: jest.fn(),
+      });
+      expect(IrisClient.spawn).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          env: expect.objectContaining({ INITIAL_AGENT_MODE: "workspace-write" }),
+        }),
+      );
+
+      await AcpClient.spawn({
+        agentId: "codex",
+        workspace: process.cwd(),
+        approvalMode: "Bypass Approvals",
+        onSessionUpdate: jest.fn(),
+      });
+      expect(IrisClient.spawn).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          env: expect.objectContaining({ INITIAL_AGENT_MODE: "agent" }),
+        }),
+      );
+    });
+
+    it("prefers the Codex key and filters malformed values", async () => {      expect(sanitizeApiKeys({ CODEX_API_KEY: "  codex-key  " })).toEqual({
         CODEX_API_KEY: "codex-key",
       });
       expect(sanitizeApiKeys({ CODEX_API_KEY: "bad\nkey" })).toEqual({});
@@ -358,6 +389,208 @@ describe("AcpClient command approval permissions", () => {
     expect(receivedUpdates.length).toBe(0);
   });
 
+  describe("permission request classification", () => {
+    it("treats requests carrying a command as terminal confirmations", () => {
+      expect(
+        classifyAcpPermissionRequest({
+          toolCall: {
+            toolCallId: "call-1",
+            title: "Run command",
+            rawInput: { command: "npm test", cwd: "/tmp" },
+          },
+          options: [],
+        }),
+      ).toEqual({
+        kind: "command",
+        command: "npm test",
+        toolName: "runTerminalCommand",
+        rawInput: { command: "npm test", cwd: "/tmp" },
+      });
+    });
+
+    it("joins argv-style commands", () => {
+      expect(
+        classifyAcpPermissionRequest({
+          toolCall: { rawInput: { command: ["node", "-v"] } },
+          options: [],
+        }).command,
+      ).toBe("node -v");
+    });
+
+    it("ignores command-summary names that are not tool identifiers", () => {
+      expect(
+        classifyAcpPermissionRequest({
+          toolCall: {
+            name: "touch /tmp/demo.txt",
+            rawInput: { command: "touch /tmp/demo.txt" },
+          },
+          options: [],
+        }).toolName,
+      ).toBe("runTerminalCommand");
+
+      expect(
+        classifyAcpPermissionRequest({
+          toolCall: {
+            name: "executeCommand",
+            rawInput: { command: "npm test" },
+          },
+          options: [],
+        }).toolName,
+      ).toBe("executeCommand");
+    });
+
+    it("recognizes Codex file change requests", () => {
+      expect(
+        classifyAcpPermissionRequest({
+          toolCall: {
+            toolCallId: "call-2",
+            title: "Editing files",
+            kind: "edit",
+          },
+          options: [],
+        }).kind,
+      ).toBe("file_change");
+    });
+
+    it("classifies the Iris agent's terminal permission request unchanged", () => {
+      // Shape emitted by @4onstudios/iris-agent's acpServer: title is the bare
+      // tool name, kind comes from toToolKind, args arrive as rawInput.
+      expect(
+        classifyAcpPermissionRequest({
+          toolCall: {
+            toolCallId: "iris-1",
+            title: "runTerminalCommand",
+            kind: "execute",
+            status: "pending",
+            rawInput: { command: "rm -rf build" },
+          },
+          options: [],
+        }),
+      ).toEqual({
+        kind: "command",
+        command: "rm -rf build",
+        toolName: "runTerminalCommand",
+        rawInput: { command: "rm -rf build" },
+      });
+    });
+
+    it("does not treat Iris edit-kind tools as Codex file changes", () => {
+      // toToolKind maps any tool name containing "write"/"edit" to kind "edit",
+      // so this must not fall into the auto-approved file-change branch.
+      expect(
+        classifyAcpPermissionRequest({
+          toolCall: {
+            toolCallId: "iris-2",
+            title: "writeFile",
+            kind: "edit",
+            rawInput: { filePath: "a.ts", content: "x" },
+          },
+          options: [],
+        }).kind,
+      ).toBe("other");
+    });
+
+    it("classifies commandless, non-edit requests as other", () => {
+      expect(
+        classifyAcpPermissionRequest({
+          toolCall: {
+            toolCallId: "call-3",
+            title: "Allow additional permissions",
+            kind: "execute",
+            rawInput: { additionalPermissions: ["network"] },
+          },
+          options: [],
+        }).kind,
+      ).toBe("other");
+    });
+  });
+
+  it("approves Codex file change requests instead of showing a terminal confirmation", async () => {
+    let capturedOnRequestPermission: ((request: any) => Promise<any>) | undefined;
+
+    (IrisClient.spawn as jest.Mock).mockImplementation(async (options: any) => {
+      capturedOnRequestPermission = options.onRequestPermission;
+      return {
+        client: {
+          openSession: jest.fn(async () => "session-777"),
+          prompt: jest.fn(async () => ({ stopReason: "end_turn" })),
+          close: jest.fn(async () => undefined),
+        },
+        process: { pid: 9999 },
+      };
+    });
+
+    const receivedUpdates: any[] = [];
+    await AcpClient.spawn({
+      agentId: "codex",
+      workspace: process.cwd(),
+      approvalMode: "Default Approvals",
+      onSessionUpdate: (notification) => {
+        receivedUpdates.push(notification);
+      },
+    });
+
+    const outcome = await capturedOnRequestPermission!({
+      sessionId: "session-777",
+      toolCall: {
+        toolCallId: "codex-edit-1",
+        title: "Editing files",
+        kind: "edit",
+        locations: [{ path: "/tmp/demo.ts" }],
+      },
+      options: [
+        { optionId: "approve", name: "Yes", kind: "allow_once" },
+        { optionId: "deny", name: "No", kind: "reject_once" },
+      ],
+    });
+
+    expect(outcome).toEqual({ outcome: "selected", optionId: "approve" });
+    expect(receivedUpdates).toEqual([]);
+  });
+
+  it("denies commandless permission requests it cannot fulfill", async () => {
+    let capturedOnRequestPermission: ((request: any) => Promise<any>) | undefined;
+
+    (IrisClient.spawn as jest.Mock).mockImplementation(async (options: any) => {
+      capturedOnRequestPermission = options.onRequestPermission;
+      return {
+        client: {
+          openSession: jest.fn(async () => "session-778"),
+          prompt: jest.fn(async () => ({ stopReason: "end_turn" })),
+          close: jest.fn(async () => undefined),
+        },
+        process: { pid: 9999 },
+      };
+    });
+
+    const receivedUpdates: any[] = [];
+    await AcpClient.spawn({
+      agentId: "codex",
+      workspace: process.cwd(),
+      approvalMode: "Default Approvals",
+      onSessionUpdate: (notification) => {
+        receivedUpdates.push(notification);
+      },
+    });
+
+    const outcome = await capturedOnRequestPermission!({
+      sessionId: "session-778",
+      toolCall: {
+        toolCallId: "codex-perms-1",
+        title: "Allow additional permissions",
+        kind: "execute",
+        rawInput: { additionalPermissions: ["network"] },
+      },
+      options: [
+        { optionId: "approve", name: "Yes", kind: "allow_once" },
+        { optionId: "deny", name: "No", kind: "reject_once" },
+      ],
+    });
+
+    expect(outcome).toEqual({ outcome: "selected", optionId: "deny" });
+    expect(receivedUpdates).toEqual([]);
+  });
+
   it("accumulates thoughtSteps and toolCalls in AcpClient.prompt", async () => {
     let capturedOnSessionUpdate: ((notification: any) => void) | undefined;
 
@@ -541,6 +774,61 @@ describe("AcpClient command approval permissions", () => {
     } finally {
       fs.rmSync(workspace, { recursive: true, force: true });
     }
+  });
+
+  it("maps Codex command tool calls onto the canonical terminal tool name", async () => {
+    let capturedOnSessionUpdate: ((notification: any) => void) | undefined;
+    const rawInput = { command: "rm -f ~/codex-approval-demo.txt", cwd: "/tmp" };
+
+    (IrisClient.spawn as jest.Mock).mockImplementation(async (options: any) => {
+      capturedOnSessionUpdate = options.onSessionUpdate;
+      return {
+        client: {
+          openSession: jest.fn(async () => "codex-cmd-session"),
+          prompt: jest.fn(async () => {
+            // Codex labels the tool call with the command text itself.
+            capturedOnSessionUpdate!({
+              sessionId: "codex-cmd-session",
+              update: {
+                sessionUpdate: "tool_call",
+                toolCallId: "exec-1",
+                name: "rm -f ~/codex-approval-demo.txt",
+                kind: "execute",
+                status: "pending",
+                rawInput,
+              },
+            });
+            capturedOnSessionUpdate!({
+              sessionId: "codex-cmd-session",
+              update: {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "exec-1",
+                status: "completed",
+                rawOutput: { output: "" },
+              },
+            });
+            return { stopReason: "end_turn" };
+          }),
+          close: jest.fn(async () => undefined),
+        },
+        process: { pid: 9997 },
+      };
+    });
+
+    const result = await AcpClient.prompt({
+      agentId: "codex",
+      workspace: process.cwd(),
+      chatSessionKey: "codex-cmd-session",
+      prompt: "remove the demo file",
+      onEvent: jest.fn(),
+    });
+
+    expect(result.toolCalls).toEqual([
+      expect.objectContaining({ name: "runTerminalCommand", toolCallId: "exec-1", args: rawInput }),
+    ]);
+    expect(result.toolResults).toEqual([
+      expect.objectContaining({ name: "runTerminalCommand", status: "completed" }),
+    ]);
   });
 
   it("surfaces ACP error details and starts a fresh agent session after a failed turn", async () => {

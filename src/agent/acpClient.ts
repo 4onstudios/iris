@@ -25,6 +25,100 @@ const BYPASS_APPROVAL_MODES = new Set(["Bypass Approvals", "Autopilot (Preview)"
 export const isBypassApprovalMode = (approvalMode?: string): boolean =>
   !!approvalMode && BYPASS_APPROVAL_MODES.has(approvalMode);
 
+// Mirrors the ACP SDK's RequestPermissionRequest loosely: the SDK marks these
+// optional fields as nullable, so accept null alongside undefined rather than
+// forcing callers to narrow at every call site.
+type AcpPermissionRequest = {
+  sessionId?: string | null;
+  toolCall?: {
+    toolCallId?: string | null;
+    name?: string | null;
+    title?: string | null;
+    kind?: string | null;
+    rawInput?: unknown;
+    [key: string]: unknown;
+  } | null;
+  options: ReadonlyArray<{
+    optionId: string;
+    name?: string | null;
+    kind?: string | null;
+  }>;
+};
+
+export type AcpPermissionClassification = {
+  /**
+   * "command" requests can be resolved by the interactive confirmation card,
+   * because the client runs the approved command itself. "file_change" and
+   * "other" requests cannot: the client has no way to apply a patch or widen a
+   * sandbox on the agent's behalf, so routing them to that card would execute
+   * their human-readable title (e.g. "Editing files") as a shell command.
+   */
+  kind: "command" | "file_change" | "other";
+  command: string;
+  toolName: string;
+  rawInput: Record<string, unknown>;
+};
+
+const readCommandString = (value: unknown): string => {
+  if (typeof value === "string") {
+    return value.trim();
+  }
+  if (Array.isArray(value)) {
+    return value
+      .filter((part): part is string => typeof part === "string")
+      .join(" ")
+      .trim();
+  }
+  return "";
+};
+
+const TOOL_IDENTIFIER_PATTERN = /^[A-Za-z_][\w.-]*$/;
+
+export function classifyAcpPermissionRequest(
+  request: AcpPermissionRequest,
+): AcpPermissionClassification {
+  const toolCall = request.toolCall ?? {};
+  const rawInput =
+    toolCall.rawInput && typeof toolCall.rawInput === "object"
+      ? (toolCall.rawInput as Record<string, unknown>)
+      : {};
+
+  const command =
+    readCommandString(rawInput.command) || readCommandString(rawInput.cmd);
+
+  if (command) {
+    // Codex sets `name` to a human-readable command summary (e.g. "touch a.txt"),
+    // so only accept it when it actually looks like a tool identifier.
+    const name = typeof toolCall.name === "string" ? toolCall.name.trim() : "";
+    return {
+      kind: "command",
+      command,
+      toolName: TOOL_IDENTIFIER_PATTERN.test(name) ? name : "runTerminalCommand",
+      rawInput,
+    };
+  }
+
+  const title = typeof toolCall.title === "string" ? toolCall.title.trim() : "";
+  // The Iris agent titles its permission requests with the bare tool name
+  // ("writeFile", "runTerminalCommand"), and maps any tool whose name contains
+  // "write"/"edit" to kind "edit". Requiring a prose title keeps those on the
+  // explicit-approval path instead of silently auto-approving them as if they
+  // were a Codex patch.
+  const isFileChange =
+    !TOOL_IDENTIFIER_PATTERN.test(title) &&
+    (toolCall.kind === "edit" || /^edit(?:ing)?\s+files?$/i.test(title));
+
+  return {
+    kind: isFileChange ? "file_change" : "other",
+    command: "",
+    toolName:
+      (typeof toolCall.name === "string" && toolCall.name.trim()) ||
+      title ||
+      "runTerminalCommand",
+    rawInput,
+  };
+}
+
 type AcpSessionUpdate = {
   sessionId?: string;
   update?: Record<string, unknown>;
@@ -412,6 +506,35 @@ type AcpTurnEventContext = {
   workspace: string;
 };
 
+const resolveAcpToolName = (
+  update: Record<string, unknown>,
+  rawInput: Record<string, unknown> | undefined,
+): string | undefined => {
+  const name = typeof update.name === "string" ? update.name.trim() : "";
+  if (TOOL_IDENTIFIER_PATTERN.test(name)) {
+    return name;
+  }
+
+  // Codex labels terminal tool calls with the command itself (e.g.
+  // "rm -f ~/demo.txt"), which the timeline then humanizes into nonsense like
+  // "Rm f ~/demo.txt". Map those onto the canonical terminal tool so they get
+  // the usual command rendering, with the command surfaced through args.
+  const hasCommand =
+    typeof rawInput?.command === "string" ||
+    Array.isArray(rawInput?.command) ||
+    typeof rawInput?.cmd === "string";
+  if (hasCommand || update.kind === "execute") {
+    return "runTerminalCommand";
+  }
+
+  if (name) {
+    return name;
+  }
+
+  const title = typeof update.title === "string" ? update.title.trim() : "";
+  return title || undefined;
+};
+
 const toAcpTurnEvents = (
   notification: AcpSessionUpdate,
   context: AcpTurnEventContext,
@@ -461,11 +584,7 @@ const toAcpTurnEvents = (
   if (updateType === "tool_call") {
     const name = fileChange
       ? fileChange.toolName
-      : typeof update.name === "string" && update.name.trim()
-        ? update.name.trim()
-        : typeof update.title === "string" && update.title.trim()
-          ? update.title.trim()
-          : "tool";
+      : resolveAcpToolName(update, rawInput as Record<string, unknown> | undefined) || "tool";
     const args = fileChange ? buildAcpFileChangeArgs(fileChange, rawInput) : rawInput || {};
 
     if (toolCallId) {
@@ -504,7 +623,14 @@ const toAcpTurnEvents = (
   const name = fileChange
     ? fileChange.toolName
     : (toolCallId ? toolNamesById.get(toolCallId) : undefined) ||
-      (typeof update.name === "string" && update.name.trim() ? update.name.trim() : "tool");
+      resolveAcpToolName(
+        update,
+        (rawInput as Record<string, unknown> | undefined) ||
+          (toolCallId ? toolArgsById.get(toolCallId) : undefined) as
+            | Record<string, unknown>
+            | undefined,
+      ) ||
+      "tool";
   const args = fileChange
     ? buildAcpFileChangeArgs(fileChange, rawInput || toolArgsById.get(toolCallId))
     : rawInput || (toolCallId ? toolArgsById.get(toolCallId) : undefined) || {};
@@ -693,6 +819,16 @@ export class AcpClient {
       mergedEnv.IRIS_APPROVAL_MODE = approvalMode.trim();
     }
 
+    // Codex picks its own approval/sandbox preset from INITIAL_AGENT_MODE. Its
+    // default ("agent") lets an internal auto-reviewer approve on our behalf, so
+    // Default Approvals has to ask for the "workspace-write" preset to get the
+    // user-reviewed escalations the confirmation card is built for.
+    if (agentId === "codex" && !mergedEnv.INITIAL_AGENT_MODE) {
+      mergedEnv.INITIAL_AGENT_MODE = isBypassApprovalMode(approvalMode)
+        ? "agent"
+        : "workspace-write";
+    }
+
     if (terminalAutoApproveRules && Array.isArray(terminalAutoApproveRules) && terminalAutoApproveRules.length > 0) {
       const rulesJson = JSON.stringify(terminalAutoApproveRules);
       mergedEnv.AIRIS_TERMINAL_AUTO_APPROVE_RULES = rulesJson;
@@ -715,8 +851,9 @@ export class AcpClient {
       },
       onRequestPermission: async (request) => {
         const isAutoBypass = isBypassApprovalMode(approvalMode);
+        const classification = classifyAcpPermissionRequest(request);
 
-        if (isAutoBypass) {
+        const allow = () => {
           const allowOption =
             request.options.find(
               (opt) =>
@@ -724,32 +861,53 @@ export class AcpClient {
                 opt.kind === "allow_once" ||
                 /allow|approve|yes/i.test(opt.name || opt.optionId),
             ) || request.options[0];
-          if (allowOption) {
-            return { outcome: "selected", optionId: allowOption.optionId };
+          return allowOption
+            ? ({ outcome: "selected", optionId: allowOption.optionId } as const)
+            : null;
+        };
+
+        const reject = () => {
+          const rejectOption = request.options.find(
+            (opt) =>
+              opt.kind === "reject_always" ||
+              opt.kind === "reject_once" ||
+              /reject|deny|cancel|no/i.test(opt.name || opt.optionId),
+          );
+          return rejectOption
+            ? ({ outcome: "selected", optionId: rejectOption.optionId } as const)
+            : ({ outcome: "cancelled" } as const);
+        };
+
+        if (isAutoBypass) {
+          const allowed = allow();
+          if (allowed) {
+            return allowed;
           }
+        }
+
+        // File edits are reviewed after the fact through the Keep/Undo diff flow
+        // (the same way the Iris agent's own writes are), so they are approved
+        // here instead of being turned into a confirmation card the client could
+        // only resolve by running the request title as a shell command.
+        if (classification.kind === "file_change") {
+          const allowed = allow();
+          if (allowed) {
+            return allowed;
+          }
+          return reject();
+        }
+
+        // Anything else that carries no command (e.g. sandbox/permission-profile
+        // widening) cannot be carried out by the client, so deny it rather than
+        // surface an unexecutable confirmation card.
+        if (classification.kind !== "command") {
+          return reject();
         }
 
         // In Default Approvals mode, operations requiring confirmation must NOT
         // automatically execute. Instead, notify the client about the pending confirmation
         // so the interactive CommandConfirmation card is shown in the chat UI.
-        const rawInput =
-          request.toolCall?.rawInput && typeof request.toolCall.rawInput === "object"
-            ? (request.toolCall.rawInput as Record<string, unknown>)
-            : {};
-        const command =
-          typeof rawInput.command === "string" && rawInput.command.trim()
-            ? rawInput.command.trim()
-            : typeof rawInput.cmd === "string" && rawInput.cmd.trim()
-              ? rawInput.cmd.trim()
-              : typeof request.toolCall?.title === "string"
-                ? request.toolCall.title
-                : "";
-
-        const toolName =
-          (typeof request.toolCall?.name === "string" && request.toolCall.name.trim()) ||
-          (typeof request.toolCall?.title === "string" && request.toolCall.title.trim()) ||
-          "runTerminalCommand";
-
+        const { command, toolName, rawInput } = classification;
         const toolCallId = request.toolCall?.toolCallId || `conf-${Date.now()}`;
 
         onSessionUpdate({
@@ -772,16 +930,7 @@ export class AcpClient {
 
         // Cancel/reject this ACP step so the backend turn halts cleanly and waits
         // for the user's interactive confirmation response.
-        const rejectOption = request.options.find(
-          (opt) =>
-            opt.kind === "reject_always" ||
-            opt.kind === "reject_once" ||
-            /reject|deny|cancel|no/i.test(opt.name || opt.optionId),
-        );
-        if (rejectOption) {
-          return { outcome: "selected", optionId: rejectOption.optionId };
-        }
-        return { outcome: "cancelled" };
+        return reject();
       },
     });
   }
