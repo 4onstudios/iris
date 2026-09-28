@@ -565,27 +565,34 @@ export async function runConversationLoop<T extends AnyRecord>({
             relatedFiles: uniqueRelatedFilePaths,
           });
 
+      // Agents that pick their own model (e.g. Codex) expose no usable context
+      // window here, so the hidden Iris selection must not drive compaction: a
+      // small selection would needlessly truncate and a large one would overrun.
+      // An empty id makes getModelContextWindow return nothing, which leaves the
+      // payload uncompacted and lets the agent manage its own budget.
+      const contextModelId = agentManagesModel(agentId || "iris") ? "" : modelId;
+
       const {
         filesInContext: compressedFilesInContext,
         contextSummaryEntries: compressedFileContextSummary,
       } = compressFilesWithKnowledgeGraph({
         filesInContext,
         conversationMessages,
-        modelId,
+        modelId: contextModelId,
         currentFilePath,
       });
 
       const compactedContext = compactContextPayloads({
         filesInContext: compressedFilesInContext,
         conversationMessages,
-        modelId,
+        modelId: contextModelId,
         currentFilePath,
         contextSummaryEntries: compressedFileContextSummary,
       });
       const compressedConversationHistory = compressConversationHistory({
         conversationMessages,
         filesInContext: compactedContext.filesInContext,
-        modelId,
+        modelId: contextModelId,
       });
 
       if (compactedContext.contextSummaryEntries.length > 0) {

@@ -36,6 +36,7 @@ type AcpPermissionRequest = {
     title?: string | null;
     kind?: string | null;
     rawInput?: unknown;
+    locations?: ReadonlyArray<{ path?: string | null } | null> | null;
     [key: string]: unknown;
   } | null;
   options: ReadonlyArray<{
@@ -57,6 +58,8 @@ export type AcpPermissionClassification = {
   command: string;
   toolName: string;
   rawInput: Record<string, unknown>;
+  /** Absolute paths the request would touch, taken from `toolCall.locations`. */
+  paths: string[];
 };
 
 const readCommandString = (value: unknown): string => {
@@ -74,6 +77,25 @@ const readCommandString = (value: unknown): string => {
 
 const TOOL_IDENTIFIER_PATTERN = /^[A-Za-z_][\w.-]*$/;
 
+/**
+ * True when `candidate` resolves to `workspace` itself or something beneath it.
+ * Compared on resolved paths so `..` segments and symlink-free relatives cannot
+ * escape, and with a trailing separator so a sibling like `/repo-other` does
+ * not match `/repo`.
+ */
+export const isPathInsideWorkspace = (candidate: string, workspace: string): boolean => {
+  if (!candidate || !workspace) {
+    return false;
+  }
+
+  const resolvedWorkspace = path.resolve(workspace);
+  const resolvedCandidate = path.resolve(resolvedWorkspace, candidate);
+  return (
+    resolvedCandidate === resolvedWorkspace ||
+    resolvedCandidate.startsWith(`${resolvedWorkspace}${path.sep}`)
+  );
+};
+
 export function classifyAcpPermissionRequest(
   request: AcpPermissionRequest,
 ): AcpPermissionClassification {
@@ -82,6 +104,9 @@ export function classifyAcpPermissionRequest(
     toolCall.rawInput && typeof toolCall.rawInput === "object"
       ? (toolCall.rawInput as Record<string, unknown>)
       : {};
+  const paths = (toolCall.locations ?? [])
+    .map((location) => (typeof location?.path === "string" ? location.path.trim() : ""))
+    .filter((candidate) => candidate.length > 0);
 
   const command =
     readCommandString(rawInput.command) || readCommandString(rawInput.cmd);
@@ -95,6 +120,7 @@ export function classifyAcpPermissionRequest(
       command,
       toolName: TOOL_IDENTIFIER_PATTERN.test(name) ? name : "runTerminalCommand",
       rawInput,
+      paths,
     };
   }
 
@@ -116,6 +142,7 @@ export function classifyAcpPermissionRequest(
       title ||
       "runTerminalCommand",
     rawInput,
+    paths,
   };
 }
 
@@ -886,10 +913,33 @@ export class AcpClient {
         }
 
         // File edits are reviewed after the fact through the Keep/Undo diff flow
-        // (the same way the Iris agent's own writes are), so they are approved
-        // here instead of being turned into a confirmation card the client could
-        // only resolve by running the request title as a shell command.
+        // (the same way the Iris agent's own writes are), so in-workspace edits
+        // are approved here instead of being turned into a confirmation card the
+        // client could only resolve by running the request title as a shell
+        // command.
+        //
+        // Under `workspace-write` Codex applies in-workspace patches without
+        // asking, so a file-change request that reaches us is one it considered
+        // out of bounds. Approving those blindly would let the agent edit files
+        // anywhere on disk with no card and no diff review, so require every
+        // reported path to resolve inside the workspace.
         if (classification.kind === "file_change") {
+          const isContained =
+            classification.paths.length > 0 &&
+            classification.paths.every((candidate) =>
+              isPathInsideWorkspace(candidate, workspace),
+            );
+
+          if (!isContained) {
+            console.warn(
+              `[acp] Denied out-of-workspace file change from "${agentId}":`,
+              classification.paths.length > 0
+                ? classification.paths.join(", ")
+                : "(no paths reported)",
+            );
+            return reject();
+          }
+
           const allowed = allow();
           if (allowed) {
             return allowed;

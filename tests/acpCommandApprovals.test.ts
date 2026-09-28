@@ -22,12 +22,14 @@ import {
   classifyAcpPermissionRequest,
   formatAcpError,
   isBypassApprovalMode,
+  isPathInsideWorkspace,
 } from "../src/agent/acpClient";
 import { IrisClient } from "@4onstudios/iris-agent";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { sanitizeApiKeys } from "../src/agent/acpRuntime";
+import { isFileMutationDiffPayload } from "../src/library/chatEditingModifiedDocumentEntry";
 
 describe("isBypassApprovalMode", () => {
   it("identifies known bypass/auto-approve modes", () => {
@@ -405,6 +407,7 @@ describe("AcpClient command approval permissions", () => {
         command: "npm test",
         toolName: "runTerminalCommand",
         rawInput: { command: "npm test", cwd: "/tmp" },
+        paths: [],
       });
     });
 
@@ -471,7 +474,28 @@ describe("AcpClient command approval permissions", () => {
         command: "rm -rf build",
         toolName: "runTerminalCommand",
         rawInput: { command: "rm -rf build" },
+        paths: [],
       });
+    });
+
+    it("collects the absolute paths a file change would touch", () => {
+      expect(
+        classifyAcpPermissionRequest({
+          toolCall: {
+            toolCallId: "call-4",
+            title: "Editing files",
+            kind: "edit",
+            locations: [
+              { path: "/repo/src/a.ts" },
+              { path: "  " },
+              null,
+              { path: null },
+              { path: "/repo/src/b.ts" },
+            ],
+          },
+          options: [],
+        }).paths,
+      ).toEqual(["/repo/src/a.ts", "/repo/src/b.ts"]);
     });
 
     it("does not treat Iris edit-kind tools as Codex file changes", () => {
@@ -536,7 +560,7 @@ describe("AcpClient command approval permissions", () => {
         toolCallId: "codex-edit-1",
         title: "Editing files",
         kind: "edit",
-        locations: [{ path: "/tmp/demo.ts" }],
+        locations: [{ path: path.join(process.cwd(), "src", "demo.ts") }],
       },
       options: [
         { optionId: "approve", name: "Yes", kind: "allow_once" },
@@ -546,6 +570,95 @@ describe("AcpClient command approval permissions", () => {
 
     expect(outcome).toEqual({ outcome: "selected", optionId: "approve" });
     expect(receivedUpdates).toEqual([]);
+  });
+
+  describe("file change workspace containment", () => {
+    const spawnWithPermissionCapture = async () => {
+      let capturedOnRequestPermission: ((request: any) => Promise<any>) | undefined;
+
+      (IrisClient.spawn as jest.Mock).mockImplementation(async (options: any) => {
+        capturedOnRequestPermission = options.onRequestPermission;
+        return {
+          client: {
+            openSession: jest.fn(async () => "session-gate"),
+            prompt: jest.fn(async () => ({ stopReason: "end_turn" })),
+            close: jest.fn(async () => undefined),
+          },
+          process: { pid: 9999 },
+        };
+      });
+
+      await AcpClient.spawn({
+        agentId: "codex",
+        workspace: process.cwd(),
+        approvalMode: "Default Approvals",
+        onSessionUpdate: () => undefined,
+      });
+
+      return capturedOnRequestPermission!;
+    };
+
+    const requestForPaths = (paths: string[]) => ({
+      sessionId: "session-gate",
+      toolCall: {
+        toolCallId: "codex-edit-gate",
+        title: "Editing files",
+        kind: "edit",
+        locations: paths.map((candidate) => ({ path: candidate })),
+      },
+      options: [
+        { optionId: "approve", name: "Yes", kind: "allow_once" },
+        { optionId: "deny", name: "No", kind: "reject_once" },
+      ],
+    });
+
+    let warnSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      warnSpy.mockRestore();
+    });
+
+    it("recognizes paths inside the workspace", () => {
+      expect(isPathInsideWorkspace("/repo/src/a.ts", "/repo")).toBe(true);
+      expect(isPathInsideWorkspace("src/a.ts", "/repo")).toBe(true);
+      expect(isPathInsideWorkspace("/repo", "/repo")).toBe(true);
+      expect(isPathInsideWorkspace("/repo/nested/../src/a.ts", "/repo")).toBe(true);
+    });
+
+    it("rejects escapes, siblings, and empty inputs", () => {
+      expect(isPathInsideWorkspace("/repo/../etc/passwd", "/repo")).toBe(false);
+      expect(isPathInsideWorkspace("../etc/passwd", "/repo")).toBe(false);
+      expect(isPathInsideWorkspace("/repo-other/src/a.ts", "/repo")).toBe(false);
+      expect(isPathInsideWorkspace("", "/repo")).toBe(false);
+      expect(isPathInsideWorkspace("/repo/src/a.ts", "")).toBe(false);
+    });
+
+    it("denies file changes that reach outside the workspace", async () => {
+      const onRequestPermission = await spawnWithPermissionCapture();
+
+      const outcome = await onRequestPermission(
+        requestForPaths([
+          path.join(process.cwd(), "src", "demo.ts"),
+          path.join(os.tmpdir(), "outside.ts"),
+        ]),
+      );
+
+      expect(outcome).toEqual({ outcome: "selected", optionId: "deny" });
+      expect(warnSpy).toHaveBeenCalled();
+    });
+
+    it("denies file changes that report no paths at all", async () => {
+      const onRequestPermission = await spawnWithPermissionCapture();
+
+      const outcome = await onRequestPermission(requestForPaths([]));
+
+      expect(outcome).toEqual({ outcome: "selected", optionId: "deny" });
+      expect(warnSpy).toHaveBeenCalled();
+    });
   });
 
   it("denies commandless permission requests it cannot fulfill", async () => {
@@ -766,8 +879,21 @@ describe("AcpClient command approval permissions", () => {
         name: "deleteFile",
         toolCallId: "patch-1:2",
         args: { filePath: deletedPath },
-        result: { success: true, filePath: deletedPath, deleted: true },
+        result: {
+          success: true,
+          filePath: deletedPath,
+          deleted: true,
+          fileExisted: true,
+          oldContent: "legacy\n",
+          newContent: "",
+          linesAdded: 0,
+          linesRemoved: 1,
+        },
       });
+      // Without the full payload the Keep/Undo collector silently drops deletes.
+      expect(isFileMutationDiffPayload(deleted.result)).toBe(true);
+      expect(isFileMutationDiffPayload(updated.result)).toBe(true);
+      expect(isFileMutationDiffPayload(created.result)).toBe(true);
       expect(
         emittedEvents.filter((event) => event.type === "tool_result").map((event) => event.payload.name),
       ).toEqual(["editFile", "writeFile", "deleteFile"]);

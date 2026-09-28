@@ -197,7 +197,27 @@ const buildDiffPayload = (
   };
 
   if (change.kind === "delete") {
-    return { ...base, deleted: true };
+    // The file is already gone by the time the call completes, so reconstruct
+    // its previous contents from the reported hunks. Without the full payload
+    // the Keep/Undo collector drops the mutation and the delete cannot be
+    // reviewed or undone.
+    const previousContent =
+      readTextFile(absolutePath) ??
+      change.hunks.map((hunk) => hunk.oldText ?? "").join("");
+
+    if (!previousContent) {
+      return { ...base, deleted: true };
+    }
+
+    return {
+      ...base,
+      deleted: true,
+      fileExisted: true,
+      oldContent: previousContent,
+      newContent: "",
+      diff: createTwoFilesPatch(change.path, change.path, previousContent, ""),
+      ...countChangedLines(change.path, previousContent, ""),
+    };
   }
 
   const current = readTextFile(absolutePath);
