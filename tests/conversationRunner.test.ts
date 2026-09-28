@@ -250,6 +250,25 @@ describe("runConversationLoop", () => {
     });
   });
 
+  it("does not send an Iris model to the Codex ACP agent", async () => {
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: jest.fn(() => "application/json") },
+      json: jest.fn().mockResolvedValue({ success: true, response: "Done." }),
+    });
+    const { params } = createParams({
+      agentId: "codex",
+      modelId: "openrouter/openai/gpt-5.3-codex",
+    });
+
+    await runConversationLoop(params as any);
+
+    const requestBody = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
+    expect(requestBody.agentId).toBe("codex");
+    expect(requestBody).not.toHaveProperty("modelId");
+  });
+
   it("trims older history before sending a context-window-sized request", async () => {
     (global.fetch as jest.Mock).mockResolvedValue({
       ok: true,

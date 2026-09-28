@@ -1,5 +1,6 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import type { ContextStore, CompletionTracker } from "../../agent/utils/contextStore";
+import { agentManagesModel } from "../../agent/acpAgentConfig";
 import { eventBus, Events } from "../../library/eventBus";
 import {
   agentHeaders,
@@ -718,7 +719,7 @@ export async function runConversationLoop<T extends AnyRecord>({
         useAcp: true,
         runId: activeRunId || undefined,
         conversationHistory: compressedConversationHistory,
-        modelId,
+        modelId: agentManagesModel(agentId || "iris") ? undefined : modelId,
         filesInContext: compactedContext.filesInContext,
         workspaceRoot,
         workspaceStructure,

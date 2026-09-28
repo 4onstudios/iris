@@ -78,6 +78,14 @@ const getMutationPath = (args: AnyRecord, result: unknown): string | null => {
   return null;
 };
 
+const NON_TERMINAL_OR_FAILED_TOOL_STATUSES = new Set([
+  "pending",
+  "in_progress",
+  "pending_confirmation",
+  "failed",
+  "error",
+]);
+
 export const getSuccessfulWorkspaceMutations = (
   toolResults: ChatToolResult[],
 ): WorkspaceMutation[] => {
@@ -85,9 +93,12 @@ export const getSuccessfulWorkspaceMutations = (
 
   for (const toolResult of toolResults) {
     const tool = toolResult.name || toolResult.tool;
+    const status =
+      typeof toolResult.status === "string" ? toolResult.status.trim().toLowerCase() : "";
     if (
       typeof tool !== "string" ||
       !WORKSPACE_MUTATION_TOOLS.has(tool) ||
+      NON_TERMINAL_OR_FAILED_TOOL_STATUSES.has(status) ||
       !isSuccessfulToolResult(toolResult.result)
     ) {
       continue;

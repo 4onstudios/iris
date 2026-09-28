@@ -51,7 +51,7 @@ export default function PricingSection({ onGetStarted, onSubscription }: Pricing
           <div key={plan.name} className={`plan${plan.name === "Unlimited" ? " featured" : ""}${plan.name === "Power" ? " max" : ""}`}>
             <div className="plan-top">
               <span className="plan-eyebrow">AIRIS</span>
-              {plan.badge && <span className={`plan-badge${plan.name === "Power" ? " max-badge" : ""}`}>{plan.badge}</span>}
+              {"badge" in plan && <span className={`plan-badge${plan.name === "Power" ? " max-badge" : ""}`}>{plan.badge}</span>}
             </div>
             <div className="plan-name">{plan.name}</div>
             <div className="plan-desc">{plan.description}</div>

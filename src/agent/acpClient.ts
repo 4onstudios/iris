@@ -10,6 +10,12 @@ import {
   type AgentDescriptor,
 } from "./acpAgentConfig";
 import { loadDesktopStoredApiKeys, sanitizeApiKeys } from "./acpRuntime";
+import {
+  buildAcpFileChangeArgs,
+  buildAcpFileChangeResults,
+  extractAcpFileChangeToolCall,
+  type AcpFileChangeToolCall,
+} from "./acpFileChanges";
 import { sanitizeMcpServers } from "../library/mcpSettings";
 
 const currentDir = typeof __dirname !== "undefined" ? __dirname : process.cwd();
@@ -229,6 +235,79 @@ const makeClientKey = ({
   return `${agentId}:${workspace}:${chatSessionKey}:${modelId || "default"}:${approvalMode || "default"}:${keysFp}:${mcpFp}:${rulesFp}`;
 };
 
+const MAX_ACP_ERROR_DETAIL_LENGTH = 800;
+
+const getAcpErrorDetail = (data: unknown): string => {
+  if (typeof data === "string") {
+    return data.trim();
+  }
+  if (!data || typeof data !== "object") {
+    return "";
+  }
+
+  const record = data as Record<string, unknown>;
+  for (const candidate of [record.details, record.message, record.error]) {
+    if (typeof candidate === "string" && candidate.trim()) {
+      return candidate.trim();
+    }
+    if (candidate && typeof candidate === "object") {
+      const nested = getAcpErrorDetail(candidate);
+      if (nested) {
+        return nested;
+      }
+    }
+  }
+
+  if (Object.keys(record).length === 0) {
+    return "";
+  }
+  try {
+    return JSON.stringify(record);
+  } catch {
+    return "";
+  }
+};
+
+/**
+ * JSON-RPC errors from ACP agents (e.g. Codex's generic "Internal error") keep
+ * the actual cause in `data`; fold it into the message so the chat UI shows it.
+ */
+export const formatAcpError = (error: unknown): Error => {
+  const record = error && typeof error === "object" ? (error as Record<string, unknown>) : {};
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof record.message === "string"
+        ? record.message
+        : String(error);
+  let detail = getAcpErrorDetail(record.data);
+  if (detail.length > MAX_ACP_ERROR_DETAIL_LENGTH) {
+    detail = `${detail.slice(0, MAX_ACP_ERROR_DETAIL_LENGTH)}…`;
+  }
+
+  if (/connection got disposed/i.test(`${message} ${detail}`)) {
+    const stopped = new Error(
+      "The agent runtime stopped while handling this request (for example because the app or its " +
+        "server restarted). It will start fresh on your next message; please resend it.",
+      { cause: error },
+    );
+    if (typeof record.code === "number") {
+      (stopped as Error & { code?: number }).code = record.code;
+    }
+    return stopped;
+  }
+
+  if (!detail || message.includes(detail)) {
+    return error instanceof Error ? error : new Error(message || "ACP request failed");
+  }
+
+  const formatted = new Error(message ? `${message}: ${detail}` : detail, { cause: error });
+  if (typeof record.code === "number") {
+    (formatted as Error & { code?: number }).code = record.code;
+  }
+  return formatted;
+};
+
 const toAcpMcpServers = (
   mcpServers?: Array<Record<string, unknown>>,
 ): Array<Record<string, unknown>> | undefined => {
@@ -326,14 +405,21 @@ const normalizeToolStatus = (status: unknown): string => {
   return "pending";
 };
 
-const toAcpTurnEvent = (
+type AcpTurnEventContext = {
+  toolNamesById: Map<string, string>;
+  toolArgsById: Map<string, unknown>;
+  fileChangesById: Map<string, AcpFileChangeToolCall>;
+  workspace: string;
+};
+
+const toAcpTurnEvents = (
   notification: AcpSessionUpdate,
-  toolNamesById: Map<string, string>,
-  toolArgsById: Map<string, unknown>,
-): AcpTurnEvent | null => {
+  context: AcpTurnEventContext,
+): AcpTurnEvent[] => {
+  const { toolNamesById, toolArgsById, fileChangesById, workspace } = context;
   const update = notification.update;
   if (!update || typeof update !== "object") {
-    return null;
+    return [];
   }
 
   const updateType = typeof update.sessionUpdate === "string" ? update.sessionUpdate : "";
@@ -341,33 +427,53 @@ const toAcpTurnEvent = (
   if (updateType === "agent_message_chunk" || updateType === "agent_thought_chunk") {
     const text = getTextFromContent(update.content);
     if (!text) {
-      return null;
+      return [];
     }
 
-    return updateType === "agent_thought_chunk"
-      ? { type: "thought_delta", text }
-      : { type: "text_delta", text };
+    return [
+      updateType === "agent_thought_chunk"
+        ? { type: "thought_delta", text }
+        : { type: "text_delta", text },
+    ];
   }
 
+  if (updateType !== "tool_call" && updateType !== "tool_call_update") {
+    return [];
+  }
+
+  const toolCallId = typeof update.toolCallId === "string" ? update.toolCallId : "";
+  const rawInput =
+    update.rawInput && typeof update.rawInput === "object" ? update.rawInput : undefined;
+  const detectedFileChange = extractAcpFileChangeToolCall(update);
+  if (toolCallId && detectedFileChange) {
+    const previous = fileChangesById.get(toolCallId);
+    // Completion updates usually omit the diff content reported at start.
+    if (!previous || detectedFileChange.changes.length > 0) {
+      fileChangesById.set(toolCallId, detectedFileChange);
+    }
+  }
+  const fileChange =
+    (toolCallId ? fileChangesById.get(toolCallId) : undefined) || detectedFileChange;
+  const status = normalizeToolStatus(update.status);
+  const rawOutput = update.rawOutput ?? update.content;
+  const events: AcpTurnEvent[] = [];
+
   if (updateType === "tool_call") {
-    const toolCallId = typeof update.toolCallId === "string" ? update.toolCallId : "";
-    const name =
-      typeof update.name === "string" && update.name.trim()
+    const name = fileChange
+      ? fileChange.toolName
+      : typeof update.name === "string" && update.name.trim()
         ? update.name.trim()
         : typeof update.title === "string" && update.title.trim()
           ? update.title.trim()
           : "tool";
-    const args =
-      update.rawInput && typeof update.rawInput === "object"
-        ? update.rawInput
-        : {};
+    const args = fileChange ? buildAcpFileChangeArgs(fileChange, rawInput) : rawInput || {};
 
     if (toolCallId) {
       toolNamesById.set(toolCallId, name);
       toolArgsById.set(toolCallId, args);
     }
 
-    return {
+    events.push({
       type: "tool_call",
       payload: {
         name,
@@ -375,37 +481,49 @@ const toAcpTurnEvent = (
         args,
         status: "pending",
       },
-    };
+    });
+
+    if (!fileChange || status !== "completed") {
+      return events;
+    }
   }
 
-  if (updateType === "tool_call_update") {
-    const toolCallId = typeof update.toolCallId === "string" ? update.toolCallId : "";
-    const rawOutput = update.rawOutput ?? update.content;
-    const name =
-      (toolCallId ? toolNamesById.get(toolCallId) : undefined) ||
+  if (fileChange && status === "completed") {
+    events.push(
+      ...buildAcpFileChangeResults({
+        fileChange,
+        toolCallId,
+        rawInput: rawInput || toolArgsById.get(toolCallId),
+        rawOutput,
+        workspace,
+      }).map((payload) => ({ type: "tool_result" as const, payload })),
+    );
+    return events;
+  }
+
+  const name = fileChange
+    ? fileChange.toolName
+    : (toolCallId ? toolNamesById.get(toolCallId) : undefined) ||
       (typeof update.name === "string" && update.name.trim() ? update.name.trim() : "tool");
-    const args =
-      (update.rawInput && typeof update.rawInput === "object" ? update.rawInput : undefined) ||
-      (toolCallId ? toolArgsById.get(toolCallId) : undefined) ||
-      {};
+  const args = fileChange
+    ? buildAcpFileChangeArgs(fileChange, rawInput || toolArgsById.get(toolCallId))
+    : rawInput || (toolCallId ? toolArgsById.get(toolCallId) : undefined) || {};
 
-    return {
-      type: "tool_result",
-      payload: {
-        name,
-        toolCallId: toolCallId || undefined,
-        args,
-        status: normalizeToolStatus(update.status),
-        result: {
-          success: normalizeToolStatus(update.status) !== "failed",
-          value: rawOutput,
-          output: extractToolOutputText(rawOutput),
-        },
+  events.push({
+    type: "tool_result",
+    payload: {
+      name,
+      toolCallId: toolCallId || undefined,
+      args,
+      status,
+      result: {
+        success: status !== "failed",
+        value: rawOutput,
+        output: extractToolOutputText(rawOutput),
       },
-    };
-  }
-
-  return null;
+    },
+  });
+  return events;
 };
 
 const resolveAgentSpawnCommand = (
@@ -476,6 +594,20 @@ const resolveAgentSpawnCommand = (
     }
   }
 
+  if (rawCommand === "codex-acp") {
+    const candidates = [
+      path.resolve(process.cwd(), "node_modules/@agentclientprotocol/codex-acp/dist/index.js"),
+      path.resolve(currentDir, "node_modules/@agentclientprotocol/codex-acp/dist/index.js"),
+      path.resolve(currentDir, "../node_modules/@agentclientprotocol/codex-acp/dist/index.js"),
+      path.resolve(currentDir, "../../node_modules/@agentclientprotocol/codex-acp/dist/index.js"),
+    ];
+    const entrypoint = candidates.find((candidate) => fs.existsSync(candidate));
+    if (!entrypoint) {
+      throw new Error("Codex ACP is not installed. Run npm install to restore dependencies.");
+    }
+    return { command: process.execPath, args: [entrypoint, ...rawArgs] };
+  }
+
   return {
     command: rawCommand,
     args: rawArgs,
@@ -533,7 +665,19 @@ export class AcpClient {
       ...validApiKeys,
     };
 
-    if (modelId && modelId.trim()) {
+    if (agentId !== "codex") {
+      delete mergedEnv.CODEX_API_KEY;
+    }
+
+    if (
+      agentId === "codex" &&
+      (mergedEnv.CODEX_API_KEY?.trim() || mergedEnv.OPENAI_API_KEY?.trim()) &&
+      !mergedEnv.DEFAULT_AUTH_REQUEST
+    ) {
+      mergedEnv.DEFAULT_AUTH_REQUEST = JSON.stringify({ methodId: "api-key" });
+    }
+
+    if (config.modelSelection === "client" && modelId && modelId.trim()) {
       mergedEnv.AIRIS_ACP_MODEL_ID = modelId.trim();
       mergedEnv.IRIS_ACP_MODEL_ID = modelId.trim();
     }
@@ -555,7 +699,9 @@ export class AcpClient {
       mergedEnv.IRIS_TERMINAL_AUTO_APPROVE_RULES = rulesJson;
     }
 
-    const rawArgs = config.args(workspace, { modelId });
+    const rawArgs = config.args(workspace, {
+      modelId: config.modelSelection === "client" ? modelId : undefined,
+    });
     const { command, args } = resolveAgentSpawnCommand(config.command, rawArgs);
 
     return IrisClient.spawn({
@@ -643,7 +789,12 @@ export class AcpClient {
   static async getOrCreateManagedClient(
     options: AcpClientSpawnOptions & { chatSessionKey: string },
   ): Promise<ManagedAcpClient> {
-    const key = makeClientKey(options);
+    const config = getAcpAgentConfig(options.agentId);
+    if (!config) {
+      throw new Error(`Unknown ACP agent '${options.agentId}'`);
+    }
+    const modelId = config.modelSelection === "client" ? options.modelId : undefined;
+    const key = makeClientKey({ ...options, modelId });
     sessionUpdateHandlers.set(key, options.onSessionUpdate);
     const existing = managedClients.get(key);
     if (existing) {
@@ -657,7 +808,7 @@ export class AcpClient {
           const spawned = await AcpClient.spawn({
             agentId: options.agentId,
             workspace: options.workspace,
-            modelId: options.modelId,
+            modelId,
             apiKeys: options.apiKeys,
             mcpServers: options.mcpServers,
             approvalMode: options.approvalMode,
@@ -666,12 +817,22 @@ export class AcpClient {
               sessionUpdateHandlers.get(key)?.(notification);
             },
           });
-          const acpMcpServers = toAcpMcpServers(options.mcpServers);
-          const acpSessionId = await spawned.client.openSession(options.workspace, {
-            modelId: options.modelId,
-            chatSessionId: options.chatSessionKey,
-            mcpServers: acpMcpServers as any,
-          });
+          let acpSessionId: string;
+          try {
+            const acpMcpServers = toAcpMcpServers(options.mcpServers);
+            acpSessionId = await spawned.client.openSession(options.workspace, {
+              modelId,
+              chatSessionId: options.chatSessionKey,
+              mcpServers: acpMcpServers as any,
+            });
+          } catch (error) {
+            try {
+              await spawned.client.close();
+            } catch (closeError) {
+              console.warn("Failed to close ACP client after session error:", closeError);
+            }
+            throw error;
+          }
           const managed: ManagedAcpClient = {
             agentId: options.agentId,
             workspace: options.workspace,
@@ -681,9 +842,18 @@ export class AcpClient {
             process: spawned.process,
           };
           managedClients.set(key, managed);
+          const childProcess = spawned.process as Partial<ChildProcessByStdio<Writable, Readable, null>>;
+          if (typeof childProcess.once === "function") {
+            childProcess.once("exit", () => {
+              AcpClient.discardManagedClient(key, managed);
+            });
+          }
           return managed;
         } finally {
           pendingSpawns.delete(key);
+          if (!managedClients.has(key)) {
+            sessionUpdateHandlers.delete(key);
+          }
         }
       })();
       pendingSpawns.set(key, inFlight);
@@ -723,9 +893,23 @@ export class AcpClient {
     let thoughtText = "";
     const toolCalls: Array<Record<string, unknown>> = [];
     const toolResults: Array<Record<string, unknown>> = [];
-    const toolNamesById = new Map<string, string>();
-    const toolArgsById = new Map<string, unknown>();
+    const turnEventContext: AcpTurnEventContext = {
+      toolNamesById: new Map<string, string>(),
+      toolArgsById: new Map<string, unknown>(),
+      fileChangesById: new Map<string, AcpFileChangeToolCall>(),
+      workspace,
+    };
 
+    const clientKey = makeClientKey({
+      agentId,
+      workspace,
+      modelId: getAcpAgentConfig(agentId)?.modelSelection === "client" ? modelId : undefined,
+      apiKeys,
+      mcpServers,
+      approvalMode,
+      terminalAutoApproveRules,
+      chatSessionKey,
+    });
     const managed = await AcpClient.getOrCreateManagedClient({
       agentId,
       workspace,
@@ -736,22 +920,21 @@ export class AcpClient {
       terminalAutoApproveRules,
       chatSessionKey,
       onSessionUpdate: (notification) => {
-        const event = toAcpTurnEvent(notification, toolNamesById, toolArgsById);
-        if (!event) {
-          return;
+        for (const event of toAcpTurnEvents(notification, turnEventContext)) {
+          if (event.type === "text_delta") {
+            response += event.text;
+          } else if (event.type === "thought_delta") {
+            thoughtText += event.text;
+          } else if (event.type === "tool_call") {
+            toolCalls.push(event.payload);
+          } else if (event.type === "tool_result") {
+            toolResults.push(event.payload);
+          }
+          onEvent(event);
         }
-
-        if (event.type === "text_delta") {
-          response += event.text;
-        } else if (event.type === "thought_delta") {
-          thoughtText += event.text;
-        } else if (event.type === "tool_call") {
-          toolCalls.push(event.payload);
-        } else if (event.type === "tool_result") {
-          toolResults.push(event.payload);
-        }
-        onEvent(event);
       },
+    }).catch((error: unknown) => {
+      throw formatAcpError(error);
     });
 
     if (abortSignal?.aborted) {
@@ -789,9 +972,27 @@ export class AcpClient {
         sessionId: managed.acpSessionId,
         stopReason,
       };
+    } catch (error) {
+      if (!abortSignal?.aborted) {
+        console.error(`ACP prompt failed for agent '${agentId}':`, error);
+        // A failed turn can leave the agent session unusable; start fresh next time.
+        AcpClient.discardManagedClient(clientKey, managed);
+      }
+      throw formatAcpError(error);
     } finally {
       abortSignal?.removeEventListener("abort", handleAbort);
     }
+  }
+
+  static discardManagedClient(key: string, managed: ManagedAcpClient): void {
+    if (managedClients.get(key) !== managed) {
+      return;
+    }
+    managedClients.delete(key);
+    sessionUpdateHandlers.delete(key);
+    managed.client.close().catch((error: unknown) => {
+      console.warn("Failed to close discarded ACP client:", error);
+    });
   }
 
   static async closeAll(): Promise<void> {

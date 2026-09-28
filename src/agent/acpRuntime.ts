@@ -6,6 +6,7 @@ import path from "node:path";
 
 export const ALLOWED_KEY_NAMES = new Set([
   "OPENAI_API_KEY",
+  "CODEX_API_KEY",
   "ANTHROPIC_API_KEY",
   "GOOGLE_GENERATIVE_AI_API_KEY",
   "OPENROUTER_API_KEY",

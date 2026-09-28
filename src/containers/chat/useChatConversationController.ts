@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { CompletionTracker } from "../../agent/utils/contextStore";
+import { agentManagesModel } from "../../agent/acpAgentConfig";
 import { agentHeaders, resolveApiUrl } from "../../library/agentApi";
 import { clearAllDiffs } from "../../library/diff";
 import { getWorkspaceRoot, getWorkspaceTree } from "../../library/workspaceIdentity";
@@ -815,7 +816,7 @@ export const buildPendingMessages = ({
   preserveLastMessage: boolean;
   hasIncomingToolResults: boolean;
   normalizedMessage: string;
-  selectedModel: string;
+  selectedModel: string | undefined;
   contextAttachments?: ContextMessageAttachment[];
 }): ChatMessagePayload[] => {
   const sanitizedBase = isRegeneration
@@ -1117,6 +1118,7 @@ export const useChatConversationController = ({
       const consumedContextEntryIds = imageContextFiles.map((file) => getContextFileId(file));
 
       const shouldStageTurnStart = !isRegeneration && !hasIncomingToolResults;
+      const messageModelId = agentManagesModel(selectedAgentId) ? undefined : selectedModel;
       let stagedMessages: ChatMessagePayload[] = [];
       setMessages((prev: ChatMessagePayload[]) => {
         const next = buildPendingMessages({
@@ -1127,7 +1129,7 @@ export const useChatConversationController = ({
           preserveLastMessage,
           hasIncomingToolResults,
           normalizedMessage,
-          selectedModel,
+          selectedModel: messageModelId,
           contextAttachments: contextAttachments.length > 0 ? contextAttachments : undefined,
         });
         stagedMessages = next;
@@ -1144,7 +1146,7 @@ export const useChatConversationController = ({
               preserveLastMessage,
               hasIncomingToolResults,
               normalizedMessage,
-              selectedModel,
+              selectedModel: messageModelId,
               contextAttachments: contextAttachments.length > 0 ? contextAttachments : undefined,
             });
       if (consumedContextEntryIds.length > 0) {
@@ -1167,7 +1169,7 @@ export const useChatConversationController = ({
           abortController.signal.throwIfAborted();
         }
 
-        const preflight = await runModelProviderPreflight(selectedModel);
+        const preflight = await runModelProviderPreflight(selectedModel, agentManagesModel(selectedAgentId));
         if (!preflight.success) {
           throw new Error("error" in preflight ? preflight.error : "Model preflight failed");
         }
@@ -1643,7 +1645,7 @@ export const useChatConversationController = ({
             patchAssistantMessage(
               prev,
               {
-                modelId: responseModelId || selectedModel,
+                modelId: responseModelId || messageModelId,
                 ...(hasAnyModelText ? { message: rawModelResponse } : {}),
                 isComplete: true,
                 isLoading: false,
@@ -1674,7 +1676,7 @@ export const useChatConversationController = ({
             patchAssistantMessage(
               prev,
               {
-                modelId: selectedModel,
+                modelId: messageModelId,
                 message: "_Response cancelled by user._",
                 isComplete: true,
                 isLoading: false,
@@ -1698,7 +1700,7 @@ export const useChatConversationController = ({
             patchAssistantMessage(
               prev,
               {
-                modelId: selectedModel,
+                modelId: messageModelId,
                 message: errorMessage,
                 isComplete: true,
                 isLoading: false,

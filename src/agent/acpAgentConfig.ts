@@ -2,6 +2,7 @@ export type AgentConfig = {
   id: string;
   name: string;
   command: string;
+  modelSelection: "client" | "agent";
   args: (workspace: string, options?: { modelId?: string }) => string[];
 };
 
@@ -12,6 +13,7 @@ export const agents: AgentConfig[] = [
     id: "iris",
     name: "Iris",
     command: "iris-agent",
+    modelSelection: "client",
     args: (workspace, options) => {
       const commandArgs = [
         "--workspace",
@@ -24,6 +26,13 @@ export const agents: AgentConfig[] = [
       return commandArgs;
     },
   },
+  {
+    id: "codex",
+    name: "Codex",
+    command: "codex-acp",
+    modelSelection: "agent",
+    args: () => [],
+  },
 ];
 
 export const DEFAULT_ACP_AGENT_ID = "iris";
@@ -35,3 +44,6 @@ export const getAcpAgentConfig = (agentId: string): AgentConfig | null => {
   const normalizedId = agentId.trim();
   return agents.find((agent) => agent.id === normalizedId) || null;
 };
+
+export const agentManagesModel = (agentId: string): boolean =>
+  getAcpAgentConfig(agentId)?.modelSelection === "agent";

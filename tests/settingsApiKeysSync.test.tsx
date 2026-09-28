@@ -277,6 +277,46 @@ describe("Settings API key sync UX", () => {
     expect(container.textContent).toContain("Save & Activate Keys");
   });
 
+  it("saves a Codex-only key locally without reporting it as an unsynced provider key", async () => {
+    localStorage.setItem("settings.apiKeys", JSON.stringify({ CODEX_API_KEY: "codex-test-key" }));
+
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <Settings
+          isOpen
+          onClose={jest.fn()}
+          uiZoom={0}
+          onUiZoomChange={jest.fn()}
+        />,
+      );
+    });
+    await flushPromises();
+
+    const apiKeysTab = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("API Keys"),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      apiKeysTab.click();
+    });
+
+    expect(container.textContent).toContain("Codex API Key");
+    expect(container.textContent).toContain("Codex-only");
+    expect(container.textContent).not.toContain("Not synced");
+    expect(
+      Array.from(container.querySelectorAll("input")).some((input) => input.value === "codex-test-key"),
+    ).toBe(true);
+
+    const saveButton = container.querySelector<HTMLButtonElement>(".api-keys-save-btn");
+    await act(async () => {
+      saveButton?.click();
+    });
+    const postedKeys = (global.fetch as jest.MockedFunction<typeof fetch>).mock.calls
+      .filter(([, init]) => init?.method === "POST")
+      .map(([, init]) => JSON.parse(String(init?.body)).keys);
+    expect(postedKeys.every((keys) => !Object.hasOwn(keys, "CODEX_API_KEY"))).toBe(true);
+  });
+
   it("does not rehydrate local API key inputs from backend env values", async () => {
     localStorage.clear();
 
