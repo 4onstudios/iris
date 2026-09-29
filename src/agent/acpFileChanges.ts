@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createTwoFilesPatch, structuredPatch } from "diff";
+import { isPathInsideWorkspace } from "./acpWorkspacePath";
 
 export type AcpFileChangeKind = "add" | "delete" | "update";
 
@@ -135,6 +136,14 @@ export const buildAcpFileChangeArgs = (
 const resolveChangePath = (filePath: string, workspace: string): string =>
   path.isAbsolute(filePath) ? filePath : path.resolve(workspace, filePath);
 
+export const isAcpFileChangeInsideWorkspace = (
+  fileChange: AcpFileChangeToolCall,
+  workspace: string,
+): boolean =>
+  fileChange.changes.every((change) =>
+    isPathInsideWorkspace(resolveChangePath(change.path, workspace), workspace),
+  );
+
 const readTextFile = (filePath: string): string | null => {
   try {
     return fs.readFileSync(filePath, "utf8");
@@ -266,6 +275,16 @@ export const buildAcpFileChangeResults = (params: {
   workspace: string;
 }): Array<Record<string, unknown>> => {
   const { fileChange, toolCallId, rawInput, rawOutput, workspace } = params;
+
+  if (!isAcpFileChangeInsideWorkspace(fileChange, workspace)) {
+    return [{
+      name: fileChange.toolName,
+      toolCallId: toolCallId || undefined,
+      args: {},
+      status: "failed",
+      result: { success: false, error: "ACP file change is outside the workspace" },
+    }];
+  }
 
   if (fileChange.changes.length === 0) {
     return [

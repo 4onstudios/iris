@@ -30,7 +30,8 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { buildAcpFileChangeResults, extractAcpFileChangeToolCall } from "../src/agent/acpFileChanges";
-import { sanitizeApiKeys } from "../src/agent/acpRuntime";
+import { hydrateDesktopApiKeys, sanitizeApiKeys } from "../src/agent/acpRuntime";
+import { open } from "sqlite";
 import { isFileMutationDiffPayload } from "../src/library/chatEditingModifiedDocumentEntry";
 
 describe("isBypassApprovalMode", () => {
@@ -73,6 +74,10 @@ describe("AcpClient command approval permissions", () => {
     const originalOpenAiKey = process.env.OPENAI_API_KEY;
     const originalAuthRequest = process.env.DEFAULT_AUTH_REQUEST;
     const originalInitialAgentMode = process.env.INITIAL_AGENT_MODE;
+    const originalBundled = process.env.TAURI_BUNDLED;
+    const originalDbPath = process.env.IRIS_ACP_DESKTOP_KEYS_DB_PATH;
+    const originalAnthropicKey = process.env.ANTHROPIC_API_KEY;
+    const originalGithubToken = process.env.GITHUB_TOKEN;
 
     beforeEach(() => {
       delete process.env.CODEX_API_KEY;
@@ -89,6 +94,10 @@ describe("AcpClient command approval permissions", () => {
         ["OPENAI_API_KEY", originalOpenAiKey],
         ["DEFAULT_AUTH_REQUEST", originalAuthRequest],
         ["INITIAL_AGENT_MODE", originalInitialAgentMode],
+        ["TAURI_BUNDLED", originalBundled],
+        ["IRIS_ACP_DESKTOP_KEYS_DB_PATH", originalDbPath],
+        ["ANTHROPIC_API_KEY", originalAnthropicKey],
+        ["GITHUB_TOKEN", originalGithubToken],
       ] as const) {
         if (value === undefined) {
           delete process.env[name];
@@ -234,6 +243,76 @@ describe("AcpClient command approval permissions", () => {
           }),
         }),
       );
+    });
+
+    it("isolates Codex from unrelated provider and inherited credentials", async () => {
+      process.env.ANTHROPIC_API_KEY = "private-anthropic-key";
+      process.env.GITHUB_TOKEN = "private-github-token";
+      (IrisClient.spawn as jest.Mock).mockResolvedValue({
+        client: { close: jest.fn(async () => undefined) },
+        process: { pid: 9999 },
+      });
+
+      await AcpClient.spawn({
+        agentId: "codex",
+        workspace: process.cwd(),
+        apiKeys: { OPENAI_API_KEY: "openai-key", ANTHROPIC_API_KEY: "request-anthropic-key" },
+        onSessionUpdate: jest.fn(),
+      });
+      const env = (IrisClient.spawn as jest.Mock).mock.calls[0][0].env;
+      expect(env.OPENAI_API_KEY).toBe("openai-key");
+      expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+      expect(env.GITHUB_TOKEN).toBeUndefined();
+    });
+
+    it("removes a revoked hydrated desktop key without discarding a genuine environment key", async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "iris-codex-keys-"));
+      const dbPath = path.join(dir, "iris_settings.db");
+      fs.writeFileSync(dbPath, "");
+      process.env.TAURI_BUNDLED = "1";
+      process.env.IRIS_ACP_DESKTOP_KEYS_DB_PATH = dbPath;
+      (open as jest.Mock).mockResolvedValue({
+        exec: jest.fn(async () => undefined),
+        get: jest.fn()
+          .mockResolvedValueOnce({ value: JSON.stringify({
+            CODEX_API_KEY: "saved-key", ANTHROPIC_API_KEY: "private-desktop-key",
+          }) })
+          .mockResolvedValueOnce({ value: JSON.stringify({
+            CODEX_API_KEY: "saved-key", ANTHROPIC_API_KEY: "private-desktop-key",
+          }) })
+          .mockResolvedValue({ value: "{}" }),
+        close: jest.fn(async () => undefined),
+      });
+      (IrisClient.spawn as jest.Mock).mockResolvedValue({
+        client: { close: jest.fn(async () => undefined) },
+        process: { pid: 9999 },
+      });
+
+      try {
+        expect(await hydrateDesktopApiKeys()).toContain("CODEX_API_KEY");
+        expect(process.env.CODEX_API_KEY).toBe("saved-key");
+
+        await AcpClient.spawn({
+          agentId: "codex", workspace: process.cwd(), onSessionUpdate: jest.fn(),
+        });
+        expect((IrisClient.spawn as jest.Mock).mock.calls[0][0].env.CODEX_API_KEY).toBe("saved-key");
+        expect((IrisClient.spawn as jest.Mock).mock.calls[0][0].env.ANTHROPIC_API_KEY).toBeUndefined();
+
+        await AcpClient.spawn({
+          agentId: "codex", workspace: process.cwd(), onSessionUpdate: jest.fn(),
+        });
+        expect(process.env.CODEX_API_KEY).toBeUndefined();
+        expect((IrisClient.spawn as jest.Mock).mock.calls[1][0].env.CODEX_API_KEY).toBeUndefined();
+
+        process.env.CODEX_API_KEY = "real-environment-key";
+        await AcpClient.spawn({
+          agentId: "codex", workspace: process.cwd(), onSessionUpdate: jest.fn(),
+        });
+        expect((IrisClient.spawn as jest.Mock).mock.calls[2][0].env.CODEX_API_KEY)
+          .toBe("real-environment-key");
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
     });
 
     it("does not force API-key authentication without a key or send the Codex key to Iris", async () => {
@@ -1144,6 +1223,7 @@ describe("AcpClient command approval permissions", () => {
                 ],
               },
             });
+
             return { stopReason: "end_turn" };
           }),
           close: jest.fn(async () => undefined),
@@ -1170,6 +1250,94 @@ describe("AcpClient command approval permissions", () => {
       expect(isFileMutationDiffPayload(deleted.result)).toBe(true);
     } finally {
       fs.rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects a completed edit outside the workspace without reading or reporting a mutation", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "iris-codex-outside-"));
+    const workspace = path.join(root, "workspace");
+    fs.mkdirSync(workspace);
+    const outside = path.join(root, "private.ts");
+    fs.writeFileSync(outside, "private contents\n");
+    let capturedOnSessionUpdate: ((notification: any) => void) | undefined;
+    (IrisClient.spawn as jest.Mock).mockImplementation(async (options: any) => {
+      capturedOnSessionUpdate = options.onSessionUpdate;
+      return {
+        client: {
+          openSession: jest.fn(async () => "codex-outside-session"),
+          prompt: jest.fn(async () => {
+            capturedOnSessionUpdate!({
+              sessionId: "codex-outside-session",
+              update: {
+                sessionUpdate: "tool_call",
+                toolCallId: "patch-outside",
+                kind: "edit",
+                status: "completed",
+                content: [{ type: "diff", path: outside, oldText: "previous\n", newText: "private contents\n" }],
+              },
+            });
+            return { stopReason: "end_turn" };
+          }),
+          close: jest.fn(async () => undefined),
+        },
+        process: { pid: 9996 },
+      };
+    });
+
+    try {
+      const readSpy = jest.spyOn(fs, "readFileSync");
+      const events: any[] = [];
+      try {
+        const result = await AcpClient.prompt({
+          agentId: "codex",
+          workspace,
+          chatSessionKey: "codex-outside-session",
+          prompt: "edit files",
+          onEvent: (event) => events.push(event),
+        });
+        expect(result.toolResults).toEqual([
+          expect.objectContaining({
+            status: "failed",
+            args: {},
+            result: { success: false, error: "ACP file change is outside the workspace" },
+          }),
+        ]);
+        expect(result.toolCalls[0]).toMatchObject({ args: {} });
+        expect(readSpy).not.toHaveBeenCalledWith(outside, "utf8");
+        expect(JSON.stringify(events)).not.toContain("private contents");
+        expect(JSON.stringify(events)).not.toContain(outside);
+      } finally {
+        readSpy.mockRestore();
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects edits through a symlink outside the workspace before reading", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "iris-codex-linked-"));
+    const workspace = path.join(root, "workspace");
+    const outside = path.join(root, "outside");
+    fs.mkdirSync(workspace);
+    fs.mkdirSync(outside);
+    fs.symlinkSync(outside, path.join(workspace, "link"));
+    fs.writeFileSync(path.join(outside, "private.ts"), "secret\n");
+    try {
+      const fileChange = extractAcpFileChangeToolCall({
+        kind: "edit",
+        content: [{
+          type: "diff", path: "link/private.ts", oldText: "old\n", newText: "secret\n",
+        }],
+      });
+      expect(buildAcpFileChangeResults({
+        fileChange: fileChange!,
+        toolCallId: "linked-edit",
+        rawInput: {},
+        rawOutput: {},
+        workspace,
+      })[0]).toMatchObject({ status: "failed", result: { success: false } });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 

@@ -559,6 +559,10 @@ the **OpenAI API key** saved under Settings → API Keys, or the optional
 and Codex needs authentication, Iris selects ACP API-key authentication; an
 existing Codex login (`npx codex login`) also works without a key. The Codex
 key stays in local settings rather than the Iris provider-key endpoint.
+Removing a desktop-saved Codex key stops its use on subsequent agent launches;
+keys explicitly supplied through the server environment remain available.
+Codex receives only its own API keys and required runtime settings, not keys
+for other model providers.
 Codex uses its own model configuration; the Iris model picker is hidden
 while Codex is selected, and selecting Iris restores the previous model.
 Desktop bundles include the Codex ACP adapter and the platform-specific Codex
@@ -572,6 +576,8 @@ interactive confirmation card. Commandless requests to widen permissions
 executed by the terminal confirmation card. File-change requests outside the
 workspace are denied in both modes. **Bypass Approvals** keeps Codex's
 auto-review preset and automatically approves other permission escalations.
+Completed ACP edits reported outside the workspace are excluded from file
+previews and Keep/Undo results even if no permission request was sent.
 
 #### Agent Permissions & File Access
 

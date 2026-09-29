@@ -9,11 +9,14 @@ import {
   listAcpAgentDescriptors,
   type AgentDescriptor,
 } from "./acpAgentConfig";
-import { loadDesktopStoredApiKeys, sanitizeApiKeys } from "./acpRuntime";
+import { loadDesktopStoredApiKeys, reconcileHydratedDesktopApiKeys, sanitizeApiKeys } from "./acpRuntime";
+import { isPathInsideWorkspace } from "./acpWorkspacePath";
+export { isPathInsideWorkspace } from "./acpWorkspacePath";
 import {
   buildAcpFileChangeArgs,
   buildAcpFileChangeResults,
   extractAcpFileChangeToolCall,
+  isAcpFileChangeInsideWorkspace,
   type AcpFileChangeToolCall,
 } from "./acpFileChanges";
 import { sanitizeMcpServers } from "../library/mcpSettings";
@@ -21,6 +24,24 @@ import { sanitizeMcpServers } from "../library/mcpSettings";
 const currentDir = typeof __dirname !== "undefined" ? __dirname : process.cwd();
 
 const BYPASS_APPROVAL_MODES = new Set(["Bypass Approvals", "Autopilot (Preview)", "always", "auto"]);
+
+const CODEX_RUNTIME_ENV_KEYS = new Set([
+  "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TEMP", "TMP",
+  "LANG", "LC_ALL", "LC_CTYPE", "TERM", "COLORTERM",
+  "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
+  "CODEX_HOME", "CODEX_PATH", "CODEX_CONFIG", "MODEL_PROVIDER",
+  "DEFAULT_AUTH_REQUEST", "OPENAI_BASE_URL", "OPENAI_API_KEY", "CODEX_API_KEY",
+  "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+  "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS",
+  "SystemRoot", "WINDIR", "APPDATA", "LOCALAPPDATA", "USERPROFILE",
+  "HOMEDRIVE", "HOMEPATH", "COMSPEC", "PATHEXT",
+]);
+
+const codexKeys = (keys: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(keys).filter(([name]) =>
+      name === "CODEX_API_KEY" || name === "OPENAI_API_KEY"),
+  );
 
 export const isBypassApprovalMode = (approvalMode?: string): boolean =>
   !!approvalMode && BYPASS_APPROVAL_MODES.has(approvalMode);
@@ -77,80 +98,6 @@ const readCommandString = (value: unknown): string => {
 };
 
 const TOOL_IDENTIFIER_PATTERN = /^[A-Za-z_][\w.-]*$/;
-
-/**
- * Resolves `candidate` through symlinks, falling back to the nearest existing
- * ancestor when the path itself does not exist yet (a new file inside a
- * symlinked directory still has to be judged by where that directory really
- * points). The unresolved remainder is re-appended so the result stays a real
- * location rather than collapsing to the ancestor.
- */
-const realPathOrNearestAncestor = (candidate: string): string | null => {
-  let current = candidate;
-  const trailing: string[] = [];
-
-  for (;;) {
-    try {
-      const real = fs.realpathSync(current);
-      return trailing.length > 0 ? path.join(real, ...trailing.reverse()) : real;
-    } catch {
-      try {
-        if (fs.lstatSync(current).isSymbolicLink()) {
-          return null;
-        }
-      } catch {
-        // Keep walking until the nearest existing ancestor is found.
-      }
-      const parent = path.dirname(current);
-      if (parent === current) {
-        return path.resolve(candidate);
-      }
-      trailing.push(path.basename(current));
-      current = parent;
-    }
-  }
-};
-
-/**
- * True when `candidate` resolves to `workspace` itself or something beneath it.
- *
- * Both sides are resolved through symlinks, because `path.resolve` only
- * normalizes the pathname: a link such as `workspace/link -> /outside` would
- * otherwise make `workspace/link/file` look contained and auto-approve an edit
- * outside the workspace. The trailing separator keeps a sibling like
- * `/repo-other` from matching `/repo`.
- */
-export const isPathInsideWorkspace = (candidate: string, workspace: string): boolean => {
-  if (!candidate || !workspace) {
-    return false;
-  }
-
-  const resolvedWorkspace = realPathOrNearestAncestor(path.resolve(workspace));
-  if (!resolvedWorkspace) {
-    return false;
-  }
-
-  const root = path.parse(candidate).root;
-  let resolvedCandidate: string | null = root || resolvedWorkspace;
-  for (const component of candidate.slice(root.length).split(path.sep)) {
-    if (!component || component === ".") {
-      continue;
-    }
-    if (component === "..") {
-      resolvedCandidate = path.dirname(resolvedCandidate);
-    } else {
-      resolvedCandidate = realPathOrNearestAncestor(path.join(resolvedCandidate, component));
-      if (!resolvedCandidate) {
-        return false;
-      }
-    }
-  }
-
-  return (
-    resolvedCandidate === resolvedWorkspace ||
-    resolvedCandidate.startsWith(`${resolvedWorkspace}${path.sep}`)
-  );
-};
 
 export function classifyAcpPermissionRequest(
   request: AcpPermissionRequest,
@@ -740,12 +687,16 @@ const toAcpTurnEvents = (
   const status = normalizeToolStatus(update.status);
   const rawOutput = update.rawOutput ?? update.content;
   const events: AcpTurnEvent[] = [];
+  const fileChangeInsideWorkspace = !fileChange ||
+    isAcpFileChangeInsideWorkspace(fileChange, workspace);
 
   if (updateType === "tool_call") {
     const name = fileChange
       ? fileChange.toolName
       : resolveAcpToolName(update, rawInput as Record<string, unknown> | undefined) || "tool";
-    const args = fileChange ? buildAcpFileChangeArgs(fileChange, rawInput) : rawInput || {};
+    const args = fileChange
+      ? fileChangeInsideWorkspace ? buildAcpFileChangeArgs(fileChange, rawInput) : {}
+      : rawInput || {};
 
     if (toolCallId) {
       toolNamesById.set(toolCallId, name);
@@ -762,12 +713,12 @@ const toAcpTurnEvents = (
       },
     });
 
-    if (!fileChange || status !== "completed") {
+    if (!fileChange || (status !== "completed" && !(status === "failed" && !fileChangeInsideWorkspace))) {
       return events;
     }
   }
 
-  if (fileChange && status === "completed") {
+  if (fileChange && (status === "completed" || (!fileChangeInsideWorkspace && status === "failed"))) {
     events.push(
       ...buildAcpFileChangeResults({
         fileChange,
@@ -792,7 +743,9 @@ const toAcpTurnEvents = (
       ) ||
       "tool";
   const args = fileChange
-    ? buildAcpFileChangeArgs(fileChange, rawInput || toolArgsById.get(toolCallId))
+    ? fileChangeInsideWorkspace
+      ? buildAcpFileChangeArgs(fileChange, rawInput || toolArgsById.get(toolCallId))
+      : {}
     : rawInput || (toolCallId ? toolArgsById.get(toolCallId) : undefined) || {};
 
   events.push({
@@ -923,9 +876,13 @@ export class AcpClient {
       throw new Error(`Unknown ACP agent '${agentId}'`);
     }
 
-    const desktopKeys = process.env.TAURI_BUNDLED
-      ? sanitizeApiKeys(await loadDesktopStoredApiKeys())
-      : {};
+    const storedDesktopKeys = process.env.TAURI_BUNDLED
+      ? await loadDesktopStoredApiKeys()
+      : null;
+    if (process.env.TAURI_BUNDLED) {
+      reconcileHydratedDesktopApiKeys(storedDesktopKeys);
+    }
+    const desktopKeys = sanitizeApiKeys(storedDesktopKeys);
     const validApiKeys = sanitizeApiKeys(apiKeys);
     const localBinPath = path.resolve(process.cwd(), "node_modules/.bin");
     const existingPath = process.env.PATH || "";
@@ -944,11 +901,15 @@ export class AcpClient {
     }
 
     const mergedEnv: Record<string, string> = {
-      ...safeBaseEnv,
-      IRIS_DESKTOP_TOKEN: "",
+      ...(agentId === "codex"
+        ? Object.fromEntries(
+            Object.entries(safeBaseEnv).filter(([name]) => CODEX_RUNTIME_ENV_KEYS.has(name)),
+          )
+        : safeBaseEnv),
+      ...(agentId === "codex" ? {} : { IRIS_DESKTOP_TOKEN: "" }),
       PATH: existingPath ? `${localBinPath}${path.delimiter}${existingPath}` : localBinPath,
-      ...desktopKeys,
-      ...validApiKeys,
+      ...(agentId === "codex" ? codexKeys(desktopKeys) : desktopKeys),
+      ...(agentId === "codex" ? codexKeys(validApiKeys) : validApiKeys),
     };
 
     if (agentId !== "codex") {
