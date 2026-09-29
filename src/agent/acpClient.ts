@@ -12,6 +12,7 @@ import {
 import { loadDesktopStoredApiKeys, reconcileHydratedDesktopApiKeys, sanitizeApiKeys } from "./acpRuntime";
 import { isPathInsideWorkspace } from "./acpWorkspacePath";
 export { isPathInsideWorkspace } from "./acpWorkspacePath";
+import { applyAgentInputTokenBudget } from "./modelInputBudget";
 import {
   buildAcpFileChangeArgs,
   buildAcpFileChangeResults,
@@ -929,9 +930,19 @@ export class AcpClient {
       mergedEnv.DEFAULT_AUTH_REQUEST = JSON.stringify({ methodId: "api-key" });
     }
 
-    if (config.modelSelection === "client" && modelId && modelId.trim()) {
-      mergedEnv.AIRIS_ACP_MODEL_ID = modelId.trim();
-      mergedEnv.IRIS_ACP_MODEL_ID = modelId.trim();
+    if (config.modelSelection === "client") {
+      const trimmedModelId = modelId?.trim();
+      if (trimmedModelId) {
+        mergedEnv.AIRIS_ACP_MODEL_ID = trimmedModelId;
+        mergedEnv.IRIS_ACP_MODEL_ID = trimmedModelId;
+      }
+      // Cap the runtime's history budget below the model's context window so
+      // long sessions get trimmed instead of failing with provider
+      // "input exceeds the context window" errors mid-conversation.
+      applyAgentInputTokenBudget(
+        trimmedModelId || mergedEnv.IRIS_ACP_MODEL_ID || "",
+        mergedEnv,
+      );
     }
 
     if (mcpServers !== undefined) {
