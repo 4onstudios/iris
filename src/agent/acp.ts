@@ -6,6 +6,7 @@ import {
   assertAcpRuntimeIsConfigured,
   hydrateDesktopApiKeys,
 } from "./acpRuntime";
+import { applyAgentInputTokenBudget } from "./modelInputBudget";
 import {
   sanitizeMcpServers,
   type McpServerConfig,
@@ -217,6 +218,9 @@ export const runIrisAcpAgent = async (
 
   await hydrateDesktopApiKeys();
   assertAcpRuntimeIsConfigured(modelId);
+
+  const inputTokenBudget = applyAgentInputTokenBudget(modelId);
+  console.error(`🧮 Input token budget: ${inputTokenBudget}`);
 
   const runtime = await createAgentRuntime(
     modelId,

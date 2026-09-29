@@ -534,7 +534,7 @@ AIRIS also exposes its coding agent as a standalone ACP entrypoint over stdio.
 
 - This is intentionally separate from the main AIRIS web and desktop server surface.
 - Use it when you want to connect an ACP-compatible host or another agent integration to the Iris coding agent.
-- Do not treat ACP as part of `/api/agent` or the browser UI contract.
+- This standalone entrypoint is separate from the chat UI's ACP client integration.
 
 Run it with:
 
@@ -547,6 +547,39 @@ Supported configuration:
 - `--model` or `IRIS_ACP_MODEL_ID`
 - `--workspace` or `IRIS_ACP_WORKSPACE`
 Desktop-saved provider keys are hydrated automatically for ACP startup when available, so the standalone ACP adapter can be reused by external ACP clients without routing through the main AIRIS server.
+
+#### Codex in the chat agent selector
+
+Choose **Codex** from the ACP agent selector beside the composer to run
+[@agentclientprotocol/codex-acp](https://github.com/agentclientprotocol/codex-acp)
+in the active workspace. Install dependencies with `npm install`. Codex can use
+the **OpenAI API key** saved under Settings → API Keys, or the optional
+**Codex API Key** there (which takes precedence). A `CODEX_API_KEY` or
+`OPENAI_API_KEY` in the server environment works too. When a key is available
+and Codex needs authentication, Iris selects ACP API-key authentication; an
+existing Codex login (`npx codex login`) also works without a key. The Codex
+key stays in local settings rather than the Iris provider-key endpoint.
+Removing a desktop-saved Codex key stops its use on subsequent agent launches;
+keys explicitly supplied through the server environment remain available.
+Codex receives only its own API keys and required runtime settings, not keys
+for other model providers.
+Codex uses its own model configuration; the Iris model picker is hidden
+while Codex is selected, and selecting Iris restores the previous model.
+Desktop bundles include the Codex ACP adapter and the platform-specific Codex
+binary from the installed npm dependencies.
+
+Approvals follow the composer setting: **Default Approvals** runs Codex in its
+workspace-write preset, so edits inside the workspace apply directly (reviewed
+through the usual Keep/Undo diffs), and command escalations pause for an
+interactive confirmation card. Commandless requests to widen permissions
+(including network access) are denied in Default Approvals; they cannot be
+executed by the terminal confirmation card. File-change requests outside the
+workspace are denied in both modes. **Bypass Approvals** keeps Codex's
+auto-review preset and automatically approves other permission escalations.
+Completed ACP edits reported outside the workspace are excluded from file
+previews and Keep/Undo results even if no permission request was sent.
+Deleted files are reviewable through Keep/Undo only when their complete prior
+contents can be recovered; partial diff hunks alone cannot safely restore them.
 
 #### Agent Permissions & File Access
 

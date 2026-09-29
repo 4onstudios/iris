@@ -159,7 +159,14 @@ const API_KEY_PROVIDERS: ProviderConfigField[] = [
     id: "OPENAI_API_KEY",
     label: "OpenAI",
     placeholder: "sk-...",
-    description: "Required for GPT-4o, GPT-3.5 Turbo, and other OpenAI models",
+    description: "Required for OpenAI models; also used by Codex ACP if no Codex API key is set",
+    secret: true,
+  },
+  {
+    id: "CODEX_API_KEY",
+    label: "Codex API Key",
+    placeholder: "sk-...",
+    description: "Optional Codex ACP override. Uses the OpenAI key above if blank; stored locally and passed only to Codex ACP.",
     secret: true,
   },
   {
@@ -237,6 +244,7 @@ const normalizeApiKeysRecord = (keys: Record<string, string>): Record<string, st
 
 const DESKTOP_SYNC_CREDENTIAL_KEYS = new Set([
   "OPENAI_API_KEY",
+  "CODEX_API_KEY",
   "ANTHROPIC_API_KEY",
   "GOOGLE_GENERATIVE_AI_API_KEY",
   "OPENROUTER_API_KEY",
@@ -273,7 +281,7 @@ const buildApiKeysPayload = (keys: Record<string, string>): Record<string, strin
   const normalized = normalizeApiKeysRecord(keys);
   return Object.fromEntries(
     API_KEY_PROVIDERS
-      .filter(({ id }) => Object.prototype.hasOwnProperty.call(normalized, id))
+      .filter(({ id }) => id !== "CODEX_API_KEY" && Object.prototype.hasOwnProperty.call(normalized, id))
       .map(({ id }) => [id, normalized[id] || ""]),
   );
 };
@@ -2098,6 +2106,7 @@ const Settings = ({
   const backendStatusLoaded = backendKeyStatusState === "loaded";
   const unsyncedKeyCount = backendStatusLoaded
     ? API_KEY_PROVIDERS.filter(({ id }) => {
+        if (id === "CODEX_API_KEY") return false;
         const localValue = (apiKeys[id] || "").trim();
         const backendConfigured = Boolean(backendKeyStatus[id]);
         const hasLocalValue = localValue.length > 0;
@@ -2158,11 +2167,12 @@ const Settings = ({
               const currentValue = apiKeys[provider.id] || "";
               const hasLocalValue = currentValue.trim().length > 0;
               const isConfigured =
-                backendStatusLoaded &&
-                Boolean(backendKeyStatus[provider.id]) &&
-                hasLocalValue;
+                hasLocalValue &&
+                (provider.id === "CODEX_API_KEY" ||
+                  (backendStatusLoaded && Boolean(backendKeyStatus[provider.id])));
               const isUnsynced =
                 backendStatusLoaded &&
+                provider.id !== "CODEX_API_KEY" &&
                 hasLocalValue &&
                 !backendKeyStatus[provider.id];
               return (
@@ -2171,8 +2181,11 @@ const Settings = ({
                     <label className="setting-label">
                       {provider.label}
                       {isConfigured && (
-                        <span className="api-key-status configured" title="Key is active on the server">
-                          Active
+                        <span
+                          className="api-key-status configured"
+                          title={provider.id === "CODEX_API_KEY" ? "Used only by Codex ACP after saving" : "Key is active on the server"}
+                        >
+                          {provider.id === "CODEX_API_KEY" ? "Codex-only" : "Active"}
                         </span>
                       )}
                       {isUnsynced && (

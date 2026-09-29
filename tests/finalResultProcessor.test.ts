@@ -160,6 +160,49 @@ describe("finalResultProcessor", () => {
     ).toEqual([]);
   });
 
+  it("ignores pending, confirmation, and failed mutation statuses", () => {
+    expect(
+      getSuccessfulWorkspaceMutations([
+        { name: "editFile", status: "pending", args: { filePath: "a.ts" }, result: { success: true } },
+        {
+          name: "editFile",
+          status: "pending_confirmation",
+          args: { filePath: "b.ts" },
+          result: { success: true },
+        },
+        { name: "deleteFile", status: "failed", args: { filePath: "c.ts" }, result: { success: true } },
+        { name: "writeFile", status: "completed", args: { filePath: "d.ts" }, result: { success: true } },
+      ]),
+    ).toEqual([{ tool: "writeFile", path: "d.ts" }]);
+  });
+
+  it("ignores nonterminal and cancelled mutation statuses", () => {
+    expect(
+      getSuccessfulWorkspaceMutations([
+        { name: "editFile", status: "queued", args: { filePath: "a.ts" }, result: { success: true } },
+        { name: "editFile", status: "running", args: { filePath: "b.ts" }, result: { success: true } },
+        {
+          name: "deleteFile",
+          status: "cancelled",
+          args: { filePath: "c.ts" },
+          result: { success: true },
+        },
+        {
+          name: "writeFile",
+          status: "canceled",
+          args: { filePath: "d.ts" },
+          result: { success: true },
+        },
+        {
+          name: "editFile",
+          status: "aborted",
+          args: { filePath: "e.ts" },
+          result: { success: true },
+        },
+      ]),
+    ).toEqual([]);
+  });
+
   it("ignores failed and non-mutating tool results", () => {
     expect(
       getSuccessfulWorkspaceMutations([

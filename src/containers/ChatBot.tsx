@@ -1172,10 +1172,12 @@ const ChatBot = ({
   });
   const [filesInContext, setFilesInContext] = useState<AnyRecord[]>([]);
   const [terminalContextEnabled, setTerminalContextEnabled] = useState(true);
-  const selectedModelContextWindow = getModelContextWindow(selectedModel);
   const selectedAgent = useMemo(
     () => acpAgents.find((agent) => agent.id === selectedAgentId) || acpAgents[0],
     [selectedAgentId],
+  );
+  const selectedModelContextWindow = getModelContextWindow(
+    selectedAgent?.modelSelection === "agent" ? "" : selectedModel,
   );
   const handleAgentChange = useCallback((agentId: string) => {
     const nextAgentId = acpAgents.some((agent) => agent.id === agentId)
@@ -4853,11 +4855,17 @@ const ChatBot = ({
                   isGenerating={composerSessionActive}
                   compact
                 />
-                <ModelSelector
-                  selectedModel={selectedModel}
-                  onModelChange={setSelectedModel}
-                  compact
-                />
+                {selectedAgent?.modelSelection === "agent" ? (
+                  <span className="chatbot-agent-model-note" title="Codex manages its own model">
+                    Codex model
+                  </span>
+                ) : (
+                  <ModelSelector
+                    selectedModel={selectedModel}
+                    onModelChange={setSelectedModel}
+                    compact
+                  />
+                )}
               </div>
               <div className="chatbot-composer-toolbar-right">
                 {(() => {

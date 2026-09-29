@@ -12,27 +12,11 @@ import git from "isomorphic-git";
 import agentRouter, { requireDesktopAuth } from "@4onstudios/iris-agent/api/agent";
 import { hydrateDesktopApiKeys, sanitizeApiKeys } from "./src/agent/acpRuntime";
 import { AcpClient, buildEnrichedPrompt, isBypassApprovalMode } from "./src/agent/acpClient";
+import { installAgentShutdownHandlers } from "./src/agent/acpShutdown";
 import { DEFAULT_ACP_AGENT_ID } from "./src/agent/acpAgentConfig";
 import { sanitizeMcpServers } from "./src/library/mcpSettings";
 
-// Node explicitly documents that a process must not resume normal operation
-// after 'uncaughtException' or 'unhandledRejection' — by the time either
-// fires, shared server state (open sockets, in-flight requests, timers,
-// module-level singletons) can be left inconsistent. Recoverable
-// provider/streaming failures must be caught at their request boundary;
-// these last-resort handlers only make fatal failures visible before
-// terminating for the desktop watchdog restart.
-process.on("uncaughtException", (error) => {
-  console.error("[server] Uncaught exception, terminating process:", error);
-  process.exit(1);
-});
-process.on("unhandledRejection", (reason) => {
-  console.error("[server] Unhandled rejection, terminating process:", reason);
-  process.exit(1);
-});
-
 type DiffSessionHunkLineType = "context" | "added" | "removed" | "meta";
-
 type GitDiffHunkPayload = {
   id: string;
   sessionVersion: number;
@@ -1807,6 +1791,8 @@ if (fsNative.existsSync(distDir)) {
 
     // Set timeout for all requests
     server.timeout = TIMEOUT_MS;
+
+    installAgentShutdownHandlers(server);
   };
 
   void startServer();

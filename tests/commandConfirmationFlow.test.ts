@@ -176,9 +176,8 @@ describe("startSequentialCommandConfirmations", () => {
     expect(messages.some((message) => message.id === "newer-assistant")).toBe(true);
   });
 
-  it("preserves an addressed turn with renderable SSE progress", () => {
+  it("preserves an addressed turn with renderable SSE progress but stops its streaming state", () => {
     const progressCases: Record<string, unknown>[] = [
-      { toolResults: [{ name: "runTerminalCommand", status: "pending_confirmation" }] },
       { thoughtSteps: ["Preparing command"] },
       { content: [{ kind: "tool-call", name: "runTerminalCommand" }] },
     ];
@@ -220,8 +219,61 @@ describe("startSequentialCommandConfirmations", () => {
       notifyConfirmationFlowChanged: () => undefined,
       });
 
-      expect(messages).toContainEqual(expect.objectContaining({ id: "addressed-assistant" }));
+      expect(messages).toContainEqual(
+        expect.objectContaining({
+          id: "addressed-assistant",
+          isLoading: false,
+          isStreaming: false,
+        }),
+      );
     }
+  });
+
+  it("removes a placeholder whose only progress is the suspended tool call", () => {
+    let messages: Record<string, unknown>[] = [
+      {
+        id: "addressed-assistant",
+        isUserSubmitted: false,
+        isLoading: true,
+        isStreaming: true,
+        message: "",
+        // Codex/ACP streams the suspended call as a tool result before the
+        // turn stops; the confirmation card already renders it.
+        toolResults: [
+          {
+            name: "runTerminalCommand",
+            result: { status: "pending_confirmation", command: "git status -sb" },
+          },
+        ],
+      },
+    ];
+
+    startSequentialCommandConfirmations({
+      confirmationsToHandle: [
+        {
+          confirmationId: "conf-1",
+          command: "git status -sb",
+          toolName: "runTerminalCommand",
+          toolArgs: { command: "git status -sb" },
+        },
+      ],
+      assistantMessageId: "addressed-assistant",
+      setMessages: (updater) => {
+        messages = typeof updater === "function" ? updater(messages) : updater;
+      },
+      onSendMessage: async () => undefined,
+      markConfirmationPending: () => ["id:conf-1"],
+      markResolvedFromKeys: () => undefined,
+      saveTerminalAutoApproveRule: () => undefined,
+      executeCommandConfirmation: async () => ({ result: { success: true } }),
+      confirmationFlowActiveRef: { current: 0 },
+      invalidatedConfirmationFlowTokensRef: { current: new Set<number>() },
+      confirmationFlowExecutingRef: { current: false },
+      confirmationExecutionControllerRef: { current: null },
+      notifyConfirmationFlowChanged: () => undefined,
+    });
+
+    expect(messages.some((message) => message.id === "addressed-assistant")).toBe(false);
   });
 
   it("keeps the send guard set when invalidated while a command is still executing", async () => {

@@ -6,6 +6,7 @@ import path from "node:path";
 
 export const ALLOWED_KEY_NAMES = new Set([
   "OPENAI_API_KEY",
+  "CODEX_API_KEY",
   "ANTHROPIC_API_KEY",
   "GOOGLE_GENERATIVE_AI_API_KEY",
   "OPENROUTER_API_KEY",
@@ -14,6 +15,24 @@ export const ALLOWED_KEY_NAMES = new Set([
   "OLLAMA_API_KEY",
   "HF_TOKEN",
 ]);
+
+const hydratedDesktopKeys = new Map<string, string>();
+
+export const reconcileHydratedDesktopApiKeys = (
+  storedKeys: Record<string, string> | null,
+): void => {
+  if (storedKeys === null) return;
+
+  const currentKeys = sanitizeApiKeys(storedKeys);
+  for (const [name, hydratedValue] of hydratedDesktopKeys) {
+    if (process.env[name] !== hydratedValue || currentKeys[name] !== hydratedValue) {
+      if (process.env[name] === hydratedValue) {
+        delete process.env[name];
+      }
+      hydratedDesktopKeys.delete(name);
+    }
+  }
+};
 
 export const sanitizeApiKeys = (
   rawKeys?: Record<string, unknown> | null,
@@ -111,6 +130,7 @@ export const hydrateDesktopApiKeys = async (): Promise<string[]> => {
     }
 
     process.env[name] = trimmedValue;
+    hydratedDesktopKeys.set(name, trimmedValue);
     applied.push(name);
   }
 

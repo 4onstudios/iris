@@ -379,26 +379,58 @@ export function cancelDanglingConfirmationMessages(
   );
 }
 
+const isPendingConfirmationToolResult = (toolResult: AnyRecord): boolean => {
+  const directStatus =
+    typeof toolResult?.status === "string" ? toolResult.status.toLowerCase() : "";
+  const resultPayload =
+    toolResult?.result && typeof toolResult.result === "object"
+      ? (toolResult.result as AnyRecord).value &&
+        typeof (toolResult.result as AnyRecord).value === "object"
+        ? ((toolResult.result as AnyRecord).value as AnyRecord)
+        : (toolResult.result as AnyRecord)
+      : null;
+  const nestedStatus =
+    typeof resultPayload?.status === "string" ? resultPayload.status.toLowerCase() : "";
+
+  return directStatus === "pending_confirmation" || nestedStatus === "pending_confirmation";
+};
+
 function clearAssistantPlaceholder(setMessages: SetMessagesFn, assistantMessageId: string) {
   setMessages((prev: AnyRecord[]) =>
-    prev.filter((candidate) => {
-      if (candidate.id !== assistantMessageId) {
-        return true;
+    prev.reduce<AnyRecord[]>((next, candidate) => {
+      if (candidate.id !== assistantMessageId || candidate.isUserSubmitted) {
+        next.push(candidate);
+        return next;
       }
 
       const messageText = typeof candidate.message === "string" ? candidate.message.trim() : "";
-      const hasRenderableProgress = [
-        candidate.toolResults,
-        candidate.thoughtSteps,
-        candidate.content,
-      ].some((value) => Array.isArray(value) && value.length > 0);
-      return !(
-        !candidate.isUserSubmitted &&
-        candidate.isLoading === true &&
-        messageText.length === 0 &&
-        !hasRenderableProgress
+      // The suspended tool call is represented by the confirmation card itself,
+      // so it must not count as progress worth keeping the placeholder for.
+      const renderableToolResults = Array.isArray(candidate.toolResults)
+        ? (candidate.toolResults as AnyRecord[]).filter(
+            (toolResult) => !isPendingConfirmationToolResult(toolResult),
+          )
+        : [];
+      const hasRenderableProgress =
+        renderableToolResults.length > 0 ||
+        [candidate.thoughtSteps, candidate.content].some(
+          (value) => Array.isArray(value) && value.length > 0,
+        );
+
+      if (candidate.isLoading === true && messageText.length === 0 && !hasRenderableProgress) {
+        return next;
+      }
+
+      // The turn stopped to wait for this confirmation and the continuation
+      // renders in a fresh message, so anything kept here must stop showing
+      // the active "Thinking…" streaming state.
+      next.push(
+        candidate.isLoading === true || candidate.isStreaming === true
+          ? { ...candidate, isLoading: false, isStreaming: false }
+          : candidate,
       );
-    }),
+      return next;
+    }, []),
   );
 }
 

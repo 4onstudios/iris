@@ -1978,6 +1978,13 @@
     overflow: visible;
 }
 
+.chatbot-agent-model-note {
+    color: var(--color-text-secondary);
+    font-family: var(--app-mono-font-family);
+    font-size: var(--app-ui-micro-font-size);
+    white-space: nowrap;
+}
+
 .chatbot-composer-toolbar-right {
     display: flex;
     align-items: center;

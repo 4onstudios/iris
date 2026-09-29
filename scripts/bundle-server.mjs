@@ -16,6 +16,10 @@ const LIBSQL_SCOPE_DEST = `${TAURI_NODE_MODULES_DIR}/@libsql`;
 const RUNTIME_MODULES = ["sqlite3", "bindings", "file-uri-to-path"];
 const IRIS_AGENT_SOURCE = "node_modules/@4onstudios/iris-agent";
 const IRIS_AGENT_DEST = `${TAURI_NODE_MODULES_DIR}/@4onstudios/iris-agent`;
+const CODEX_ACP_SOURCE = "node_modules/@agentclientprotocol/codex-acp";
+const CODEX_ACP_DEST = `${TAURI_NODE_MODULES_DIR}/@agentclientprotocol/codex-acp`;
+const CODEX_SOURCE = "node_modules/@openai/codex";
+const CODEX_DEST = `${TAURI_NODE_MODULES_DIR}/@openai/codex`;
 const SKILLS_SOURCE = "node_modules/@4onstudios/iris-agent/dist/api/core/skills";
 const SKILLS_DEST = "src-tauri/resources/skills";
 
@@ -167,6 +171,29 @@ try {
       });
     }
   }
+
+  // The Codex ACP adapter is a separate stdio process. Include its bundled
+  // entrypoint, Codex launcher, and the installed platform-specific binary.
+  for (const [source, dest] of [
+    [CODEX_ACP_SOURCE, CODEX_ACP_DEST],
+    [CODEX_SOURCE, CODEX_DEST],
+  ]) {
+    rmSync(dest, { recursive: true, force: true });
+    if (!existsSync(source)) {
+      throw new Error(`Required Codex runtime module is missing: ${source}`);
+    }
+    mkdirSync(dest.substring(0, dest.lastIndexOf("/")), { recursive: true });
+    cpSync(source, dest, { recursive: true });
+  }
+
+  const platformPackage = `codex-${process.platform}-${process.arch}`;
+  const platformSource = `node_modules/@openai/${platformPackage}`;
+  const platformDest = `${TAURI_NODE_MODULES_DIR}/@openai/${platformPackage}`;
+  rmSync(platformDest, { recursive: true, force: true });
+  if (!existsSync(platformSource)) {
+    throw new Error(`Required Codex platform binary is missing: ${platformSource}`);
+  }
+  cpSync(platformSource, platformDest, { recursive: true });
 
   // Ship bundled skill definitions so desktop sidecar can populate
   // /api/agent/skills and inject enabled skill prompts.

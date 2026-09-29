@@ -12,7 +12,12 @@ import {
 
 export const runModelProviderPreflight = async (
   modelId: string,
+  agentManagesModel = false,
 ): Promise<{ success: true } | { success: false; error: string }> => {
+  if (agentManagesModel) {
+    return { success: true };
+  }
+
   if (isLocalModelId(modelId)) {
     const { baseUrl, apiKey } = getLocalRuntimeConfigFromStorage();
     const health = await checkLocalRuntimeConnectionCached(baseUrl, apiKey);
