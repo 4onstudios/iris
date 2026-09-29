@@ -28,6 +28,7 @@ import { IrisClient } from "@4onstudios/iris-agent";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { buildAcpFileChangeResults, extractAcpFileChangeToolCall } from "../src/agent/acpFileChanges";
 import { sanitizeApiKeys } from "../src/agent/acpRuntime";
 import { isFileMutationDiffPayload } from "../src/library/chatEditingModifiedDocumentEntry";
 
@@ -573,7 +574,7 @@ describe("AcpClient command approval permissions", () => {
   });
 
   describe("file change workspace containment", () => {
-    const spawnWithPermissionCapture = async () => {
+    const spawnWithPermissionCapture = async (workspace = process.cwd()) => {
       let capturedOnRequestPermission: ((request: any) => Promise<any>) | undefined;
 
       (IrisClient.spawn as jest.Mock).mockImplementation(async (options: any) => {
@@ -590,7 +591,7 @@ describe("AcpClient command approval permissions", () => {
 
       await AcpClient.spawn({
         agentId: "codex",
-        workspace: process.cwd(),
+        workspace,
         approvalMode: "Default Approvals",
         onSessionUpdate: () => undefined,
       });
@@ -654,6 +655,42 @@ describe("AcpClient command approval permissions", () => {
           false,
         );
         expect(isPathInsideWorkspace(path.join(workspace, "link", "new.ts"), workspace)).toBe(false);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("resolves symlinks before traversing parent components", () => {
+      const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "iris-ws-parent-")));
+      const workspace = path.join(root, "workspace");
+      const outside = path.join(root, "outside");
+      fs.mkdirSync(workspace);
+      fs.mkdirSync(path.join(outside, "nested"), { recursive: true });
+      fs.symlinkSync(path.join(outside, "nested"), path.join(workspace, "link"));
+
+      try {
+        expect(isPathInsideWorkspace(`${workspace}/link/../secret.txt`, workspace)).toBe(false);
+        expect(isPathInsideWorkspace("link/../secret.txt", workspace)).toBe(false);
+        expect(isPathInsideWorkspace(`${workspace}/link/../nested/new.txt`, workspace)).toBe(false);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("denies a file-change permission through a symlink and parent component", async () => {
+      const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "iris-ws-approval-")));
+      const workspace = path.join(root, "workspace");
+      const outside = path.join(root, "outside");
+      fs.mkdirSync(workspace);
+      fs.mkdirSync(path.join(outside, "nested"), { recursive: true });
+      fs.symlinkSync(path.join(outside, "nested"), path.join(workspace, "link"));
+
+      try {
+        const onRequestPermission = await spawnWithPermissionCapture(workspace);
+        const outcome = await onRequestPermission(
+          requestForPaths([`${workspace}/link/../secret.txt`]),
+        );
+        expect(outcome).toEqual({ outcome: "selected", optionId: "deny" });
       } finally {
         fs.rmSync(root, { recursive: true, force: true });
       }
@@ -1019,6 +1056,30 @@ describe("AcpClient command approval permissions", () => {
       });
       // An empty file is still a real deletion, so it must reach Keep/Undo.
       expect(isFileMutationDiffPayload(deleted.result)).toBe(true);
+    } finally {
+      fs.rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("does not invent prior contents for a location-only delete", () => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "iris-codex-unrecoverable-"));
+    const deletedPath = path.join(workspace, "deleted.ts");
+    try {
+      const fileChange = extractAcpFileChangeToolCall({
+        kind: "delete",
+        locations: [{ path: deletedPath }],
+      });
+      expect(fileChange).not.toBeNull();
+      const [deleted] = buildAcpFileChangeResults({
+        fileChange: fileChange!,
+        toolCallId: "delete-1",
+        rawInput: {},
+        rawOutput: {},
+        workspace,
+      });
+      expect(deleted.result).toMatchObject({ success: true, deleted: true });
+      expect(isFileMutationDiffPayload(deleted.result)).toBe(false);
+      expect(deleted.result).not.toHaveProperty("oldContent");
     } finally {
       fs.rmSync(workspace, { recursive: true, force: true });
     }

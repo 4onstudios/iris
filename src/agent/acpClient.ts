@@ -125,12 +125,26 @@ export const isPathInsideWorkspace = (candidate: string, workspace: string): boo
   }
 
   const resolvedWorkspace = realPathOrNearestAncestor(path.resolve(workspace));
-  const resolvedCandidate = realPathOrNearestAncestor(
-    path.resolve(path.resolve(workspace), candidate),
-  );
-  if (!resolvedWorkspace || !resolvedCandidate) {
+  if (!resolvedWorkspace) {
     return false;
   }
+
+  const root = path.parse(candidate).root;
+  let resolvedCandidate: string | null = root || resolvedWorkspace;
+  for (const component of candidate.slice(root.length).split(path.sep)) {
+    if (!component || component === ".") {
+      continue;
+    }
+    if (component === "..") {
+      resolvedCandidate = path.dirname(resolvedCandidate);
+    } else {
+      resolvedCandidate = realPathOrNearestAncestor(path.join(resolvedCandidate, component));
+      if (!resolvedCandidate) {
+        return false;
+      }
+    }
+  }
+
   return (
     resolvedCandidate === resolvedWorkspace ||
     resolvedCandidate.startsWith(`${resolvedWorkspace}${path.sep}`)
