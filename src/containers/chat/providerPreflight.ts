@@ -14,7 +14,11 @@ export const runModelProviderPreflight = async (
   modelId: string,
   agentManagesModel = false,
 ): Promise<{ success: true } | { success: false; error: string }> => {
-  if (!agentManagesModel && isLocalModelId(modelId)) {
+  if (agentManagesModel) {
+    return { success: true };
+  }
+
+  if (isLocalModelId(modelId)) {
     const { baseUrl, apiKey } = getLocalRuntimeConfigFromStorage();
     const health = await checkLocalRuntimeConnectionCached(baseUrl, apiKey);
 
@@ -41,7 +45,7 @@ export const runModelProviderPreflight = async (
     const settingsModule = await import("../../components/Settings");
     await settingsModule.syncApiKeysToBackend?.();
 
-    if (!agentManagesModel && (isOpenRouterModelId(modelId) || isHuggingFaceModelId(modelId))) {
+    if (isOpenRouterModelId(modelId) || isHuggingFaceModelId(modelId)) {
       const keyStatusRes = await fetch(resolveApiUrl("/api/agent/keys"), {
         headers: agentHeaders(),
       });

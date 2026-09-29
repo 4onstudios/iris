@@ -26,6 +26,7 @@ import {
 } from "../src/agent/acpClient";
 import { IrisClient } from "@4onstudios/iris-agent";
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { buildAcpFileChangeResults, extractAcpFileChangeToolCall } from "../src/agent/acpFileChanges";
@@ -448,13 +449,18 @@ describe("AcpClient command approval permissions", () => {
       });
     });
 
-    it("joins argv-style commands", () => {
-      expect(
-        classifyAcpPermissionRequest({
-          toolCall: { rawInput: { command: ["node", "-v"] } },
-          options: [],
-        }).command,
-      ).toBe("node -v");
+    it("quotes argv-style commands without treating arguments as shell source", () => {
+      const command = classifyAcpPermissionRequest({
+        toolCall: { rawInput: { command: ["printf", "%s\\n", "hello world", "$(echo injected); && 'quote'"] } },
+        options: [],
+      }).command;
+      if (process.platform === "win32") {
+        expect(command).toBe("& 'printf' '%s\\n' 'hello world' '$(echo injected); && ''quote'''");
+      } else {
+        expect(execFileSync("sh", ["-c", command], { encoding: "utf8" })).toBe(
+          "hello world\n$(echo injected); && 'quote'\n",
+        );
+      }
     });
 
     it("ignores command-summary names that are not tool identifiers", () => {
@@ -477,6 +483,19 @@ describe("AcpClient command approval permissions", () => {
           options: [],
         }).toolName,
       ).toBe("executeCommand");
+
+      expect(
+        classifyAcpPermissionRequest({
+          toolCall: { name: "ls", rawInput: { command: "ls" } },
+          options: [],
+        }).toolName,
+      ).toBe("runTerminalCommand");
+      expect(
+        classifyAcpPermissionRequest({
+          toolCall: { name: "ls", rawInput: { command: ["ls", "-l"] } },
+          options: [],
+        }).toolName,
+      ).toBe("runTerminalCommand");
     });
 
     it("recognizes Codex file change requests", () => {
@@ -1173,6 +1192,72 @@ describe("AcpClient command approval permissions", () => {
       expect(deleted.result).toMatchObject({ success: true, deleted: true });
       expect(isFileMutationDiffPayload(deleted.result)).toBe(false);
       expect(deleted.result).not.toHaveProperty("oldContent");
+    } finally {
+      fs.rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves an empty-file creation and an edit clearing the whole file", () => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "iris-codex-empty-change-"));
+    const added = path.join(workspace, "created.ts");
+    const cleared = path.join(workspace, "cleared.ts");
+    fs.writeFileSync(added, "");
+    fs.writeFileSync(cleared, "");
+
+    try {
+      const fileChange = extractAcpFileChangeToolCall({
+        kind: "edit",
+        content: [
+          { type: "diff", path: added, oldText: null, newText: "", _meta: { kind: "add" } },
+          { type: "diff", path: cleared, oldText: "before\n", newText: "", _meta: { kind: "update" } },
+        ],
+      });
+      expect(fileChange).not.toBeNull();
+      const [createdResult, clearedResult] = buildAcpFileChangeResults({
+        fileChange: fileChange!,
+        toolCallId: "empty-1",
+        rawInput: {},
+        rawOutput: {},
+        workspace,
+      });
+      expect(createdResult.result).toMatchObject({
+        fileExisted: false, oldContent: "", newContent: "",
+      });
+      expect(clearedResult.result).toMatchObject({
+        fileExisted: true, oldContent: "before\n", newContent: "",
+      });
+      expect(isFileMutationDiffPayload(createdResult.result)).toBe(true);
+      expect(isFileMutationDiffPayload(clearedResult.result)).toBe(true);
+    } finally {
+      fs.rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("reports an unreconstructable deletion-only hunk instead of a successful mutation", () => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "iris-codex-partial-"));
+    const filePath = path.join(workspace, "partial.ts");
+    fs.writeFileSync(filePath, "remaining\n");
+
+    try {
+      const fileChange = extractAcpFileChangeToolCall({
+        kind: "edit",
+        content: [
+          { type: "diff", path: filePath, oldText: "removed\n", newText: "", _meta: { kind: "update" } },
+        ],
+      });
+      expect(fileChange).not.toBeNull();
+      const [result] = buildAcpFileChangeResults({
+        fileChange: fileChange!,
+        toolCallId: "partial-1",
+        rawInput: {},
+        rawOutput: {},
+        workspace,
+      });
+      expect(result.result).toMatchObject({
+        success: false,
+        error: expect.stringContaining("Could not reconstruct"),
+      });
+      expect(isFileMutationDiffPayload(result.result)).toBe(false);
     } finally {
       fs.rmSync(workspace, { recursive: true, force: true });
     }

@@ -566,10 +566,12 @@ binary from the installed npm dependencies.
 
 Approvals follow the composer setting: **Default Approvals** runs Codex in its
 workspace-write preset, so edits inside the workspace apply directly (reviewed
-through the usual Keep/Undo diffs) while commands that reach outside the
-workspace or the network pause for an interactive confirmation card. **Bypass
-Approvals** keeps Codex's auto-review preset and approves those escalations
-automatically.
+through the usual Keep/Undo diffs), and command escalations pause for an
+interactive confirmation card. Commandless requests to widen permissions
+(including network access) are denied in Default Approvals; they cannot be
+executed by the terminal confirmation card. File-change requests outside the
+workspace are denied in both modes. **Bypass Approvals** keeps Codex's
+auto-review preset and automatically approves other permission escalations.
 
 #### Agent Permissions & File Access
 

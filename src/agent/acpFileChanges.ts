@@ -148,6 +148,10 @@ const readTextFile = (filePath: string): string | null => {
  * the current file upward. Returns null when a hunk can no longer be located.
  */
 const reverseApplyHunks = (current: string, hunks: AcpFileHunk[]): string | null => {
+  if (current === "" && hunks.length === 1 && hunks[0].newText === "") {
+    return hunks[0].oldText;
+  }
+
   let result = current;
   let searchEnd = result.length;
 
@@ -229,7 +233,14 @@ const buildDiffPayload = (
   const oldContent =
     change.kind === "add" ? "" : newContent === null ? null : reverseApplyHunks(newContent, change.hunks);
 
-  if (newContent === null || oldContent === null || oldContent === newContent) {
+  if (newContent === null || oldContent === null) {
+    return {
+      ...base,
+      success: false,
+      error: `Could not reconstruct the previous contents of ${change.path} for review`,
+    };
+  }
+  if (oldContent === newContent && change.kind !== "add") {
     return base;
   }
 

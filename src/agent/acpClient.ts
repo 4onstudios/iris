@@ -66,11 +66,12 @@ const readCommandString = (value: unknown): string => {
   if (typeof value === "string") {
     return value.trim();
   }
-  if (Array.isArray(value)) {
-    return value
-      .filter((part): part is string => typeof part === "string")
-      .join(" ")
-      .trim();
+  if (Array.isArray(value) && value.length > 0 && value.every((part) => typeof part === "string")) {
+    if (process.platform === "win32") {
+      // The desktop terminal runs PowerShell on Windows.
+      return `& ${value.map((part) => `'${part.replace(/'/g, "''")}'`).join(" ")}`;
+    }
+    return value.map((part) => `'${part.replace(/'/g, "'\\''")}'`).join(" ");
   }
   return "";
 };
@@ -170,10 +171,16 @@ export function classifyAcpPermissionRequest(
     // Codex sets `name` to a human-readable command summary (e.g. "touch a.txt"),
     // so only accept it when it actually looks like a tool identifier.
     const name = typeof toolCall.name === "string" ? toolCall.name.trim() : "";
+    const argv = Array.isArray(rawInput.command) ? rawInput.command : rawInput.cmd;
+    const isCommandSummary =
+      name === command ||
+      (Array.isArray(argv) && argv.length > 0 && name === argv[0]);
     return {
       kind: "command",
       command,
-      toolName: TOOL_IDENTIFIER_PATTERN.test(name) ? name : "runTerminalCommand",
+      toolName: TOOL_IDENTIFIER_PATTERN.test(name) && !isCommandSummary
+        ? name
+        : "runTerminalCommand",
       rawInput,
       paths,
     };
