@@ -1031,7 +1031,7 @@ export class AcpClient {
             : ({ outcome: "cancelled" } as const);
         };
 
-        if (isAutoBypass) {
+        if (isAutoBypass && classification.kind !== "file_change") {
           const allowed = allow();
           if (allowed) {
             return allowed;

@@ -12,84 +12,9 @@ import git from "isomorphic-git";
 import agentRouter, { requireDesktopAuth } from "@4onstudios/iris-agent/api/agent";
 import { hydrateDesktopApiKeys, sanitizeApiKeys } from "./src/agent/acpRuntime";
 import { AcpClient, buildEnrichedPrompt, isBypassApprovalMode } from "./src/agent/acpClient";
+import { installAgentShutdownHandlers } from "./src/agent/acpShutdown";
 import { DEFAULT_ACP_AGENT_ID } from "./src/agent/acpAgentConfig";
 import { sanitizeMcpServers } from "./src/library/mcpSettings";
-
-// Node explicitly documents that a process must not resume normal operation
-// after 'uncaughtException' or 'unhandledRejection' — by the time either
-// fires, shared server state (open sockets, in-flight requests, timers,
-// module-level singletons) can be left inconsistent. Recoverable
-// provider/streaming failures must be caught at their request boundary;
-// these last-resort handlers only make fatal failures visible before
-// terminating for the desktop watchdog restart.
-process.on("uncaughtException", (error) => {
-  console.error("[server] Uncaught exception, terminating process:", error);
-  process.exit(1);
-});
-process.on("unhandledRejection", (reason) => {
-  console.error("[server] Unhandled rejection, terminating process:", reason);
-  process.exit(1);
-});
-
-/** Interval for noticing that our parent (the desktop app) went away. */
-const ORPHAN_CHECK_INTERVAL_MS = 5_000;
-/** Upper bound on agent cleanup before we exit anyway, so shutdown cannot hang. */
-const SHUTDOWN_TIMEOUT_MS = 5_000;
-
-/**
- * Tears down spawned ACP agents when this server stops.
- *
- * Without this, every restart leaves the agent child processes behind (Codex in
- * particular keeps a long-lived `codex app-server` alive), so process trees pile
- * up for as long as the machine is up. `tauri dev` also force-kills the app on
- * rebuild without running its exit hook, which orphans this server itself — so
- * additionally poll for re-parenting to init and shut down when it happens.
- */
-const installAgentShutdownHandlers = (server: { close: (cb?: () => void) => unknown }): void => {
-  let shuttingDown = false;
-
-  const shutdown = async (reason: string, exitCode: number): Promise<void> => {
-    if (shuttingDown) {
-      return;
-    }
-    shuttingDown = true;
-    console.log(`[server] Shutting down (${reason}); stopping agent processes…`);
-
-    try {
-      await Promise.race([
-        AcpClient.closeAll(),
-        new Promise((resolve) => setTimeout(resolve, SHUTDOWN_TIMEOUT_MS)),
-      ]);
-    } catch (error) {
-      console.warn("[server] Failed to stop agent processes cleanly:", error);
-    }
-
-    try {
-      server.close();
-    } catch {
-      // Already closing; the exit below is what matters.
-    }
-    process.exit(exitCode);
-  };
-
-  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
-    process.on(signal, () => {
-      void shutdown(signal, 0);
-    });
-  }
-
-  const initialParentPid = process.ppid;
-  if (initialParentPid > 1) {
-    const orphanTimer = setInterval(() => {
-      if (process.ppid === initialParentPid) {
-        return;
-      }
-      clearInterval(orphanTimer);
-      void shutdown("parent process exited", 0);
-    }, ORPHAN_CHECK_INTERVAL_MS);
-    orphanTimer.unref?.();
-  }
-};
 
 type DiffSessionHunkLineType = "context" | "added" | "removed" | "meta";
 type GitDiffHunkPayload = {

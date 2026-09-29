@@ -574,7 +574,10 @@ describe("AcpClient command approval permissions", () => {
   });
 
   describe("file change workspace containment", () => {
-    const spawnWithPermissionCapture = async (workspace = process.cwd()) => {
+    const spawnWithPermissionCapture = async (
+      workspace = process.cwd(),
+      approvalMode = "Default Approvals",
+    ) => {
       let capturedOnRequestPermission: ((request: any) => Promise<any>) | undefined;
 
       (IrisClient.spawn as jest.Mock).mockImplementation(async (options: any) => {
@@ -592,7 +595,7 @@ describe("AcpClient command approval permissions", () => {
       await AcpClient.spawn({
         agentId: "codex",
         workspace,
-        approvalMode: "Default Approvals",
+        approvalMode,
         onSessionUpdate: () => undefined,
       });
 
@@ -723,6 +726,23 @@ describe("AcpClient command approval permissions", () => {
 
       expect(outcome).toEqual({ outcome: "selected", optionId: "deny" });
       expect(warnSpy).toHaveBeenCalled();
+    });
+
+    it("denies out-of-workspace file changes even when approvals are bypassed", async () => {
+      const onRequestPermission = await spawnWithPermissionCapture(
+        process.cwd(),
+        "Bypass Approvals",
+      );
+
+      expect(
+        await onRequestPermission(requestForPaths([path.join(os.tmpdir(), "outside.ts")])),
+      ).toEqual({ outcome: "selected", optionId: "deny" });
+      expect(
+        await onRequestPermission(requestForPaths([])),
+      ).toEqual({ outcome: "selected", optionId: "deny" });
+      expect(
+        await onRequestPermission(requestForPaths([path.join(process.cwd(), "src", "demo.ts")])),
+      ).toEqual({ outcome: "selected", optionId: "approve" });
     });
 
     it("rejects dangling symlinks instead of treating them as workspace children", () => {
