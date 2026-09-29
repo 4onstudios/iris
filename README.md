@@ -578,6 +578,8 @@ workspace are denied in both modes. **Bypass Approvals** keeps Codex's
 auto-review preset and automatically approves other permission escalations.
 Completed ACP edits reported outside the workspace are excluded from file
 previews and Keep/Undo results even if no permission request was sent.
+Deleted files are reviewable through Keep/Undo only when their complete prior
+contents can be recovered; partial diff hunks alone cannot safely restore them.
 
 #### Agent Permissions & File Access
 

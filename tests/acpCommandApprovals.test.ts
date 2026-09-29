@@ -1171,18 +1171,14 @@ describe("AcpClient command approval permissions", () => {
         toolCallId: "patch-1:2",
         args: { filePath: deletedPath },
         result: {
-          success: true,
+          success: false,
           filePath: deletedPath,
           deleted: true,
-          fileExisted: true,
-          oldContent: "legacy\n",
-          newContent: "",
-          linesAdded: 0,
-          linesRemoved: 1,
+          error: expect.stringContaining("complete previous contents"),
         },
       });
-      // Without the full payload the Keep/Undo collector silently drops deletes.
-      expect(isFileMutationDiffPayload(deleted.result)).toBe(true);
+      expect(deleted.result).not.toHaveProperty("oldContent");
+      expect(isFileMutationDiffPayload(deleted.result)).toBe(false);
       expect(isFileMutationDiffPayload(updated.result)).toBe(true);
       expect(isFileMutationDiffPayload(created.result)).toBe(true);
       expect(
@@ -1357,9 +1353,78 @@ describe("AcpClient command approval permissions", () => {
         rawOutput: {},
         workspace,
       });
-      expect(deleted.result).toMatchObject({ success: true, deleted: true });
+      expect(deleted.result).toMatchObject({
+        success: false,
+        deleted: true,
+        error: expect.stringContaining("complete previous contents"),
+      });
       expect(isFileMutationDiffPayload(deleted.result)).toBe(false);
       expect(deleted.result).not.toHaveProperty("oldContent");
+    } finally {
+      fs.rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("does not offer Keep/Undo for missing files with incomplete deletion hunks", () => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "iris-codex-deleted-hunks-"));
+    const deletedPath = path.join(workspace, "deleted.ts");
+    try {
+      for (const hunks of [
+        [{ oldText: "removed line\n", newText: "" }],
+        [
+          { oldText: "first removed line\n", newText: "" },
+          { oldText: "second removed line\n", newText: "" },
+        ],
+      ]) {
+        const [deleted] = buildAcpFileChangeResults({
+          fileChange: { toolName: "deleteFile", changes: [
+            { path: deletedPath, kind: "delete", hunks },
+          ] },
+          toolCallId: "deleted-hunks",
+          rawInput: {},
+          rawOutput: {},
+          workspace,
+        });
+        expect(deleted.result).toMatchObject({
+          success: false,
+          deleted: true,
+          error: expect.stringContaining("complete previous contents"),
+        });
+        expect(deleted.result).not.toHaveProperty("oldContent");
+        expect(isFileMutationDiffPayload(deleted.result)).toBe(false);
+      }
+    } finally {
+      fs.rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("uses the full on-disk content instead of partial deletion hunks when available", () => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "iris-codex-delete-disk-"));
+    const deletedPath = path.join(workspace, "deleted.ts");
+    const fullContent = "first removed line\nunchanged content\nsecond removed line\n";
+    fs.writeFileSync(deletedPath, fullContent);
+    try {
+      const [deleted] = buildAcpFileChangeResults({
+        fileChange: { toolName: "deleteFile", changes: [{
+          path: deletedPath,
+          kind: "delete",
+          hunks: [
+            { oldText: "first removed line\n", newText: "" },
+            { oldText: "second removed line\n", newText: "" },
+          ],
+        }] },
+        toolCallId: "delete-disk",
+        rawInput: {},
+        rawOutput: {},
+        workspace,
+      });
+      expect(deleted.result).toMatchObject({
+        success: true,
+        deleted: true,
+        oldContent: fullContent,
+        newContent: "",
+      });
+      expect(isFileMutationDiffPayload(deleted.result)).toBe(true);
     } finally {
       fs.rmSync(workspace, { recursive: true, force: true });
     }

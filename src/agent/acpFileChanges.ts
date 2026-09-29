@@ -210,19 +210,21 @@ const buildDiffPayload = (
   };
 
   if (change.kind === "delete") {
-    // The file is already gone by the time the call completes, so reconstruct
-    // its previous contents from the reported hunks. Without the full payload
-    // the Keep/Undo collector drops the mutation and the delete cannot be
-    // reviewed or undone. An explicitly reported empty oldText is a known
-    // empty file; absent oldText is not.
+    // Diff hunks can omit unchanged regions, so they cannot reconstruct a
+    // deleted file unless the deletion explicitly reports an empty file.
     const previousContent =
       readTextFile(absolutePath) ??
-      (change.hunks.length > 0 && change.hunks.every((hunk) => hunk.oldText !== null)
-        ? change.hunks.map((hunk) => hunk.oldText).join("")
+      (change.hunks.length === 1 && change.hunks[0].oldText === ""
+        ? ""
         : null);
 
     if (previousContent === null) {
-      return { ...base, deleted: true };
+      return {
+        ...base,
+        success: false,
+        deleted: true,
+        error: `Could not recover the complete previous contents of ${change.path} for review`,
+      };
     }
 
     return {
