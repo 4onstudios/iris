@@ -688,6 +688,19 @@ describe("AcpClient command approval permissions", () => {
       expect(warnSpy).toHaveBeenCalled();
     });
 
+    it("rejects dangling symlinks instead of treating them as workspace children", () => {
+      const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "iris-ws-dangling-")));
+      const workspace = path.join(root, "workspace");
+      fs.mkdirSync(workspace, { recursive: true });
+      fs.symlinkSync(path.join(root, "missing"), path.join(workspace, "link"));
+
+      try {
+        expect(isPathInsideWorkspace(path.join(workspace, "link", "new.ts"), workspace)).toBe(false);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
     it("denies file changes that report no paths at all", async () => {
       const onRequestPermission = await spawnWithPermissionCapture();
 
@@ -696,6 +709,19 @@ describe("AcpClient command approval permissions", () => {
       expect(outcome).toEqual({ outcome: "selected", optionId: "deny" });
       expect(warnSpy).toHaveBeenCalled();
     });
+  });
+
+  it("does not auto-approve an edit request with no title", () => {
+    expect(
+      classifyAcpPermissionRequest({
+        toolCall: {
+          kind: "edit",
+          name: "writeFile",
+          title: undefined,
+        },
+        options: [],
+      }).kind,
+    ).toBe("other");
   });
 
   it("denies commandless permission requests it cannot fulfill", async () => {

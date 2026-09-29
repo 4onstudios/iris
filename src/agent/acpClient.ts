@@ -84,7 +84,7 @@ const TOOL_IDENTIFIER_PATTERN = /^[A-Za-z_][\w.-]*$/;
  * points). The unresolved remainder is re-appended so the result stays a real
  * location rather than collapsing to the ancestor.
  */
-const realPathOrNearestAncestor = (candidate: string): string => {
+const realPathOrNearestAncestor = (candidate: string): string | null => {
   let current = candidate;
   const trailing: string[] = [];
 
@@ -93,6 +93,13 @@ const realPathOrNearestAncestor = (candidate: string): string => {
       const real = fs.realpathSync(current);
       return trailing.length > 0 ? path.join(real, ...trailing.reverse()) : real;
     } catch {
+      try {
+        if (fs.lstatSync(current).isSymbolicLink()) {
+          return null;
+        }
+      } catch {
+        // Keep walking until the nearest existing ancestor is found.
+      }
       const parent = path.dirname(current);
       if (parent === current) {
         return path.resolve(candidate);
@@ -121,6 +128,9 @@ export const isPathInsideWorkspace = (candidate: string, workspace: string): boo
   const resolvedCandidate = realPathOrNearestAncestor(
     path.resolve(path.resolve(workspace), candidate),
   );
+  if (!resolvedWorkspace || !resolvedCandidate) {
+    return false;
+  }
   return (
     resolvedCandidate === resolvedWorkspace ||
     resolvedCandidate.startsWith(`${resolvedWorkspace}${path.sep}`)
@@ -162,6 +172,7 @@ export function classifyAcpPermissionRequest(
   // explicit-approval path instead of silently auto-approving them as if they
   // were a Codex patch.
   const isFileChange =
+    title.length > 0 &&
     !TOOL_IDENTIFIER_PATTERN.test(title) &&
     (toolCall.kind === "edit" || /^edit(?:ing)?\s+files?$/i.test(title));
 

@@ -81,7 +81,14 @@ const getMutationPath = (args: AnyRecord, result: unknown): string | null => {
 const NON_TERMINAL_OR_FAILED_TOOL_STATUSES = new Set([
   "pending",
   "in_progress",
+  "in-progress",
+  "queued",
+  "running",
   "pending_confirmation",
+  "aborted",
+  "cancelled",
+  "canceled",
+  "timed_out",
   "failed",
   "error",
 ]);
