@@ -976,7 +976,7 @@ export class AcpClient {
     // default ("agent") lets an internal auto-reviewer approve on our behalf, so
     // Default Approvals has to ask for the "workspace-write" preset to get the
     // user-reviewed escalations the confirmation card is built for.
-    if (agentId === "codex" && !mergedEnv.INITIAL_AGENT_MODE) {
+    if (agentId === "codex") {
       mergedEnv.INITIAL_AGENT_MODE = isBypassApprovalMode(approvalMode)
         ? "agent"
         : "workspace-write";
@@ -1066,9 +1066,10 @@ export class AcpClient {
             return reject();
           }
 
-          const allowed = allow();
-          if (allowed) {
-            return allowed;
+          // An always-allow rule would let later edits skip this containment check.
+          const allowOnce = request.options.find((opt) => opt.kind === "allow_once");
+          if (allowOnce) {
+            return { outcome: "selected", optionId: allowOnce.optionId } as const;
           }
           return reject();
         }

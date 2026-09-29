@@ -71,11 +71,13 @@ describe("AcpClient command approval permissions", () => {
     const originalCodexKey = process.env.CODEX_API_KEY;
     const originalOpenAiKey = process.env.OPENAI_API_KEY;
     const originalAuthRequest = process.env.DEFAULT_AUTH_REQUEST;
+    const originalInitialAgentMode = process.env.INITIAL_AGENT_MODE;
 
     beforeEach(() => {
       delete process.env.CODEX_API_KEY;
       delete process.env.OPENAI_API_KEY;
       delete process.env.DEFAULT_AUTH_REQUEST;
+      delete process.env.INITIAL_AGENT_MODE;
     });
 
     afterEach(async () => {
@@ -85,6 +87,7 @@ describe("AcpClient command approval permissions", () => {
         ["CODEX_API_KEY", originalCodexKey],
         ["OPENAI_API_KEY", originalOpenAiKey],
         ["DEFAULT_AUTH_REQUEST", originalAuthRequest],
+        ["INITIAL_AGENT_MODE", originalInitialAgentMode],
       ] as const) {
         if (value === undefined) {
           delete process.env[name];
@@ -135,6 +138,39 @@ describe("AcpClient command approval permissions", () => {
         }),
       );
 
+      await AcpClient.spawn({
+        agentId: "codex",
+        workspace: process.cwd(),
+        approvalMode: "Bypass Approvals",
+        onSessionUpdate: jest.fn(),
+      });
+      expect(IrisClient.spawn).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          env: expect.objectContaining({ INITIAL_AGENT_MODE: "agent" }),
+        }),
+      );
+    });
+
+    it("overrides an inherited Codex agent mode with the selected approval mode", async () => {
+      (IrisClient.spawn as jest.Mock).mockResolvedValue({
+        client: { close: jest.fn(async () => undefined) },
+        process: { pid: 9999 },
+      });
+
+      process.env.INITIAL_AGENT_MODE = "agent";
+      await AcpClient.spawn({
+        agentId: "codex",
+        workspace: process.cwd(),
+        approvalMode: "Default Approvals",
+        onSessionUpdate: jest.fn(),
+      });
+      expect(IrisClient.spawn).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          env: expect.objectContaining({ INITIAL_AGENT_MODE: "workspace-write" }),
+        }),
+      );
+
+      process.env.INITIAL_AGENT_MODE = "workspace-write";
       await AcpClient.spawn({
         agentId: "codex",
         workspace: process.cwd(),
@@ -744,6 +780,43 @@ describe("AcpClient command approval permissions", () => {
         await onRequestPermission(requestForPaths([path.join(process.cwd(), "src", "demo.ts")])),
       ).toEqual({ outcome: "selected", optionId: "approve" });
     });
+
+    it.each(["Default Approvals", "Bypass Approvals"])(
+      "only grants one-shot file-change permission in %s",
+      async (approvalMode) => {
+        const onRequestPermission = await spawnWithPermissionCapture(process.cwd(), approvalMode);
+        const pathInWorkspace = path.join(process.cwd(), "src", "demo.ts");
+        const request = requestForPaths([pathInWorkspace]);
+
+        expect(
+          await onRequestPermission({
+            ...request,
+            options: [
+              { optionId: "always", name: "Always Allow", kind: "allow_always" },
+              { optionId: "once", name: "Allow Once", kind: "allow_once" },
+              { optionId: "deny", name: "Deny", kind: "reject_once" },
+            ],
+          }),
+        ).toEqual({ outcome: "selected", optionId: "once" });
+
+        expect(
+          await onRequestPermission({
+            ...request,
+            options: [
+              { optionId: "always", name: "Always Allow", kind: "allow_always" },
+              { optionId: "deny", name: "Deny", kind: "reject_once" },
+            ],
+          }),
+        ).toEqual({ outcome: "selected", optionId: "deny" });
+
+        expect(
+          await onRequestPermission({
+            ...request,
+            options: [{ optionId: "always", name: "Always Allow", kind: "allow_always" }],
+          }),
+        ).toEqual({ outcome: "cancelled" });
+      },
+    );
 
     it("rejects dangling symlinks instead of treating them as workspace children", () => {
       const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "iris-ws-dangling-")));
