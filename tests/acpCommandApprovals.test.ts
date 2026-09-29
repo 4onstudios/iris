@@ -1486,6 +1486,57 @@ describe("AcpClient command approval permissions", () => {
     ]);
   });
 
+  it.each([
+    ["ls", { command: "ls" }],
+    ["pwd", { cmd: "pwd" }],
+    ["ls", { command: ["ls", "-la"] }],
+  ])("maps the one-word command summary %s to the terminal tool", async (name, rawInput) => {
+    (IrisClient.spawn as jest.Mock).mockImplementation(async (options: any) => ({
+      client: {
+        openSession: jest.fn(async () => "one-word-session"),
+        prompt: jest.fn(async () => {
+          options.onSessionUpdate({
+            sessionId: "one-word-session",
+            update: {
+              sessionUpdate: "tool_call",
+              toolCallId: "one-word-command",
+              name,
+              kind: "execute",
+              status: "pending",
+              rawInput,
+            },
+          });
+          options.onSessionUpdate({
+            sessionId: "one-word-session",
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "one-word-command",
+              status: "completed",
+            },
+          });
+          return { stopReason: "end_turn" };
+        }),
+        close: jest.fn(async () => undefined),
+      },
+      process: { pid: 9997 },
+    }));
+
+    const result = await AcpClient.prompt({
+      agentId: "codex",
+      workspace: process.cwd(),
+      chatSessionKey: `one-word-${name}-${JSON.stringify(rawInput)}`,
+      prompt: "run the command",
+      onEvent: jest.fn(),
+    });
+
+    expect(result.toolCalls).toEqual([
+      expect.objectContaining({ name: "runTerminalCommand", args: rawInput }),
+    ]);
+    expect(result.toolResults).toEqual([
+      expect.objectContaining({ name: "runTerminalCommand", args: rawInput }),
+    ]);
+  });
+
   it("surfaces ACP error details and starts a fresh agent session after a failed turn", async () => {
     const internalError = Object.assign(new Error("Internal error"), {
       code: -32603,
@@ -1661,6 +1712,90 @@ describe("AcpClient command approval permissions", () => {
       await closeAll;
 
       expect(close).toHaveBeenCalled();
+      expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+    });
+
+    it("waits for a session starting during shutdown and closes its child", async () => {
+      let finishSession!: (sessionId: string) => void;
+      const sessionReady = new Promise<string>((resolve) => { finishSession = resolve; });
+      let sessionStarted!: () => void;
+      const started = new Promise<void>((resolve) => { sessionStarted = resolve; });
+      const close = jest.fn(async () => undefined);
+      const child = makeFakeChild();
+      child.kill.mockImplementation(() => {
+        queueMicrotask(() => child.emit("exit"));
+        return true;
+      });
+      (IrisClient.spawn as jest.Mock).mockResolvedValue({
+        client: {
+          openSession: jest.fn(() => {
+            sessionStarted();
+            return sessionReady;
+          }),
+          close,
+        },
+        process: child,
+      });
+
+      const options = {
+        agentId: "codex",
+        workspace: process.cwd(),
+        chatSessionKey: "starting-during-shutdown",
+        onSessionUpdate: () => undefined,
+      };
+      const pending = AcpClient.getOrCreateManagedClient(options).catch((error: unknown) => error);
+      await started;
+      const closeAll = AcpClient.closeAll();
+      let finished = false;
+      void closeAll.then(() => { finished = true; });
+      await Promise.resolve();
+      expect(finished).toBe(false);
+      await expect(AcpClient.getOrCreateManagedClient(options)).rejects.toThrow("shutting down");
+
+      finishSession("late-session");
+      expect(await pending).toEqual(expect.objectContaining({ message: "ACP clients are shutting down" }));
+      await closeAll;
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+
+      (IrisClient.spawn as jest.Mock).mockResolvedValue({
+        client: {
+          openSession: jest.fn(async () => "fresh-session"),
+          close: jest.fn(async () => undefined),
+        },
+        process: { pid: 9998 },
+      });
+      const fresh = await AcpClient.getOrCreateManagedClient(options);
+      expect(fresh.acpSessionId).toBe("fresh-session");
+    });
+
+    it("drains a pending spawn without opening a session after shutdown begins", async () => {
+      let finishSpawn!: (spawned: unknown) => void;
+      const spawnReady = new Promise((resolve) => { finishSpawn = resolve; });
+      const close = jest.fn(async () => undefined);
+      const openSession = jest.fn(async () => "too-late-session");
+      const child = makeFakeChild();
+      child.kill.mockImplementation(() => {
+        queueMicrotask(() => child.emit("exit"));
+        return true;
+      });
+      (IrisClient.spawn as jest.Mock).mockReturnValue(spawnReady);
+
+      const pending = AcpClient.getOrCreateManagedClient({
+        agentId: "codex",
+        workspace: process.cwd(),
+        chatSessionKey: "pending-spawn-shutdown",
+        onSessionUpdate: () => undefined,
+      }).catch((error: unknown) => error);
+      await Promise.resolve();
+      expect(IrisClient.spawn).toHaveBeenCalledTimes(1);
+      const closeAll = AcpClient.closeAll();
+      finishSpawn({ client: { openSession, close }, process: child });
+
+      expect(await pending).toEqual(expect.objectContaining({ message: "ACP clients are shutting down" }));
+      await closeAll;
+      expect(openSession).not.toHaveBeenCalled();
+      expect(close).toHaveBeenCalledTimes(1);
       expect(child.kill).toHaveBeenCalledWith("SIGTERM");
     });
 

@@ -99,6 +99,13 @@ const readCommandString = (value: unknown): string => {
 
 const TOOL_IDENTIFIER_PATTERN = /^[A-Za-z_][\w.-]*$/;
 
+const isCommandSummary = (name: string, rawInput: Record<string, unknown>): boolean => {
+  const command = readCommandString(rawInput.command) || readCommandString(rawInput.cmd);
+  const argv = Array.isArray(rawInput.command) ? rawInput.command : rawInput.cmd;
+  return name === command ||
+    (Array.isArray(argv) && argv.length > 0 && name === argv[0]);
+};
+
 export function classifyAcpPermissionRequest(
   request: AcpPermissionRequest,
 ): AcpPermissionClassification {
@@ -118,14 +125,10 @@ export function classifyAcpPermissionRequest(
     // Codex sets `name` to a human-readable command summary (e.g. "touch a.txt"),
     // so only accept it when it actually looks like a tool identifier.
     const name = typeof toolCall.name === "string" ? toolCall.name.trim() : "";
-    const argv = Array.isArray(rawInput.command) ? rawInput.command : rawInput.cmd;
-    const isCommandSummary =
-      name === command ||
-      (Array.isArray(argv) && argv.length > 0 && name === argv[0]);
     return {
       kind: "command",
       command,
-      toolName: TOOL_IDENTIFIER_PATTERN.test(name) && !isCommandSummary
+      toolName: TOOL_IDENTIFIER_PATTERN.test(name) && !isCommandSummary(name, rawInput)
         ? name
         : "runTerminalCommand",
       rawInput,
@@ -373,6 +376,8 @@ export const buildEnrichedPrompt = (params: {
 const managedClients = new Map<string, ManagedAcpClient>();
 const pendingSpawns = new Map<string, Promise<ManagedAcpClient>>();
 const sessionUpdateHandlers = new Map<string, (notification: AcpSessionUpdate) => void>();
+let isClosingClients = false;
+let closingClients: Promise<void> | null = null;
 
 const getMcpServersFingerprint = (mcpServers?: Array<Record<string, unknown>>): string => {
   if (!mcpServers || mcpServers.length === 0) {
@@ -618,7 +623,7 @@ const resolveAcpToolName = (
   rawInput: Record<string, unknown> | undefined,
 ): string | undefined => {
   const name = typeof update.name === "string" ? update.name.trim() : "";
-  if (TOOL_IDENTIFIER_PATTERN.test(name)) {
+  if (TOOL_IDENTIFIER_PATTERN.test(name) && !isCommandSummary(name, rawInput || {})) {
     return name;
   }
 
@@ -1083,6 +1088,9 @@ export class AcpClient {
   static async getOrCreateManagedClient(
     options: AcpClientSpawnOptions & { chatSessionKey: string },
   ): Promise<ManagedAcpClient> {
+    if (isClosingClients) {
+      throw new Error("ACP clients are shutting down");
+    }
     const config = getAcpAgentConfig(options.agentId);
     if (!config) {
       throw new Error(`Unknown ACP agent '${options.agentId}'`);
@@ -1113,12 +1121,18 @@ export class AcpClient {
           });
           let acpSessionId: string;
           try {
+            if (isClosingClients) {
+              throw new Error("ACP clients are shutting down");
+            }
             const acpMcpServers = toAcpMcpServers(options.mcpServers);
             acpSessionId = await spawned.client.openSession(options.workspace, {
               modelId,
               chatSessionId: options.chatSessionKey,
               mcpServers: acpMcpServers as any,
             });
+            if (isClosingClients) {
+              throw new Error("ACP clients are shutting down");
+            }
           } catch (error) {
             // The child is not tracked yet, so nothing else can clean it up —
             // kill it here or a failed handshake (rejected auth, bad workspace)
@@ -1292,10 +1306,25 @@ export class AcpClient {
     });
   }
 
-  static async closeAll(): Promise<void> {
-    const clients = Array.from(managedClients.values());
-    managedClients.clear();
-    sessionUpdateHandlers.clear();
-    await Promise.allSettled(clients.map((entry) => shutdownManagedClient(entry)));
+  static closeAll(): Promise<void> {
+    if (closingClients) {
+      return closingClients;
+    }
+    isClosingClients = true;
+    closingClients = (async () => {
+      try {
+        const clients = Array.from(managedClients.values());
+        managedClients.clear();
+        sessionUpdateHandlers.clear();
+        await Promise.allSettled([
+          ...clients.map((entry) => shutdownManagedClient(entry)),
+          ...pendingSpawns.values(),
+        ]);
+      } finally {
+        isClosingClients = false;
+        closingClients = null;
+      }
+    })();
+    return closingClients;
   }
 }
