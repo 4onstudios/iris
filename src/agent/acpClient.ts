@@ -78,18 +78,49 @@ const readCommandString = (value: unknown): string => {
 const TOOL_IDENTIFIER_PATTERN = /^[A-Za-z_][\w.-]*$/;
 
 /**
+ * Resolves `candidate` through symlinks, falling back to the nearest existing
+ * ancestor when the path itself does not exist yet (a new file inside a
+ * symlinked directory still has to be judged by where that directory really
+ * points). The unresolved remainder is re-appended so the result stays a real
+ * location rather than collapsing to the ancestor.
+ */
+const realPathOrNearestAncestor = (candidate: string): string => {
+  let current = candidate;
+  const trailing: string[] = [];
+
+  for (;;) {
+    try {
+      const real = fs.realpathSync(current);
+      return trailing.length > 0 ? path.join(real, ...trailing.reverse()) : real;
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) {
+        return path.resolve(candidate);
+      }
+      trailing.push(path.basename(current));
+      current = parent;
+    }
+  }
+};
+
+/**
  * True when `candidate` resolves to `workspace` itself or something beneath it.
- * Compared on resolved paths so `..` segments and symlink-free relatives cannot
- * escape, and with a trailing separator so a sibling like `/repo-other` does
- * not match `/repo`.
+ *
+ * Both sides are resolved through symlinks, because `path.resolve` only
+ * normalizes the pathname: a link such as `workspace/link -> /outside` would
+ * otherwise make `workspace/link/file` look contained and auto-approve an edit
+ * outside the workspace. The trailing separator keeps a sibling like
+ * `/repo-other` from matching `/repo`.
  */
 export const isPathInsideWorkspace = (candidate: string, workspace: string): boolean => {
   if (!candidate || !workspace) {
     return false;
   }
 
-  const resolvedWorkspace = path.resolve(workspace);
-  const resolvedCandidate = path.resolve(resolvedWorkspace, candidate);
+  const resolvedWorkspace = realPathOrNearestAncestor(path.resolve(workspace));
+  const resolvedCandidate = realPathOrNearestAncestor(
+    path.resolve(path.resolve(workspace), candidate),
+  );
   return (
     resolvedCandidate === resolvedWorkspace ||
     resolvedCandidate.startsWith(`${resolvedWorkspace}${path.sep}`)
@@ -191,17 +222,24 @@ const isChildRunning = (child: Partial<ChildProcessByStdio<Writable, Readable, n
  * the process. Agents that spawn their own helpers (Codex starts a long-lived
  * `codex app-server`) therefore survive, and every server restart leaks another
  * process tree. Kill the child explicitly, escalating to SIGKILL if it lingers.
+ *
+ * Takes the client and child on their own rather than a `ManagedAcpClient` so a
+ * spawn that fails before it is tracked can be torn down the same way.
  */
-const shutdownManagedClient = async (managed: ManagedAcpClient): Promise<void> => {
-  const child = managed.process as Partial<ChildProcessByStdio<Writable, Readable, null>>;
+const shutdownAcpProcess = async (
+  agentId: string,
+  client: Pick<IrisClient, "close">,
+  process: ChildProcessByStdio<Writable, Readable, null>,
+): Promise<void> => {
+  const child = process as Partial<ChildProcessByStdio<Writable, Readable, null>>;
 
   try {
     await Promise.race([
-      managed.client.close(),
+      client.close(),
       new Promise((resolve) => setTimeout(resolve, ACP_CLOSE_TIMEOUT_MS)),
     ]);
   } catch (error) {
-    console.warn(`Failed to close ACP client for '${managed.agentId}':`, error);
+    console.warn(`Failed to close ACP client for '${agentId}':`, error);
   }
 
   if (typeof child.kill !== "function" || !isChildRunning(child)) {
@@ -211,7 +249,7 @@ const shutdownManagedClient = async (managed: ManagedAcpClient): Promise<void> =
   try {
     child.kill("SIGTERM");
   } catch (error) {
-    console.warn(`Failed to signal ACP child for '${managed.agentId}':`, error);
+    console.warn(`Failed to signal ACP child for '${agentId}':`, error);
     return;
   }
 
@@ -235,6 +273,9 @@ const shutdownManagedClient = async (managed: ManagedAcpClient): Promise<void> =
     }
   });
 };
+
+const shutdownManagedClient = (managed: ManagedAcpClient): Promise<void> =>
+  shutdownAcpProcess(managed.agentId, managed.client, managed.process);
 
 type AcpClientSpawnOptions = {
   agentId: string;
@@ -1085,8 +1126,11 @@ export class AcpClient {
               mcpServers: acpMcpServers as any,
             });
           } catch (error) {
+            // The child is not tracked yet, so nothing else can clean it up —
+            // kill it here or a failed handshake (rejected auth, bad workspace)
+            // leaves the agent's process tree running for good.
             try {
-              await spawned.client.close();
+              await shutdownAcpProcess(options.agentId, spawned.client, spawned.process);
             } catch (closeError) {
               console.warn("Failed to close ACP client after session error:", closeError);
             }

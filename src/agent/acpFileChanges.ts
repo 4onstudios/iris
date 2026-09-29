@@ -200,14 +200,12 @@ const buildDiffPayload = (
     // The file is already gone by the time the call completes, so reconstruct
     // its previous contents from the reported hunks. Without the full payload
     // the Keep/Undo collector drops the mutation and the delete cannot be
-    // reviewed or undone.
+    // reviewed or undone. The change kind already tells us the file existed, so
+    // emit the full payload even for an empty file rather than treating empty
+    // content as "unknown".
     const previousContent =
       readTextFile(absolutePath) ??
       change.hunks.map((hunk) => hunk.oldText ?? "").join("");
-
-    if (!previousContent) {
-      return { ...base, deleted: true };
-    }
 
     return {
       ...base,

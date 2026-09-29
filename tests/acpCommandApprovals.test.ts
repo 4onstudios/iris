@@ -637,6 +637,43 @@ describe("AcpClient command approval permissions", () => {
       expect(isPathInsideWorkspace("/repo/src/a.ts", "")).toBe(false);
     });
 
+    it("does not let a symlink escape the workspace", () => {
+      const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "iris-ws-")));
+      const workspace = path.join(root, "workspace");
+      const outside = path.join(root, "outside");
+      fs.mkdirSync(path.join(workspace, "src"), { recursive: true });
+      fs.mkdirSync(outside, { recursive: true });
+      fs.symlinkSync(outside, path.join(workspace, "link"));
+
+      try {
+        expect(isPathInsideWorkspace(path.join(workspace, "src", "a.ts"), workspace)).toBe(true);
+        // Existing file reached through the link, and a not-yet-created file in
+        // the linked directory — both really live outside the workspace.
+        fs.writeFileSync(path.join(outside, "existing.ts"), "x");
+        expect(isPathInsideWorkspace(path.join(workspace, "link", "existing.ts"), workspace)).toBe(
+          false,
+        );
+        expect(isPathInsideWorkspace(path.join(workspace, "link", "new.ts"), workspace)).toBe(false);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("accepts a workspace that is itself reached through a symlink", () => {
+      const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "iris-ws-link-")));
+      const real = path.join(root, "real");
+      const linked = path.join(root, "linked");
+      fs.mkdirSync(path.join(real, "src"), { recursive: true });
+      fs.symlinkSync(real, linked);
+
+      try {
+        expect(isPathInsideWorkspace(path.join(real, "src", "a.ts"), linked)).toBe(true);
+        expect(isPathInsideWorkspace(path.join(linked, "src", "a.ts"), linked)).toBe(true);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
     it("denies file changes that reach outside the workspace", async () => {
       const onRequestPermission = await spawnWithPermissionCapture();
 
@@ -902,6 +939,65 @@ describe("AcpClient command approval permissions", () => {
     }
   });
 
+  it("keeps deletes of empty files reviewable", async () => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "iris-codex-empty-"));
+    const deletedPath = path.join(workspace, "empty.ts");
+    let capturedOnSessionUpdate: ((notification: any) => void) | undefined;
+
+    (IrisClient.spawn as jest.Mock).mockImplementation(async (options: any) => {
+      capturedOnSessionUpdate = options.onSessionUpdate;
+      return {
+        client: {
+          openSession: jest.fn(async () => "codex-empty-session"),
+          prompt: jest.fn(async () => {
+            capturedOnSessionUpdate!({
+              sessionId: "codex-empty-session",
+              update: {
+                sessionUpdate: "tool_call",
+                toolCallId: "patch-empty",
+                title: "Editing files",
+                kind: "edit",
+                status: "completed",
+                content: [
+                  {
+                    type: "diff",
+                    path: deletedPath,
+                    oldText: "",
+                    newText: "",
+                    _meta: { kind: "delete" },
+                  },
+                ],
+              },
+            });
+            return { stopReason: "end_turn" };
+          }),
+          close: jest.fn(async () => undefined),
+        },
+        process: { pid: 9997 },
+      };
+    });
+
+    try {
+      const result = await AcpClient.prompt({
+        agentId: "codex",
+        workspace,
+        chatSessionKey: "codex-empty-session",
+        prompt: "delete the empty file",
+        onEvent: () => undefined,
+      });
+
+      const [deleted] = result.toolResults as any[];
+      expect(deleted).toMatchObject({
+        name: "deleteFile",
+        result: { success: true, deleted: true, fileExisted: true, oldContent: "" },
+      });
+      // An empty file is still a real deletion, so it must reach Keep/Undo.
+      expect(isFileMutationDiffPayload(deleted.result)).toBe(true);
+    } finally {
+      fs.rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
   it("maps Codex command tool calls onto the canonical terminal tool name", async () => {
     let capturedOnSessionUpdate: ((notification: any) => void) | undefined;
     const rawInput = { command: "rm -f ~/codex-approval-demo.txt", cwd: "/tmp" };
@@ -1151,6 +1247,37 @@ describe("AcpClient command approval permissions", () => {
       } finally {
         jest.useRealTimers();
       }
+    });
+
+    it("kills the child when the session handshake fails", async () => {
+      const close = jest.fn(async () => undefined);
+      const child = makeFakeChild();
+      (IrisClient.spawn as jest.Mock).mockImplementation(async () => ({
+        client: {
+          openSession: jest.fn(async () => {
+            throw new Error("authentication rejected");
+          }),
+          prompt: jest.fn(),
+          close,
+        },
+        process: child,
+      }));
+
+      const attempt = AcpClient.getOrCreateManagedClient({
+        agentId: "codex",
+        workspace: process.cwd(),
+        chatSessionKey: "handshake-fail",
+        onSessionUpdate: () => undefined,
+      }).catch((error: Error) => error);
+
+      // The child never reaches managedClients, so this teardown is the only
+      // thing that can stop it.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      child.emit("exit");
+
+      expect(await attempt).toBeInstanceOf(Error);
+      expect(close).toHaveBeenCalled();
+      expect(child.kill).toHaveBeenCalledWith("SIGTERM");
     });
 
     it("does not signal a child that has already exited", async () => {
