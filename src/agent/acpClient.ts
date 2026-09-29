@@ -176,6 +176,66 @@ type ManagedAcpClient = {
   process: ChildProcessByStdio<Writable, Readable, null>;
 };
 
+/** How long a graceful ACP `close()` may take before we kill the child outright. */
+const ACP_CLOSE_TIMEOUT_MS = 2_000;
+/** Grace period between SIGTERM and SIGKILL for an ACP child that ignores the former. */
+const ACP_KILL_GRACE_MS = 2_000;
+
+const isChildRunning = (child: Partial<ChildProcessByStdio<Writable, Readable, null>>): boolean =>
+  typeof child.pid === "number" && child.exitCode === null && child.signalCode === null;
+
+/**
+ * Closes an ACP client and makes sure its child process actually dies.
+ *
+ * `IrisClient.close()` only tears down the JSON-RPC transport; it never signals
+ * the process. Agents that spawn their own helpers (Codex starts a long-lived
+ * `codex app-server`) therefore survive, and every server restart leaks another
+ * process tree. Kill the child explicitly, escalating to SIGKILL if it lingers.
+ */
+const shutdownManagedClient = async (managed: ManagedAcpClient): Promise<void> => {
+  const child = managed.process as Partial<ChildProcessByStdio<Writable, Readable, null>>;
+
+  try {
+    await Promise.race([
+      managed.client.close(),
+      new Promise((resolve) => setTimeout(resolve, ACP_CLOSE_TIMEOUT_MS)),
+    ]);
+  } catch (error) {
+    console.warn(`Failed to close ACP client for '${managed.agentId}':`, error);
+  }
+
+  if (typeof child.kill !== "function" || !isChildRunning(child)) {
+    return;
+  }
+
+  try {
+    child.kill("SIGTERM");
+  } catch (error) {
+    console.warn(`Failed to signal ACP child for '${managed.agentId}':`, error);
+    return;
+  }
+
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      if (isChildRunning(child)) {
+        try {
+          child.kill?.("SIGKILL");
+        } catch {
+          // The process exited between the check and the signal; nothing to do.
+        }
+      }
+      resolve();
+    }, ACP_KILL_GRACE_MS);
+
+    if (typeof child.once === "function") {
+      child.once("exit", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    }
+  });
+};
+
 type AcpClientSpawnOptions = {
   agentId: string;
   workspace: string;
@@ -1189,7 +1249,7 @@ export class AcpClient {
     }
     managedClients.delete(key);
     sessionUpdateHandlers.delete(key);
-    managed.client.close().catch((error: unknown) => {
+    void shutdownManagedClient(managed).catch((error: unknown) => {
       console.warn("Failed to close discarded ACP client:", error);
     });
   }
@@ -1198,6 +1258,6 @@ export class AcpClient {
     const clients = Array.from(managedClients.values());
     managedClients.clear();
     sessionUpdateHandlers.clear();
-    await Promise.allSettled(clients.map((entry) => entry.client.close()));
+    await Promise.allSettled(clients.map((entry) => shutdownManagedClient(entry)));
   }
 }

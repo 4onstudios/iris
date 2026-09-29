@@ -31,8 +31,67 @@ process.on("unhandledRejection", (reason) => {
   process.exit(1);
 });
 
-type DiffSessionHunkLineType = "context" | "added" | "removed" | "meta";
+/** Interval for noticing that our parent (the desktop app) went away. */
+const ORPHAN_CHECK_INTERVAL_MS = 5_000;
+/** Upper bound on agent cleanup before we exit anyway, so shutdown cannot hang. */
+const SHUTDOWN_TIMEOUT_MS = 5_000;
 
+/**
+ * Tears down spawned ACP agents when this server stops.
+ *
+ * Without this, every restart leaves the agent child processes behind (Codex in
+ * particular keeps a long-lived `codex app-server` alive), so process trees pile
+ * up for as long as the machine is up. `tauri dev` also force-kills the app on
+ * rebuild without running its exit hook, which orphans this server itself — so
+ * additionally poll for re-parenting to init and shut down when it happens.
+ */
+const installAgentShutdownHandlers = (server: { close: (cb?: () => void) => unknown }): void => {
+  let shuttingDown = false;
+
+  const shutdown = async (reason: string, exitCode: number): Promise<void> => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    console.log(`[server] Shutting down (${reason}); stopping agent processes…`);
+
+    try {
+      await Promise.race([
+        AcpClient.closeAll(),
+        new Promise((resolve) => setTimeout(resolve, SHUTDOWN_TIMEOUT_MS)),
+      ]);
+    } catch (error) {
+      console.warn("[server] Failed to stop agent processes cleanly:", error);
+    }
+
+    try {
+      server.close();
+    } catch {
+      // Already closing; the exit below is what matters.
+    }
+    process.exit(exitCode);
+  };
+
+  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
+    process.on(signal, () => {
+      void shutdown(signal, 0);
+    });
+  }
+
+  const initialParentPid = process.ppid;
+  if (initialParentPid > 1) {
+    const orphanTimer = setInterval(() => {
+      if (process.ppid === initialParentPid) {
+        return;
+      }
+      clearInterval(orphanTimer);
+      void shutdown("parent process exited", 0);
+    }, ORPHAN_CHECK_INTERVAL_MS);
+    orphanTimer.unref?.();
+  }
+};
+
+type DiffSessionHunkLineType = "context" | "added" | "removed" | "meta";
 type GitDiffHunkPayload = {
   id: string;
   sessionVersion: number;
@@ -1807,6 +1866,8 @@ if (fsNative.existsSync(distDir)) {
 
     // Set timeout for all requests
     server.timeout = TIMEOUT_MS;
+
+    installAgentShutdownHandlers(server);
   };
 
   void startServer();

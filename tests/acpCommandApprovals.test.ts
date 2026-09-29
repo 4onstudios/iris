@@ -1081,6 +1081,107 @@ describe("AcpClient command approval permissions", () => {
     ]);
   });
 
+  describe("agent process teardown", () => {
+    const makeFakeChild = (overrides: Record<string, unknown> = {}) => {
+      const listeners = new Map<string, Array<(...args: any[]) => void>>();
+      return {
+        pid: 4242,
+        exitCode: null as number | null,
+        signalCode: null as string | null,
+        kill: jest.fn(),
+        once: jest.fn((event: string, handler: (...args: any[]) => void) => {
+          listeners.set(event, [...(listeners.get(event) ?? []), handler]);
+        }),
+        emit: (event: string, ...args: any[]) => {
+          for (const handler of listeners.get(event) ?? []) {
+            handler(...args);
+          }
+        },
+        ...overrides,
+      };
+    };
+
+    const spawnWithChild = async (child: any, close: jest.Mock) => {
+      (IrisClient.spawn as jest.Mock).mockImplementation(async () => ({
+        client: {
+          openSession: jest.fn(async () => "teardown-session"),
+          prompt: jest.fn(async () => ({ stopReason: "end_turn" })),
+          close,
+        },
+        process: child,
+      }));
+
+      await AcpClient.getOrCreateManagedClient({
+        agentId: "codex",
+        workspace: process.cwd(),
+        chatSessionKey: "teardown-chat",
+        onSessionUpdate: () => undefined,
+      });
+    };
+
+    it("kills the agent child process when closing all clients", async () => {
+      const close = jest.fn(async () => undefined);
+      const child = makeFakeChild();
+      await spawnWithChild(child, close);
+
+      const closeAll = AcpClient.closeAll();
+      // The child acknowledges SIGTERM, so shutdown must not wait for the grace
+      // period to elapse before resolving.
+      await Promise.resolve();
+      child.emit("exit");
+      await closeAll;
+
+      expect(close).toHaveBeenCalled();
+      expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+    });
+
+    it("escalates to SIGKILL when the child ignores SIGTERM", async () => {
+      jest.useFakeTimers();
+      try {
+        const close = jest.fn(async () => undefined);
+        const child = makeFakeChild();
+        await spawnWithChild(child, close);
+
+        const closeAll = AcpClient.closeAll();
+        await jest.advanceTimersByTimeAsync(10_000);
+        await closeAll;
+
+        expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+        expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it("does not signal a child that has already exited", async () => {
+      const close = jest.fn(async () => undefined);
+      const child = makeFakeChild({ exitCode: 0 });
+      await spawnWithChild(child, close);
+
+      await AcpClient.closeAll();
+
+      expect(close).toHaveBeenCalled();
+      expect(child.kill).not.toHaveBeenCalled();
+    });
+
+    it("still kills the child when a graceful close hangs", async () => {
+      jest.useFakeTimers();
+      try {
+        const close = jest.fn(() => new Promise<void>(() => undefined));
+        const child = makeFakeChild();
+        await spawnWithChild(child, close);
+
+        const closeAll = AcpClient.closeAll();
+        await jest.advanceTimersByTimeAsync(10_000);
+        await closeAll;
+
+        expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+  });
+
   it("spawns a new client when MCP server command, args, or env changes on the same ID", async () => {
     let spawnCount = 0;
     (IrisClient.spawn as jest.Mock).mockImplementation(async () => {
