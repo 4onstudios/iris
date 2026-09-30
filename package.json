@@ -8,7 +8,7 @@
   },
   "dependencies": {
     "@4onstudios/iris-agent": "^0.2.9",
-    "@4onstudios/iris-extensions": "^0.1.0",
+    "@4onstudios/iris-extensions": "^0.1.1",
     "@agentclientprotocol/codex-acp": "^2.0.0",
     "@assistant-ui/react": "^0.15.19",
     "@monaco-editor/react": "^4.7.0",
