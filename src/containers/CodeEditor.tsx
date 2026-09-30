@@ -343,6 +343,7 @@ type CursorMovePayload = {
 type RevealDirection = "up" | "down";
 
 type CodeEditorProps = {
+  onEditorMount?: (editor: MonacoType.editor.IStandaloneCodeEditor, monaco: Monaco) => void;
   language: LanguageOption;
   code: string | string[];
   // eslint-disable-next-line no-unused-vars
@@ -768,7 +769,7 @@ const createInlineWidget = (
   return container;
 };
 
-const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, currentFile, onSaveFile, onCursorMove, isSidebarVisible, currentDiffData, onViewDiff, activeHunkId, onActiveDiffChange = () => {}, editorZoom, onDirtyStateChange, onLspStatusChange, onLspStatusMessageChange, onLspLanguageChange, onCursorPositionChange, onSelectionInfoChange, onTotalLinesChange, onOvertypeModeChange, onWordWrapChange, onRenderWhitespaceChange, onTabSizeChange, onInsertSpacesChange, onFormatOnSaveChange, onAutoSaveChange, onShowRulerChange, onShowLanguageDropdownChange, onShowTabSizeDropdownChange, onShowMarkdownPreviewChange, onShowSvgPreviewChange }: CodeEditorProps) => {
+const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, currentFile, onSaveFile, onCursorMove, isSidebarVisible, currentDiffData, onViewDiff, activeHunkId, onActiveDiffChange = () => {}, editorZoom, onDirtyStateChange, onLspStatusChange, onLspStatusMessageChange, onLspLanguageChange, onCursorPositionChange, onSelectionInfoChange, onTotalLinesChange, onOvertypeModeChange, onWordWrapChange, onRenderWhitespaceChange, onTabSizeChange, onInsertSpacesChange, onFormatOnSaveChange, onAutoSaveChange, onShowRulerChange, onShowLanguageDropdownChange, onShowTabSizeDropdownChange, onShowMarkdownPreviewChange, onShowSvgPreviewChange, onEditorMount }: CodeEditorProps) => {
 
   const { mode: appThemeMode } = useTheme();
   const monaco = useMonaco();
@@ -2429,6 +2430,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const handleEditorMount = (editor: MonacoType.editor.IStandaloneCodeEditor, monacoNs: Monaco) => {
     editorRef.current = editor;
     monacoRef.current = monacoNs;
+    onEditorMount?.(editor, monacoNs);
     setEditorMountVersion((version) => version + 1);
 
     // Merge-conflict CodeLens ("Accept Current/Incoming/Both Changes") is

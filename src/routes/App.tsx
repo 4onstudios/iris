@@ -98,6 +98,9 @@ import {
   shouldShowEmptyWorkspaceState,
 } from "../library/workspaceSummary";
 import { getWorkspaceRoot, getWorkspaceTree } from "../library/workspaceIdentity";
+import { getIrisExtensionRuntime, mountIrisExtensionRuntime, onIrisExtensionRuntime } from "../extensions/irisRuntime";
+import ExtensionTerminalView from "../extensions/ExtensionTerminalView";
+import type { Terminal as ExtensionTerminal } from "@4onstudios/iris-extensions";
 import { gitBlameProvider, type BlameInfo } from "../library/gitBlame";
 import {
   buildReleaseTagCandidates,
@@ -622,6 +625,26 @@ const App = (props: any) => {
   const [editorShowSvgPreview, setEditorShowSvgPreview] = useState(false);
 
   const terminalRef = useRef<TerminalBridgeHandle | null>(null);
+  const [extensionTerminal, setExtensionTerminal] = useState<ExtensionTerminal | undefined>();
+  useEffect(() => {
+    let dispose: { dispose(): void } | undefined;
+    const attach = () => {
+      dispose?.dispose();
+      const running = getIrisExtensionRuntime();
+      if (running) {
+        dispose = running.terminalPort.onDidShow((terminal) => {
+          setExtensionTerminal(terminal);
+          if (terminal) setIsTerminalOpen(true);
+        });
+      } else setExtensionTerminal(undefined);
+    };
+    attach();
+    const unsubscribe = onIrisExtensionRuntime(attach);
+    return () => { unsubscribe(); dispose?.dispose(); };
+  }, []);
+  useEffect(() => () => {
+    void getIrisExtensionRuntime()?.dispose();
+  }, []);
   const diffSessionVersionRef = useRef<Record<string, number>>({});
 
   // Stable callbacks for ChatBot — inline arrows would create a new reference
@@ -6151,6 +6174,7 @@ const App = (props: any) => {
                         </div>
                       ) : (
                         <CodeEditor
+                          onEditorMount={(editor, monaco) => mountIrisExtensionRuntime(monaco, editor, switchTab)}
                           code={leftEditorCode}
                           diffs={leftEditorDiffs}
                           onResolveDiff={() => { }}
@@ -6265,6 +6289,7 @@ const App = (props: any) => {
                         renderHtmlPreview(rightPaneCurrentFile)
                         ) : rightPaneCurrentFile ? (
                           <CodeEditor
+                            onEditorMount={(editor, monaco) => mountIrisExtensionRuntime(monaco, editor, switchTab)}
                             code={rightEditorCode}
                             diffs={rightEditorDiffs}
                             onResolveDiff={() => {}}
@@ -6376,13 +6401,21 @@ const App = (props: any) => {
                     }}
                   />
                   <Suspense fallback={<div className="terminal-panel-loading" />}>
-                    <LazyTerminalPanel
-                      ref={terminalRef}
-                      isOpen={isTerminalOpen}
-                      onClose={() => setIsTerminalOpen(false)}
-                      onToggle={() => setIsTerminalOpen((prev) => !prev)}
-                      uiZoom={uiZoom}
-                    />
+                    <div style={{ display: extensionTerminal ? "none" : "contents" }}>
+                      <LazyTerminalPanel
+                        ref={terminalRef}
+                        isOpen={isTerminalOpen}
+                        onClose={() => setIsTerminalOpen(false)}
+                        onToggle={() => setIsTerminalOpen((prev) => !prev)}
+                        uiZoom={uiZoom}
+                      />
+                    </div>
+                    {extensionTerminal && (
+                      <ExtensionTerminalView
+                        terminal={extensionTerminal}
+                        onBack={() => getIrisExtensionRuntime()?.terminalPort.hide()}
+                      />
+                    )}
                   </Suspense>
                 </div>
               </div>{/* end editor-column */}

@@ -7,6 +7,7 @@ import {
 } from "../library/fileSystemDB";
 import { agentHeaders, initDesktopConnection, resolveApiUrl } from "../library/agentApi";
 import { isTauri } from "../library/tauri";
+import { getIrisExtensionRuntime, onIrisExtensionRuntime } from "../extensions/irisRuntime";
 
 type ParsedFilter = {
   showInstalled: boolean;
@@ -42,11 +43,31 @@ const parseFilterQuery = (query: string): ParsedFilter => {
 };
 
 const ExtensionsPanel = () => {
+  const [, setModuleVersion] = useState(0);
+  const [moduleError, setModuleError] = useState("");
   const [query, setQuery] = useState("");
   const [statusOverrides, setStatusOverrides] = useState<
     Record<string, "Installed" | "Available">
   >({});
   const [checkingIds, setCheckingIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    let changeSubscription: { dispose(): void } | undefined;
+    const attach = () => {
+      changeSubscription?.dispose();
+      changeSubscription = getIrisExtensionRuntime()?.host.onDidChangeExtensions(() => {
+        setModuleVersion((value) => value + 1);
+      });
+      setModuleVersion((value) => value + 1);
+    };
+    attach();
+    const unsubscribe = onIrisExtensionRuntime(attach);
+    return () => { unsubscribe(); changeSubscription?.dispose(); };
+  }, []);
+
+  const moduleHost = getIrisExtensionRuntime()?.host;
+  const bundled = moduleHost?.listExtensions() ?? [];
+  const moduleCommands = moduleHost?.listCommands() ?? [];
 
   const checkExtensionInstalled = async (extensionId: string): Promise<boolean | null> => {
     if (!isTauri()) {
@@ -226,6 +247,32 @@ const ExtensionsPanel = () => {
         >
           @not-installed
         </button>
+      </div>
+
+      <div className="extensions-list" role="list" aria-label="Bundled extension modules">
+        {bundled.map(({ manifest, status, error }) => (
+          <div className="extension-item" role="listitem" key={manifest.id}>
+            <div className="extension-item-head">
+              <div className="extension-item-title">{manifest.name}</div>
+              <span className="extension-status extension-status-installed">{status}</span>
+            </div>
+            <div className="extension-item-description">{error || manifest.id}</div>
+            <div className="extension-item-actions">
+              {moduleCommands.filter((command) => command.id.startsWith(`${manifest.id}.`)).map((command) => (
+                <button key={command.id} type="button" className="extension-action-btn"
+                  onClick={() => {
+                    setModuleError("");
+                    void moduleHost?.executeCommand(command.id).catch((failure) => {
+                      setModuleError(failure instanceof Error ? failure.message : String(failure));
+                    });
+                  }}>
+                  {command.title}
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+        {moduleError && <div className="extensions-empty-state" role="alert">{moduleError}</div>}
       </div>
 
       <div className="extensions-list" role="list">
