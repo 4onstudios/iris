@@ -18,6 +18,11 @@ export const toFileUri = (path: string): string => {
   }
 
   const normalized = path.replace(/\\/g, "/");
+  if (normalized.startsWith("//")) {
+    return encodeURI(`file:${normalized}`).replace(/[?#]/g, (character) =>
+      encodeURIComponent(character),
+    );
+  }
   const withLeadingSlash = normalized.startsWith("/") ? normalized : `/${normalized}`;
   return encodeURI(`file://${withLeadingSlash}`).replace(/[?#]/g, (character) =>
     encodeURIComponent(character),

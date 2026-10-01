@@ -355,7 +355,7 @@ const ExtensionsPanel = () => {
           </div>
         ))}
 
-        {filteredExtensions.length === 0 ? (
+        {filteredExtensions.length === 0 && filteredBundled.length === 0 ? (
           <div className="extensions-empty-state" role="status">
             No extensions match this filter.
           </div>

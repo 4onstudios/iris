@@ -100,6 +100,7 @@ import {
 } from "../library/workspaceSummary";
 import { getWorkspaceRoot, getWorkspaceTree } from "../library/workspaceIdentity";
 import { getIrisExtensionRuntime, mountIrisExtensionRuntime, onIrisExtensionRuntime } from "../extensions/irisRuntime";
+import { toFileUri } from "../library/monacoFileUri";
 import ExtensionTerminalView from "../extensions/ExtensionTerminalView";
 import type { Terminal as ExtensionTerminal } from "@4onstudios/iris-extensions";
 import type { Monaco } from "@monaco-editor/react";
@@ -914,6 +915,7 @@ const App = (props: any) => {
   const diffTabsRef = useRef<Record<string, any>>(diffTabs);
   const currentFileRef = useRef<any>(currentFile);
   const openTabsRef = useRef<AppTab[]>(openTabs);
+  const isRateLimitedRef = useRef(state.isRateLimited);
   const activeTabRef = useRef<string | null>(activeTab);
   const isSwitchingTabRef = useRef(false); // Flag to prevent auto-save on tab switch
   const savingInProgressRef = useRef<Record<string, boolean>>({}); // Track files currently being saved
@@ -963,6 +965,9 @@ const App = (props: any) => {
   useEffect(() => {
     openTabsRef.current = openTabs;
   }, [openTabs]);
+  useEffect(() => {
+    isRateLimitedRef.current = state.isRateLimited;
+  }, [state.isRateLimited]);
 
   // Keep split view refs in sync
   useEffect(() => {
@@ -4682,13 +4687,21 @@ const App = (props: any) => {
     ],
   );
 
+  const canEditInactiveModel = useCallback((model: MonacoType.editor.ITextModel) => {
+    if (model.isDisposed() || model.uri.scheme !== "file" || isRateLimitedRef.current) {
+      return false;
+    }
+    const tab = openTabsRef.current.find((item) => toFileUri(item.path) === model.uri.toString());
+    return Boolean(tab && !tab.readOnly && !tab.isDiff);
+  }, []);
+
   const mountExtensionRuntime = useCallback(
     (editor: MonacoType.editor.IStandaloneCodeEditor, monaco: Monaco) => {
       extensionEditorsRef.current.set(editor, monaco);
       editor.onDidDispose(() => extensionEditorsRef.current.delete(editor));
-      mountIrisExtensionRuntime(monaco, editor, switchTab);
+      mountIrisExtensionRuntime(monaco, editor, switchTab, canEditInactiveModel);
     },
-    [switchTab],
+    [switchTab, canEditInactiveModel],
   );
 
   useEffect(() => {
@@ -4708,7 +4721,7 @@ const App = (props: any) => {
           }
           if (changeGeneration !== generation || typeof nextPath !== "string") return;
           for (const [editor, monaco] of extensionEditorsRef.current) {
-            mountIrisExtensionRuntime(monaco, editor, switchTab);
+            mountIrisExtensionRuntime(monaco, editor, switchTab, canEditInactiveModel);
           }
         })
         .catch((error) => console.error("[extensions] workspace change cleanup", error));
@@ -4719,7 +4732,7 @@ const App = (props: any) => {
       generation += 1;
       window.removeEventListener("workspaceChanged", handleWorkspaceChanged);
     };
-  }, [switchTab]);
+  }, [switchTab, canEditInactiveModel]);
 
   // Listen for tab switch requests (e.g., from SearchPanel)
   useEffect(() => {
@@ -6458,7 +6471,7 @@ const App = (props: any) => {
                     {extensionTerminal && (
                       <ExtensionTerminalView
                         terminal={extensionTerminal}
-                        onBack={() => getIrisExtensionRuntime()?.terminalPort.hide()}
+                        onClose={() => extensionTerminal.dispose()}
                       />
                     )}
                   </Suspense>

@@ -1,0 +1,107 @@
+import type { Monaco } from "@monaco-editor/react";
+import type * as M from "monaco-editor";
+import type { MonacoOptions } from "@4onstudios/iris-extensions/adapters/monaco";
+import type { HostServices } from "@4onstudios/iris-extensions/host";
+
+let mockMonacoOptions: MonacoOptions;
+let mockServices: HostServices;
+const mockReadDir = jest.fn();
+
+jest.mock("@4onstudios/iris-extensions/adapters/monaco", () => ({
+  createMonacoPorts: (_monaco: Monaco, options: MonacoOptions) => {
+    mockMonacoOptions = options;
+    return { editor: {}, languages: {}, dispose: () => {} };
+  },
+}));
+jest.mock("@4onstudios/iris-extensions/host", () => ({
+  ExtensionHost: class {
+    constructor(services: HostServices) { mockServices = services; }
+    install() {}
+    start() { return Promise.resolve(); }
+    close() { return Promise.resolve(); }
+  },
+}));
+jest.mock("../src/library/workspaceIdentity", () => ({
+  getWorkspaceRoot: () => "/projects/iris",
+}));
+jest.mock("../src/library/tauri", () => ({ isTauri: () => true }));
+jest.mock("../src/library/tauriImport", () => ({
+  tauriImport: async () => ({ readDir: mockReadDir }),
+}));
+
+import { IrisExtensionRuntime } from "../src/extensions/irisRuntime";
+
+const model = (uri: string) => ({
+  uri: { toString: () => uri, path: new URL(uri).pathname },
+  isDisposed: () => false,
+}) as unknown as M.editor.ITextModel;
+
+describe("extension Monaco workspace ports", () => {
+  let runtime: IrisExtensionRuntime;
+  let models: M.editor.ITextModel[];
+  const openFile = jest.fn(async () => {});
+  const canEditInactive = jest.fn(() => true);
+
+  beforeEach(() => {
+    models = [];
+    openFile.mockClear();
+    canEditInactive.mockClear();
+    mockReadDir.mockReset();
+    const monaco = {
+      Uri: {
+        parse: (uri: string) => ({ toString: () => uri, path: new URL(uri).pathname }),
+        file: (path: string) => ({ toString: () => `file://${path}` }),
+      },
+      editor: {
+        getModels: () => models,
+        onDidCreateModel: () => ({ dispose: () => {} }),
+        EditorOption: { readOnly: 1 },
+      },
+    } as unknown as Monaco;
+    runtime = new IrisExtensionRuntime(monaco, openFile, canEditInactive);
+  });
+
+  afterEach(async () => {
+    await runtime.dispose();
+  });
+
+  it("opens the file model rather than a retained diff preview of the same path", async () => {
+    models = [
+      model("diff-file:///projects/iris/a.ts"),
+      model("file:///projects/iris/a.ts"),
+    ];
+    const selected = await mockMonacoOptions.openDocument(
+      "file:///projects/iris/a.ts",
+      new AbortController().signal,
+    );
+    expect(selected).toBe(models[1]);
+    expect(openFile).not.toHaveBeenCalled();
+  });
+
+  it("uses tab writability for an inactive model but respects attached editor readonly", () => {
+    const inactive = model("file:///projects/iris/a.ts");
+    expect(mockMonacoOptions.canEdit(inactive)).toBe(true);
+    expect(canEditInactive).toHaveBeenCalledWith(inactive);
+    runtime.attachEditor({
+      getModel: () => inactive,
+      getOption: () => true,
+      onDidFocusEditorText: () => ({ dispose: () => {} }),
+      onDidDispose: () => ({ dispose: () => {} }),
+    } as unknown as M.editor.IStandaloneCodeEditor);
+    expect(mockMonacoOptions.canEdit(inactive)).toBe(false);
+  });
+
+  it("stops collecting results within a single oversized directory", async () => {
+    mockReadDir.mockResolvedValue(
+      Array.from({ length: 10_005 }, (_, index) => ({ name: `file${index}.ts`, isFile: true })),
+    );
+    const result = await mockServices.workspace.findFiles(
+      "iris.document-info",
+      "*.ts",
+      new AbortController().signal,
+    );
+    expect(result).toHaveLength(10_000);
+    expect(result[0]).toBe("file:///projects/iris/file0.ts");
+    expect(mockReadDir).toHaveBeenCalledTimes(1);
+  });
+});

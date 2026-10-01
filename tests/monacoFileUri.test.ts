@@ -28,6 +28,13 @@ describe("toFileUri", () => {
     expect(toFileUri("C:\\Users\\me\\file.ts")).toBe("file:///C:/Users/me/file.ts");
   });
 
+  it("preserves the server authority of UNC file paths", () => {
+    const path = "\\\\server\\share\\folder\\a#b.ts";
+    expect(toFileUri(path)).toBe("file://server/share/folder/a%23b.ts");
+    expect(workspaceFilePath(toFileUri(path), "\\\\server\\share"))
+      .toBe(path);
+  });
+
   it("leaves values that already carry a URI scheme untouched", () => {
     expect(toFileUri("untitled://editor")).toBe("untitled://editor");
     expect(toFileUri("diff-file:///projects/iris/a.ts")).toBe("diff-file:///projects/iris/a.ts");

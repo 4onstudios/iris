@@ -5,7 +5,7 @@ import { bindXterm } from "@4onstudios/iris-extensions/adapters/xterm";
 import type { Terminal } from "@4onstudios/iris-extensions";
 import "../terminal/Xterm.css";
 
-export default function ExtensionTerminalView({ terminal, onBack }: { terminal: Terminal; onBack(): void }) {
+export default function ExtensionTerminalView({ terminal, onClose }: { terminal: Terminal; onClose(): void }) {
   const container = useRef<HTMLDivElement>(null);
   const [terminalError, setTerminalError] = useState("");
   useEffect(() => {
@@ -33,7 +33,7 @@ export default function ExtensionTerminalView({ terminal, onBack }: { terminal: 
   return <div className="extension-terminal-view" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
     <div className="terminal-header" style={{ display: "flex", alignItems: "center", gap: 12, padding: "4px 8px" }}>
       <span>Extension terminal</span>
-      <button className="terminal-control-btn" type="button" onClick={onBack}>Back to terminal</button>
+      <button className="terminal-control-btn" type="button" onClick={onClose}>Close extension terminal</button>
     </div>
     {terminalError && <div role="alert">Extension terminal stopped: {terminalError}</div>}
     <div className="terminal-xterm" ref={container} style={{ flex: 1, minHeight: 0 }} />

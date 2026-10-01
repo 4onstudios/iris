@@ -15,6 +15,7 @@ import { IrisTerminalPort } from "./terminalPort";
 import { workspaceFilePath } from "./workspaceUri";
 
 export type OpenFile = (path: string) => Promise<void>;
+export type CanEditInactiveModel = (model: M.editor.ITextModel) => boolean;
 
 function folder(): string {
   const root = getWorkspaceRoot({ allowVirtualRoot: false });
@@ -44,9 +45,11 @@ export class IrisExtensionRuntime {
   private readonly editors = new Set<M.editor.IStandaloneCodeEditor>();
   private focused?: M.editor.IStandaloneCodeEditor;
   private openFile: OpenFile;
+  private canEditInactiveModel: CanEditInactiveModel;
 
-  constructor(monaco: Monaco, openFile: OpenFile) {
+  constructor(monaco: Monaco, openFile: OpenFile, canEditInactiveModel: CanEditInactiveModel) {
     this.openFile = openFile;
+    this.canEditInactiveModel = canEditInactiveModel;
     const report = (error: unknown) => console.error("[extensions]", error);
     const active = () => {
       if (this.focused && this.editors.has(this.focused) && !this.focused.getModel()?.isDisposed()) {
@@ -57,14 +60,16 @@ export class IrisExtensionRuntime {
     const findModel = (uri: string) => {
       const wanted = monaco.Uri.parse(uri);
       return monaco.editor.getModels().find((model) =>
-        model.uri.toString() === uri || model.uri.path === wanted.path,
+        model.uri.toString() === wanted.toString(),
       );
     };
     this.monacoPorts = createMonacoPorts(monaco, {
       getActiveEditor: active,
       canEdit: (model) => {
         const editor = [...this.editors].find((candidate) => candidate.getModel() === model);
-        return Boolean(editor && !editor.getOption(monaco.editor.EditorOption.readOnly));
+        return editor
+          ? !editor.getOption(monaco.editor.EditorOption.readOnly)
+          : this.canEditInactiveModel(model);
       },
       onError: report,
       openDocument: async (uri, signal) => {
@@ -91,7 +96,7 @@ export class IrisExtensionRuntime {
             reject(signal.reason ?? new Error("Cancelled"));
           };
           const subscription = monaco.editor.onDidCreateModel((model) => {
-            if (model.uri.path === monaco.Uri.parse(uri).path) finish(model);
+            if (model.uri.toString() === monaco.Uri.parse(uri).toString()) finish(model);
           });
           signal.addEventListener("abort", abort, { once: true });
           finish(findModel(uri));
@@ -155,6 +160,7 @@ export class IrisExtensionRuntime {
             const entries = await fs.readDir(dir);
             for (const entry of entries) {
               if (signal.aborted) throw signal.reason;
+              if (found.length >= 10_000) break;
               const child = relative ? `${relative}/${entry.name}` : entry.name;
               const full = `${dir.replace(/[/\\]$/, "")}/${entry.name}`;
               if (entry.isDirectory || entry.children) await visit(full, child, depth + 1);
@@ -208,6 +214,9 @@ export class IrisExtensionRuntime {
   }
 
   setOpenFile(openFile: OpenFile): void { this.openFile = openFile; }
+  setCanEditInactiveModel(canEditInactiveModel: CanEditInactiveModel): void {
+    this.canEditInactiveModel = canEditInactiveModel;
+  }
 
   attachEditor(editor: M.editor.IStandaloneCodeEditor): void {
     this.editors.add(editor);
@@ -229,12 +238,18 @@ export class IrisExtensionRuntime {
   }
 }
 
-export function mountIrisExtensionRuntime(monaco: Monaco, editor: M.editor.IStandaloneCodeEditor, openFile: OpenFile): IrisExtensionRuntime {
+export function mountIrisExtensionRuntime(
+  monaco: Monaco,
+  editor: M.editor.IStandaloneCodeEditor,
+  openFile: OpenFile,
+  canEditInactiveModel: CanEditInactiveModel,
+): IrisExtensionRuntime {
   if (!runtime) {
-    runtime = new IrisExtensionRuntime(monaco, openFile);
+    runtime = new IrisExtensionRuntime(monaco, openFile, canEditInactiveModel);
     runtimeListeners.forEach((listener) => listener());
   }
   runtime.setOpenFile(openFile);
+  runtime.setCanEditInactiveModel(canEditInactiveModel);
   runtime.attachEditor(editor);
   return runtime;
 }

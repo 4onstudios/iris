@@ -82,9 +82,4 @@ export class IrisTerminalPort implements TerminalsPort {
   disposeAll(): void {
     for (const terminal of [...this.terminals]) terminal.dispose();
   }
-
-  hide(): void {
-    this.active = undefined;
-    this.shown.fire(undefined);
-  }
 }
