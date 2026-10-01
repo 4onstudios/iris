@@ -15,6 +15,20 @@ type ParsedFilter = {
   searchTerms: string[];
 };
 
+const matchesFilter = (parsed: ParsedFilter, status: string, searchText: string): boolean => {
+  const requiresStatusFilter = parsed.showInstalled || parsed.showNotInstalled;
+  const isInstalled = status === "Installed";
+  if (
+    requiresStatusFilter &&
+    !((parsed.showInstalled && isInstalled) || (parsed.showNotInstalled && !isInstalled))
+  ) {
+    return false;
+  }
+
+  const haystack = searchText.toLowerCase();
+  return parsed.searchTerms.every((term) => haystack.includes(term));
+};
+
 const parseFilterQuery = (query: string): ParsedFilter => {
   const normalized = query.trim().toLowerCase();
   const tokens = normalized
@@ -68,6 +82,18 @@ const ExtensionsPanel = () => {
   const moduleHost = getIrisExtensionRuntime()?.host;
   const bundled = moduleHost?.listExtensions() ?? [];
   const moduleCommands = moduleHost?.listCommands() ?? [];
+  const parsedQuery = useMemo(() => parseFilterQuery(query), [query]);
+  const filteredBundled = useMemo(
+    () =>
+      bundled.filter(({ manifest, status, error }) =>
+        matchesFilter(
+          parsedQuery,
+          status,
+          [manifest.name, manifest.id, status, error].join(" "),
+        ),
+      ),
+    [bundled, parsedQuery],
+  );
 
   const checkExtensionInstalled = async (extensionId: string): Promise<boolean | null> => {
     if (!isTauri()) {
@@ -175,38 +201,20 @@ const ExtensionsPanel = () => {
   };
 
   const filteredExtensions = useMemo(() => {
-    const parsed = parseFilterQuery(query);
-    const requiresStatusFilter = parsed.showInstalled || parsed.showNotInstalled;
-
     return extensions.filter((extension) => {
-      if (requiresStatusFilter) {
-        const isInstalled = extension.status === "Installed";
-        const statusMatch =
-          (parsed.showInstalled && isInstalled) ||
-          (parsed.showNotInstalled && !isInstalled);
-        if (!statusMatch) {
-          return false;
-        }
-      }
-
-      if (parsed.searchTerms.length === 0) {
-        return true;
-      }
-
-      const haystack = [
-        extension.name,
-        extension.publisher,
-        extension.description,
-        extension.docsUrl,
+      return matchesFilter(
+        parsedQuery,
         extension.status,
-      ]
-        .join(" ")
-        .toLowerCase();
-
-      // Every term must match somewhere in the extension metadata.
-      return parsed.searchTerms.every((term) => haystack.includes(term));
+        [
+          extension.name,
+          extension.publisher,
+          extension.description,
+          extension.docsUrl,
+          extension.status,
+        ].join(" "),
+      );
     });
-  }, [extensions, query]);
+  }, [extensions, parsedQuery]);
 
   const appendToken = (token: "@installed" | "@not-installed") => {
     setQuery((previous) => {
@@ -250,7 +258,7 @@ const ExtensionsPanel = () => {
       </div>
 
       <div className="extensions-list" role="list" aria-label="Bundled extension modules">
-        {bundled.map(({ manifest, status, error }) => (
+        {filteredBundled.map(({ manifest, status, error }) => (
           <div className="extension-item" role="listitem" key={manifest.id}>
             <div className="extension-item-head">
               <div className="extension-item-title">{manifest.name}</div>

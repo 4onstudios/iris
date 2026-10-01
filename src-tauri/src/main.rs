@@ -21,6 +21,7 @@ use uuid::Uuid;
 use tauri::TitleBarStyle;
 
 mod dock_menu;
+mod extension_workspace;
 mod git;
 mod menu;
 mod search;
@@ -678,6 +679,8 @@ fn main() {
             terminal::close_terminal,
             terminal::pause_terminal_output,
             terminal::resume_terminal_output,
+            extension_workspace::read_extension_workspace_file,
+            extension_workspace::write_extension_workspace_file,
             git::get_git_status,
             git::get_git_file_diff,
             git::get_git_file_blame,

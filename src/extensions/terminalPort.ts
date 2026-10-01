@@ -11,6 +11,7 @@ export class IrisTerminalPort implements TerminalsPort {
   private readonly shown = new Emitter<Terminal | undefined>();
   readonly onDidShow = this.shown.event;
   private active?: Terminal;
+  private readonly terminals = new Set<Terminal>();
 
   async create(_caller: string, options: { name: string; cwd?: string; executable?: string; args?: readonly string[]; env?: Readonly<Record<string, string>> }, signal: AbortSignal): Promise<Terminal> {
     if (!isTauri()) throw new Error("Extension terminals require the desktop app");
@@ -24,22 +25,28 @@ export class IrisTerminalPort implements TerminalsPort {
     const id = await invoke<string>("create_terminal", { workingDir });
     const data = new Emitter<string>();
     const exit = new Emitter<{ code: number | null }>();
-    let unlisten: (() => void) | undefined;
+    let unlistenOutput: (() => void) | undefined;
+    let unlistenExit: (() => void) | undefined;
     let disposed = false;
-    const close = () => {
+    let terminal!: Terminal;
+    const finish = (code: number | null, closeBackend: boolean) => {
       if (disposed) return;
       disposed = true;
-      unlisten?.();
+      unlistenOutput?.();
+      unlistenExit?.();
+      this.terminals.delete(terminal);
       if (this.active === terminal) {
         this.active = undefined;
         this.shown.fire(undefined);
       }
-      exit.fire({ code: null });
+      exit.fire({ code });
       data.dispose();
       exit.dispose();
-      void invoke("close_terminal", { terminalId: id }).catch((error) => console.error("[extensions] closing terminal", error));
+      if (closeBackend) {
+        void invoke("close_terminal", { terminalId: id }).catch((error) => console.error("[extensions] closing terminal", error));
+      }
     };
-    const terminal: Terminal = {
+    terminal = {
       id,
       onData: data.event,
       onExit: exit.event,
@@ -56,16 +63,24 @@ export class IrisTerminalPort implements TerminalsPort {
         this.active = terminal;
         this.shown.fire(terminal);
       },
-      dispose: close,
+      dispose: () => finish(null, true),
     };
+    this.terminals.add(terminal);
     try {
-      unlisten = await listen<string>(`terminal-output-${id}`, (event) => data.fire(event.payload));
+      unlistenOutput = await listen<string>(`terminal-output-${id}`, (event) => data.fire(event.payload));
+      unlistenExit = await listen<{ code: number | null }>(`terminal-exit-${id}`, (event) => {
+        finish(event.payload.code, true);
+      });
       if (signal.aborted) throw signal.reason;
       return terminal;
     } catch (error) {
-      close();
+      terminal.dispose();
       throw error;
     }
+  }
+
+  disposeAll(): void {
+    for (const terminal of [...this.terminals]) terminal.dispose();
   }
 
   hide(): void {

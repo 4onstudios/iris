@@ -9,6 +9,7 @@ use std::sync::{
     Arc, Mutex,
 };
 use std::thread;
+use std::time::Duration;
 use tauri::{Emitter, Window};
 use uuid::Uuid;
 
@@ -597,6 +598,8 @@ impl TerminalManager {
             .slave
             .spawn_command(cmd)
             .map_err(|e| e.to_string())?;
+        let child: Arc<Mutex<Box<dyn portable_pty::Child + Send>>> = Arc::new(Mutex::new(child));
+        let child_for_reader = Arc::clone(&child);
 
         // Clone for thread
         let terminal_id_clone = terminal_id.clone();
@@ -690,13 +693,52 @@ impl TerminalManager {
                     }
                 }
             }
-            // thread exits, no log needed
+            if !stop_flag_clone.load(Ordering::SeqCst) {
+                loop {
+                    if stop_flag_clone.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let status = match child_for_reader.lock() {
+                        Ok(mut child) => match child.try_wait() {
+                            Ok(status) => status,
+                            Err(error) => {
+                                println!(
+                                    "[terminal] {} failed to get process exit status: {}",
+                                    terminal_id_clone, error
+                                );
+                                break;
+                            }
+                        },
+                        Err(error) => {
+                            println!(
+                                "[terminal] {} child process lock poisoned: {}",
+                                terminal_id_clone, error
+                            );
+                            break;
+                        }
+                    };
+                    if let Some(status) = status {
+                        let payload = serde_json::json!({ "code": status.exit_code() });
+                        if let Err(error) = window_clone.emit(
+                            &format!("terminal-exit-{}", terminal_id_clone),
+                            payload,
+                        ) {
+                            println!(
+                                "[terminal] {} failed to emit process exit: {}",
+                                terminal_id_clone, error
+                            );
+                        }
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+            }
         });
 
         // Store session
         let session = TerminalSession {
             pty_pair,
-            child: Arc::new(Mutex::new(child)),
+            child,
             writer: writer.clone(),
             stop_flag: stop_flag.clone(),
             paused,

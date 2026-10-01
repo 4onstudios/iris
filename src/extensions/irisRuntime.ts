@@ -1,5 +1,6 @@
 import type { Monaco } from "@monaco-editor/react";
 import type * as M from "monaco-editor";
+import { invoke } from "@tauri-apps/api/core";
 import { ExtensionHost } from "@4onstudios/iris-extensions/host";
 import { createMonacoPorts } from "@4onstudios/iris-extensions/adapters/monaco";
 import { Emitter } from "@4onstudios/iris-extensions";
@@ -110,20 +111,29 @@ export class IrisExtensionRuntime {
         },
         readFile: async (_caller, uri, signal) => {
           requireDesktop();
-          const path = workspaceFilePath(uri, folder());
-          const fs = await tauriImport("@tauri-apps/api/fs");
+          const root = folder();
+          const path = workspaceFilePath(uri, root);
           if (signal.aborted) throw signal.reason;
-          return new Uint8Array(await fs.readBinaryFile(path));
+          return new Uint8Array(
+            await invoke<number[]>("read_extension_workspace_file", {
+              workspaceRoot: root,
+              path,
+            }),
+          );
         },
         writeFile: async (_caller, uri, bytes, signal) => {
           requireDesktop();
-          const path = workspaceFilePath(uri, folder());
+          const root = folder();
+          const path = workspaceFilePath(uri, root);
           if (findModel(uri)) {
             throw new Error("Close the file in the editor before writing it directly; use editor.applyEdits for open documents");
           }
-          const fs = await tauriImport("@tauri-apps/api/fs");
           if (signal.aborted) throw signal.reason;
-          await fs.writeBinaryFile(path, bytes);
+          await invoke("write_extension_workspace_file", {
+            workspaceRoot: root,
+            path,
+            bytes: Array.from(bytes),
+          });
           changed.fire([{ uri, type: "changed" }]);
         },
         findFiles: async (_caller, pattern, signal) => {
@@ -210,6 +220,7 @@ export class IrisExtensionRuntime {
   async dispose(): Promise<void> {
     if (runtime === this) runtime = undefined;
     runtimeListeners.forEach((listener) => listener());
+    this.terminalPort.disposeAll();
     await this.host.close();
     this.monacoPorts.dispose();
     this.editors.clear();

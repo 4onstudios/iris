@@ -101,6 +101,8 @@ import { getWorkspaceRoot, getWorkspaceTree } from "../library/workspaceIdentity
 import { getIrisExtensionRuntime, mountIrisExtensionRuntime, onIrisExtensionRuntime } from "../extensions/irisRuntime";
 import ExtensionTerminalView from "../extensions/ExtensionTerminalView";
 import type { Terminal as ExtensionTerminal } from "@4onstudios/iris-extensions";
+import type { Monaco } from "@monaco-editor/react";
+import type * as MonacoType from "monaco-editor";
 import { gitBlameProvider, type BlameInfo } from "../library/gitBlame";
 import {
   buildReleaseTagCandidates,
@@ -626,6 +628,9 @@ const App = (props: any) => {
 
   const terminalRef = useRef<TerminalBridgeHandle | null>(null);
   const [extensionTerminal, setExtensionTerminal] = useState<ExtensionTerminal | undefined>();
+  const extensionEditorsRef = useRef(
+    new Map<MonacoType.editor.IStandaloneCodeEditor, Monaco>(),
+  );
   useEffect(() => {
     let dispose: { dispose(): void } | undefined;
     const attach = () => {
@@ -4676,6 +4681,39 @@ const App = (props: any) => {
     ],
   );
 
+  const mountExtensionRuntime = useCallback(
+    (editor: MonacoType.editor.IStandaloneCodeEditor, monaco: Monaco) => {
+      extensionEditorsRef.current.set(editor, monaco);
+      editor.onDidDispose(() => extensionEditorsRef.current.delete(editor));
+      mountIrisExtensionRuntime(monaco, editor, switchTab);
+    },
+    [switchTab],
+  );
+
+  useEffect(() => {
+    let generation = 0;
+    let pending = Promise.resolve();
+    const handleWorkspaceChanged = (event: Event) => {
+      const changeGeneration = ++generation;
+      const nextPath = (event as CustomEvent<{ path?: string | null }>).detail?.path;
+      pending = pending
+        .then(async () => {
+          await getIrisExtensionRuntime()?.dispose();
+          if (changeGeneration !== generation || typeof nextPath !== "string") return;
+          for (const [editor, monaco] of extensionEditorsRef.current) {
+            mountIrisExtensionRuntime(monaco, editor, switchTab);
+          }
+        })
+        .catch((error) => console.error("[extensions] workspace change cleanup", error));
+    };
+
+    window.addEventListener("workspaceChanged", handleWorkspaceChanged);
+    return () => {
+      generation += 1;
+      window.removeEventListener("workspaceChanged", handleWorkspaceChanged);
+    };
+  }, [switchTab]);
+
   // Listen for tab switch requests (e.g., from SearchPanel)
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(Events.TAB_SWITCH, (data) => {
@@ -6174,7 +6212,7 @@ const App = (props: any) => {
                         </div>
                       ) : (
                         <CodeEditor
-                          onEditorMount={(editor, monaco) => mountIrisExtensionRuntime(monaco, editor, switchTab)}
+                          onEditorMount={(editor, monaco) => mountExtensionRuntime(editor, monaco)}
                           code={leftEditorCode}
                           diffs={leftEditorDiffs}
                           onResolveDiff={() => { }}
@@ -6289,7 +6327,7 @@ const App = (props: any) => {
                         renderHtmlPreview(rightPaneCurrentFile)
                         ) : rightPaneCurrentFile ? (
                           <CodeEditor
-                            onEditorMount={(editor, monaco) => mountIrisExtensionRuntime(monaco, editor, switchTab)}
+                            onEditorMount={(editor, monaco) => mountExtensionRuntime(editor, monaco)}
                             code={rightEditorCode}
                             diffs={rightEditorDiffs}
                             onResolveDiff={() => {}}

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Terminal as Xterm } from "xterm";
 import { FitAddon } from "xterm-addon-fit";
 import { bindXterm } from "@4onstudios/iris-extensions/adapters/xterm";
@@ -7,13 +7,22 @@ import "../terminal/Xterm.css";
 
 export default function ExtensionTerminalView({ terminal, onBack }: { terminal: Terminal; onBack(): void }) {
   const container = useRef<HTMLDivElement>(null);
+  const [terminalError, setTerminalError] = useState("");
   useEffect(() => {
     if (!container.current) return;
     const view = new Xterm({ cursorBlink: true, convertEol: true });
     const fit = new FitAddon();
     view.loadAddon(fit);
     view.open(container.current);
-    const binding = bindXterm(view, terminal, (error) => console.error("[extensions] terminal view", error));
+    let failed = false;
+    const binding = bindXterm(view, terminal, (error) => {
+      if (failed) return;
+      failed = true;
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("[extensions] terminal view", error);
+      setTerminalError(message);
+      terminal.dispose();
+    });
     const observer = new ResizeObserver(() => fit.fit());
     observer.observe(container.current);
     fit.fit();
@@ -26,6 +35,7 @@ export default function ExtensionTerminalView({ terminal, onBack }: { terminal: 
       <span>Extension terminal</span>
       <button className="terminal-control-btn" type="button" onClick={onBack}>Back to terminal</button>
     </div>
+    {terminalError && <div role="alert">Extension terminal stopped: {terminalError}</div>}
     <div className="terminal-xterm" ref={container} style={{ flex: 1, minHeight: 0 }} />
   </div>;
 }
