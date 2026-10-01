@@ -10,6 +10,20 @@ describe("toFileUri", () => {
     expect(toFileUri("/projects/iris/a file.ts")).toBe("file:///projects/iris/a%20file.ts");
   });
 
+  it("encodes URI delimiters in file names without changing the file path", () => {
+    for (const [path, expectedUri] of [
+      ["/projects/iris/a#b.ts", "file:///projects/iris/a%23b.ts"],
+      ["/projects/iris/a?b.ts", "file:///projects/iris/a%3Fb.ts"],
+      ["/projects/iris/a#b?c%20.ts", "file:///projects/iris/a%23b%3Fc%2520.ts"],
+    ]) {
+      const uri = toFileUri(path);
+      expect(uri).toBe(expectedUri);
+      expect(new URL(uri).hash).toBe("");
+      expect(new URL(uri).search).toBe("");
+      expect(workspaceFilePath(uri, "/projects/iris")).toBe(path);
+    }
+  });
+
   it("normalizes Windows-style backslashes and adds a leading slash for drive letters", () => {
     expect(toFileUri("C:\\Users\\me\\file.ts")).toBe("file:///C:/Users/me/file.ts");
   });
