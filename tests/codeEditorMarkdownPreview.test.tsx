@@ -197,7 +197,7 @@ describe("CodeEditor markdown preview", () => {
 
       const monacoNode = container.querySelector('[data-testid="monaco-editor"]');
       expect(monacoNode).not.toBeNull();
-      expect(monacoNode?.getAttribute("data-path")).toBe(testCase.path);
+      expect(monacoNode?.getAttribute("data-path")).toBe(`file:///${testCase.path}`);
       expect(monacoNode?.getAttribute("data-language")).toBe(
         testCase.expectedMonacoLanguage,
       );
