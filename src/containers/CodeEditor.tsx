@@ -23,6 +23,7 @@ import {
   getStoredDiffShowMovedBlocks,
 } from "../library/diff";
 import { getSharedMonacoDiffEditorOptions } from "../library/diff";
+import { toFileUri } from "../library/monacoFileUri";
 import { useTheme } from "../contexts/ThemeContext";
 import RateLimitMessage from "./RateLimitMessage";
 import Alert from "../components/Alert";
@@ -1161,7 +1162,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     const uri = typeof location.uri === "string" && location.uri.length > 0
       ? location.uri
       : typeof location.filePath === "string" && location.filePath.length > 0
-        ? encodeURI(`file://${location.filePath.startsWith("/") ? "" : "/"}${location.filePath.replace(/\\/g, "/")}`)
+        ? toFileUri(location.filePath)
         : "";
 
     if (!uri) {
