@@ -1,7 +1,9 @@
+use cap_std::ambient_authority;
+use cap_std::fs::{Dir, OpenOptions};
 use std::collections::HashMap;
-use std::fs;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::{command, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
@@ -11,11 +13,17 @@ pub struct ExtensionWorkspaceRoots(Mutex<HashMap<String, WorkspaceAuthorization>
 #[derive(Default)]
 struct WorkspaceAuthorization {
     generation: u64,
-    root: Option<PathBuf>,
+    root: Option<Arc<AuthorizedWorkspace>>,
+}
+
+struct AuthorizedWorkspace {
+    // Keep the renderer's spelling for lexical prefix checks; use only `dir` for I/O.
+    path: PathBuf,
+    dir: Dir,
 }
 
 impl ExtensionWorkspaceRoots {
-    fn root_for(&self, label: &str) -> Result<PathBuf, String> {
+    fn root_for(&self, label: &str) -> Result<Arc<AuthorizedWorkspace>, String> {
         self.0
             .lock()
             .map_err(|_| "Extension workspace state is unavailable".to_string())?
@@ -30,12 +38,15 @@ impl ExtensionWorkspaceRoots {
         &self,
         label: &str,
         generation: u64,
+        requested: &Path,
         expected: &Path,
         selected: PathBuf,
     ) -> Result<(), String> {
         if selected != expected {
             return Err("Selected folder does not match the active workspace".to_string());
         }
+        let dir = Dir::open_ambient_dir(&selected, ambient_authority())
+            .map_err(|error| format!("Failed to open selected workspace: {}", error))?;
         let mut entries = self
             .0
             .lock()
@@ -44,7 +55,10 @@ impl ExtensionWorkspaceRoots {
         if entry.generation != generation {
             return Err("Workspace changed during authorization".to_string());
         }
-        entry.root = Some(selected);
+        entry.root = Some(Arc::new(AuthorizedWorkspace {
+            path: requested.to_path_buf(),
+            dir,
+        }));
         Ok(())
     }
 
@@ -78,7 +92,11 @@ pub async fn authorize_extension_workspace(
             .lock()
             .map_err(|_| "Extension workspace state is unavailable".to_string())?;
         let entry = entries.get(window.label());
-        if entry.and_then(|entry| entry.root.as_ref()) == Some(&expected) {
+        if entry
+            .and_then(|entry| entry.root.as_ref())
+            .map(|root| root.path.as_path())
+            == Some(Path::new(&expected_root))
+        {
             return Ok(());
         }
         entry.map_or(0, |entry| entry.generation)
@@ -102,7 +120,13 @@ pub async fn authorize_extension_workspace(
         .map_err(|error| format!("Invalid workspace selection: {}", error))?
         .canonicalize()
         .map_err(|error| format!("Failed to resolve selected workspace: {}", error))?;
-    state.authorize_selected(window.label(), generation, &expected, selected)
+    state.authorize_selected(
+        window.label(),
+        generation,
+        Path::new(&expected_root),
+        &expected,
+        selected,
+    )
 }
 
 #[command]
@@ -113,7 +137,7 @@ pub fn clear_extension_workspace(
     state.clear(window.label())
 }
 
-fn resolve_workspace_path(root: &Path, target: &Path) -> Result<PathBuf, String> {
+fn workspace_relative_path<'a>(root: &Path, target: &'a Path) -> Result<&'a Path, String> {
     if !root.is_absolute() || !target.is_absolute() {
         return Err("Workspace paths must be absolute".to_string());
     }
@@ -124,43 +148,38 @@ fn resolve_workspace_path(root: &Path, target: &Path) -> Result<PathBuf, String>
         return Err("Workspace paths must not contain parent traversal".to_string());
     }
 
-    let canonical_root = root
-        .canonicalize()
-        .map_err(|error| format!("Failed to resolve workspace root: {}", error))?;
-    if !canonical_root.is_dir() {
-        return Err("Workspace root is not a directory".to_string());
-    }
+    target
+        .strip_prefix(root)
+        .map_err(|_| "File is outside the workspace".to_string())
+}
 
-    let mut missing = Vec::new();
-    let mut ancestor = target;
-    loop {
-        match fs::symlink_metadata(ancestor) {
-            Ok(_) => {
-                let mut resolved = ancestor
-                    .canonicalize()
-                    .map_err(|error| format!("Failed to resolve workspace path: {}", error))?;
-                for component in missing.iter().rev() {
-                    resolved.push(component);
-                }
-                if !resolved.starts_with(&canonical_root) {
-                    return Err("File is outside the workspace".to_string());
-                }
-                return Ok(resolved);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let name = ancestor
-                    .file_name()
-                    .ok_or_else(|| "Workspace path has no existing parent".to_string())?;
-                missing.push(name.to_os_string());
-                ancestor = ancestor
-                    .parent()
-                    .ok_or_else(|| "Workspace path has no existing parent".to_string())?;
-            }
-            Err(error) => {
-                return Err(format!("Failed to inspect workspace path: {}", error));
-            }
-        }
-    }
+fn read_workspace_file(root: &AuthorizedWorkspace, target: &Path) -> Result<Vec<u8>, String> {
+    let relative = workspace_relative_path(&root.path, target)?;
+    let mut file = root
+        .dir
+        .open(relative)
+        .map_err(|error| format!("Failed to open workspace file: {}", error))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)
+        .map_err(|error| format!("Failed to read workspace file: {}", error))?;
+    Ok(bytes)
+}
+
+fn write_workspace_file(
+    root: &AuthorizedWorkspace,
+    target: &Path,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let relative = workspace_relative_path(&root.path, target)?;
+    let mut file = root
+        .dir
+        .open_with(
+            relative,
+            OpenOptions::new().write(true).create(true).truncate(true),
+        )
+        .map_err(|error| format!("Failed to open workspace file for writing: {}", error))?;
+    file.write_all(bytes)
+        .map_err(|error| format!("Failed to write workspace file: {}", error))
 }
 
 #[command]
@@ -170,8 +189,7 @@ pub async fn read_extension_workspace_file(
     path: String,
 ) -> Result<Vec<u8>, String> {
     let root = state.root_for(window.label())?;
-    let authorized = resolve_workspace_path(&root, Path::new(&path))?;
-    fs::read(authorized).map_err(|error| format!("Failed to read workspace file: {}", error))
+    read_workspace_file(&root, Path::new(&path))
 }
 
 #[command]
@@ -182,23 +200,18 @@ pub async fn write_extension_workspace_file(
     bytes: Vec<u8>,
 ) -> Result<(), String> {
     let root = state.root_for(window.label())?;
-    let authorized = resolve_workspace_path(&root, Path::new(&path))?;
-    fs::write(authorized, bytes)
-        .map_err(|error| format!("Failed to write workspace file: {}", error))
+    write_workspace_file(&root, Path::new(&path), &bytes)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_workspace_path, ExtensionWorkspaceRoots};
+    use super::{
+        read_workspace_file, workspace_relative_path, write_workspace_file, ExtensionWorkspaceRoots,
+    };
     use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn test_root() -> std::path::PathBuf {
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system clock before UNIX_EPOCH")
-            .as_nanos();
-        std::env::temp_dir().join(format!("iris-extension-workspace-{}", unique))
+        std::env::temp_dir().join(format!("iris-extension-workspace-{}", uuid::Uuid::new_v4()))
     }
 
     #[test]
@@ -212,25 +225,32 @@ mod tests {
         assert!(state.root_for("first").is_err());
 
         assert!(state
-            .authorize_selected("first", 0, &workspace, outside.clone())
+            .authorize_selected("first", 0, &workspace, &workspace, outside.clone())
             .is_err());
         assert!(state.root_for("first").is_err());
         state
-            .authorize_selected("first", 0, &workspace, workspace.clone())
+            .authorize_selected("first", 0, &workspace, &workspace, workspace.clone())
             .unwrap();
         assert!(state.root_for("second").is_err());
         assert!(
-            resolve_workspace_path(&state.root_for("first").unwrap(), &outside.join("secret"))
+            read_workspace_file(&state.root_for("first").unwrap(), &outside.join("secret"))
                 .is_err()
         );
-        assert!(
-            resolve_workspace_path(&state.root_for("first").unwrap(), &workspace.join("file"))
-                .is_ok()
+        write_workspace_file(
+            &state.root_for("first").unwrap(),
+            &workspace.join("file"),
+            b"hello",
+        )
+        .unwrap();
+        assert_eq!(
+            read_workspace_file(&state.root_for("first").unwrap(), &workspace.join("file"))
+                .unwrap(),
+            b"hello"
         );
         state.clear("first").unwrap();
         assert!(state.root_for("first").is_err());
         assert!(state
-            .authorize_selected("first", 0, &workspace, workspace.clone())
+            .authorize_selected("first", 0, &workspace, &workspace, workspace.clone())
             .is_err());
         assert!(state.root_for("first").is_err());
 
@@ -252,10 +272,79 @@ mod tests {
             .expect("create file symlink");
         symlink(&outside, workspace.join("linked-dir")).expect("create directory symlink");
 
-        assert!(resolve_workspace_path(&workspace, &workspace.join("linked.txt")).is_err());
-        assert!(resolve_workspace_path(&workspace, &workspace.join("linked-dir/new.txt")).is_err());
+        let state = ExtensionWorkspaceRoots::default();
+        state
+            .authorize_selected("first", 0, &workspace, &workspace, workspace.clone())
+            .unwrap();
+        let authorized = state.root_for("first").unwrap();
+        assert!(read_workspace_file(&authorized, &workspace.join("linked.txt")).is_err());
+        assert!(
+            write_workspace_file(&authorized, &workspace.join("linked.txt"), b"changed").is_err()
+        );
+        assert!(write_workspace_file(
+            &authorized,
+            &workspace.join("linked-dir/new.txt"),
+            b"changed"
+        )
+        .is_err());
+        assert_eq!(fs::read(outside.join("secret.txt")).unwrap(), b"secret");
+        assert!(!outside.join("new.txt").exists());
 
         fs::remove_dir_all(root).expect("remove test files");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_an_ancestor_with_an_external_symlink_cannot_redirect_access() {
+        use std::os::unix::fs::symlink;
+
+        let root = test_root();
+        let workspace = root.join("workspace");
+        let outside = root.join("outside");
+        fs::create_dir_all(workspace.join("src")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("file"), b"outside").unwrap();
+        let state = ExtensionWorkspaceRoots::default();
+        state
+            .authorize_selected("first", 0, &workspace, &workspace, workspace.clone())
+            .unwrap();
+        let authorized = state.root_for("first").unwrap();
+
+        fs::rename(workspace.join("src"), workspace.join("old-src")).unwrap();
+        symlink(&outside, workspace.join("src")).unwrap();
+        assert!(read_workspace_file(&authorized, &workspace.join("src/file")).is_err());
+        assert!(
+            write_workspace_file(&authorized, &workspace.join("src/file"), b"changed").is_err()
+        );
+        assert_eq!(fs::read(outside.join("file")).unwrap(), b"outside");
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn follows_symlinks_that_stay_inside_workspace() {
+        use std::os::unix::fs::symlink;
+
+        let root = test_root();
+        let workspace = root.join("workspace");
+        fs::create_dir_all(workspace.join("src")).unwrap();
+        fs::write(workspace.join("src/file"), b"inside").unwrap();
+        symlink("src", workspace.join("alias")).unwrap();
+        let state = ExtensionWorkspaceRoots::default();
+        state
+            .authorize_selected("first", 0, &workspace, &workspace, workspace.clone())
+            .unwrap();
+        let authorized = state.root_for("first").unwrap();
+
+        assert_eq!(
+            read_workspace_file(&authorized, &workspace.join("alias/file")).unwrap(),
+            b"inside"
+        );
+        write_workspace_file(&authorized, &workspace.join("alias/file"), b"updated").unwrap();
+        assert_eq!(fs::read(workspace.join("src/file")).unwrap(), b"updated");
+
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -264,8 +353,16 @@ mod tests {
         let workspace = root.join("workspace");
         fs::create_dir_all(workspace.join("src")).expect("create workspace directories");
 
-        let resolved = resolve_workspace_path(&workspace, &workspace.join("src/new.txt")).unwrap();
-        assert!(resolved.starts_with(workspace.canonicalize().unwrap()));
+        let state = ExtensionWorkspaceRoots::default();
+        state
+            .authorize_selected("first", 0, &workspace, &workspace, workspace.clone())
+            .unwrap();
+        let authorized = state.root_for("first").unwrap();
+        write_workspace_file(&authorized, &workspace.join("src/new.txt"), b"new").unwrap();
+        assert_eq!(
+            read_workspace_file(&authorized, &workspace.join("src/new.txt")).unwrap(),
+            b"new"
+        );
 
         fs::remove_dir_all(root).expect("remove test files");
     }
@@ -276,8 +373,51 @@ mod tests {
         let workspace = root.join("workspace");
         fs::create_dir_all(&workspace).expect("create workspace");
 
-        assert!(resolve_workspace_path(&workspace, &workspace.join("src/../file.txt")).is_err());
+        let state = ExtensionWorkspaceRoots::default();
+        state
+            .authorize_selected("first", 0, &workspace, &workspace, workspace.clone())
+            .unwrap();
+        let authorized = state.root_for("first").unwrap();
+        assert!(read_workspace_file(&authorized, &workspace.join("src/../file.txt")).is_err());
+        assert!(
+            write_workspace_file(&authorized, &workspace.join("src/../file.txt"), b"no").is_err()
+        );
+        assert!(workspace_relative_path(&workspace, &root.join("other")).is_err());
+        assert!(workspace_relative_path(&workspace, std::path::Path::new("relative")).is_err());
 
         fs::remove_dir_all(root).expect("remove test files");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_workspace_path_does_not_redirect_open_file_access() {
+        use std::os::unix::fs::symlink;
+
+        let root = test_root();
+        let workspace = root.join("workspace");
+        let moved = root.join("original");
+        let outside = root.join("outside");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(workspace.join("file"), b"inside").unwrap();
+        fs::write(outside.join("file"), b"outside").unwrap();
+        let state = ExtensionWorkspaceRoots::default();
+        state
+            .authorize_selected("first", 0, &workspace, &workspace, workspace.clone())
+            .unwrap();
+        let authorized = state.root_for("first").unwrap();
+
+        fs::rename(&workspace, &moved).unwrap();
+        symlink(&outside, &workspace).unwrap();
+        assert_eq!(
+            read_workspace_file(&authorized, &workspace.join("file")).unwrap(),
+            b"inside"
+        );
+        write_workspace_file(&authorized, &workspace.join("file"), b"updated").unwrap();
+        assert_eq!(fs::read(outside.join("file")).unwrap(), b"outside");
+        assert_eq!(fs::read(moved.join("file")).unwrap(), b"updated");
+
+        fs::remove_file(&workspace).unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
 }
