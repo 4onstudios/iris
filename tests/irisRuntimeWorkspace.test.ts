@@ -111,16 +111,20 @@ describe("extension Monaco workspace ports", () => {
     const subscription = mockServices.workspace.onDidChangeFiles("iris.document-info")((batch) => changes.push(batch));
     eventBus.emit(Events.FILE_SAVE, { path: "/projects/iris/a.ts" });
     eventBus.emit(Events.WORKSPACE_FILES_CHANGED, { path: "/projects/iris/b.ts", tool: "writeFile" });
+    eventBus.emit(Events.WORKSPACE_FILES_CHANGED, { path: "/projects/iris/deleted.ts", tool: "deleteFile" });
+    eventBus.emit(Events.WORKSPACE_FILES_CHANGED, { path: "/projects/iris/mastra-deleted.ts", tool: "mastra_workspace_delete" });
     eventBus.emit(Events.WORKSPACE_FILES_CHANGED, { path: null, tool: "writeFile" });
     eventBus.emit(Events.FILE_SAVE, { path: "/projects/other/secret.ts" });
     expect(changes).toEqual([
       [{ uri: "file:///projects/iris/a.ts", type: "changed" }],
       [{ uri: "file:///projects/iris/b.ts", type: "changed" }],
+      [{ uri: "file:///projects/iris/deleted.ts", type: "deleted" }],
+      [{ uri: "file:///projects/iris/mastra-deleted.ts", type: "deleted" }],
       [{ uri: "file:///projects/iris", type: "changed" }],
     ]);
     subscription.dispose();
     await runtime.dispose();
     eventBus.emit(Events.FILE_SAVE, { path: "/projects/iris/after-close.ts" });
-    expect(changes).toHaveLength(3);
+    expect(changes).toHaveLength(5);
   });
 });

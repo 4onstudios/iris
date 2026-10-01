@@ -137,7 +137,7 @@ pub fn clear_extension_workspace(
     state.clear(window.label())
 }
 
-fn workspace_relative_path<'a>(root: &Path, target: &'a Path) -> Result<&'a Path, String> {
+fn workspace_relative_path(root: &Path, target: &Path) -> Result<PathBuf, String> {
     if !root.is_absolute() || !target.is_absolute() {
         return Err("Workspace paths must be absolute".to_string());
     }
@@ -148,9 +148,36 @@ fn workspace_relative_path<'a>(root: &Path, target: &'a Path) -> Result<&'a Path
         return Err("Workspace paths must not contain parent traversal".to_string());
     }
 
-    target
-        .strip_prefix(root)
-        .map_err(|_| "File is outside the workspace".to_string())
+    #[cfg(windows)]
+    {
+        let root_components: Vec<_> = root.components().collect();
+        let target_components: Vec<_> = target.components().collect();
+        if target_components.len() < root_components.len()
+            || !root_components.iter().zip(&target_components).all(|(root, target)| {
+                root.as_os_str()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&target.as_os_str().to_string_lossy())
+            })
+        {
+            return Err("File is outside the workspace".to_string());
+        }
+
+        let mut relative = PathBuf::new();
+        for component in target_components.iter().skip(root_components.len()) {
+            match component {
+                Component::Normal(name) => relative.push(name),
+                _ => return Err("Workspace paths must not contain root components".to_string()),
+            }
+        }
+        Ok(relative)
+    }
+    #[cfg(not(windows))]
+    {
+        target
+            .strip_prefix(root)
+            .map(Path::to_path_buf)
+            .map_err(|_| "File is outside the workspace".to_string())
+    }
 }
 
 fn read_workspace_file(root: &AuthorizedWorkspace, target: &Path) -> Result<Vec<u8>, String> {
@@ -209,6 +236,8 @@ mod tests {
         read_workspace_file, workspace_relative_path, write_workspace_file, ExtensionWorkspaceRoots,
     };
     use std::fs;
+    #[cfg(windows)]
+    use std::path::Path;
 
     fn test_root() -> std::path::PathBuf {
         std::env::temp_dir().join(format!("iris-extension-workspace-{}", uuid::Uuid::new_v4()))
@@ -386,6 +415,18 @@ mod tests {
         assert!(workspace_relative_path(&workspace, std::path::Path::new("relative")).is_err());
 
         fs::remove_dir_all(root).expect("remove test files");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn accepts_case_variations_in_windows_workspace_paths() {
+        let root = Path::new(r"C:\Users\Example\Project");
+        let target = Path::new(r"c:\users\example\project\src\file.ts");
+        assert_eq!(
+            workspace_relative_path(root, target).unwrap(),
+            Path::new(r"src\file.ts")
+        );
+        assert!(workspace_relative_path(root, Path::new(r"D:\other\file.ts")).is_err());
     }
 
     #[cfg(unix)]

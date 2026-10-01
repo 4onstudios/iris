@@ -66,7 +66,11 @@ export class IrisExtensionRuntime {
       } catch {
         return;
       }
-      this.changed.fire([{ uri, type: "changed" }]);
+      const type = "tool" in data &&
+        (data.tool === "deleteFile" || data.tool === "mastra_workspace_delete")
+        ? "deleted"
+        : "changed";
+      this.changed.fire([{ uri, type }]);
     };
     this.unsubscribeFileEvents = [
       eventBus.subscribe(Events.FILE_SAVE, (data) => forwardFileChange(data, false)),
