@@ -12,8 +12,11 @@ export function workspaceFilePath(uri: string, root: string): string {
     : pathname.replace(/^\/([A-Za-z]:\/)/, "$1");
   const isUncPath = /^[/\\]{2}[^/\\]+[/\\]/;
   const uncRoot = isUncPath.test(root);
+  const isDrivePath = /^[A-Za-z]:[/\\]/;
+  const windowsRoot = uncRoot || isDrivePath.test(root);
   if (uncRoot !== isUncPath.test(path) ||
-      !isPathWithinRoot(uncRoot ? path.toLowerCase() : path, uncRoot ? root.toLowerCase() : root)) {
+      isDrivePath.test(root) !== isDrivePath.test(path) ||
+      !isPathWithinRoot(windowsRoot ? path.toLowerCase() : path, windowsRoot ? root.toLowerCase() : root)) {
     throw new Error("File is outside the workspace");
   }
   return path;

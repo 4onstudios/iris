@@ -100,7 +100,7 @@ import {
 } from "../library/workspaceSummary";
 import { getWorkspaceRoot, getWorkspaceTree } from "../library/workspaceIdentity";
 import { getIrisExtensionRuntime, mountIrisExtensionRuntime, onIrisExtensionRuntime } from "../extensions/irisRuntime";
-import { toFileUri } from "../library/monacoFileUri";
+import { hasWritableFileTab } from "../library/monacoFileUri";
 import ExtensionTerminalView from "../extensions/ExtensionTerminalView";
 import type { Terminal as ExtensionTerminal } from "@4onstudios/iris-extensions";
 import type { Monaco } from "@monaco-editor/react";
@@ -4691,8 +4691,10 @@ const App = (props: any) => {
     if (model.isDisposed() || model.uri.scheme !== "file" || isRateLimitedRef.current) {
       return false;
     }
-    const tab = openTabsRef.current.find((item) => toFileUri(item.path) === model.uri.toString());
-    return Boolean(tab && !tab.readOnly && !tab.isDiff);
+    return hasWritableFileTab(model.uri.toString(), [
+      ...openTabsRef.current,
+      ...rightPaneTabsRef.current,
+    ]);
   }, []);
 
   const mountExtensionRuntime = useCallback(

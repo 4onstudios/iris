@@ -22,9 +22,14 @@ export class IrisTerminalPort implements TerminalsPort {
     if (!root) throw new Error("Open a desktop workspace first");
     const workingDir = options.cwd ? workspaceFilePath(options.cwd, root) : root;
     if (signal.aborted) throw signal.reason;
-    const id = await invoke<string>("create_terminal", { workingDir });
+    const id = await invoke<string>("create_terminal", { workingDir, startPaused: true });
     const data = new Emitter<string>();
     const exit = new Emitter<{ code: number | null }>();
+    const pendingOutput: string[] = [];
+    let pendingLength = 0;
+    let dataSubscribers = 0;
+    let resumed = false;
+    let exitCode: number | null | undefined;
     let unlistenOutput: (() => void) | undefined;
     let unlistenExit: (() => void) | undefined;
     let disposed = false;
@@ -32,6 +37,7 @@ export class IrisTerminalPort implements TerminalsPort {
     const finish = (code: number | null, closeBackend: boolean) => {
       if (disposed) return;
       disposed = true;
+      exitCode = code;
       unlistenOutput?.();
       unlistenExit?.();
       this.terminals.delete(terminal);
@@ -46,10 +52,52 @@ export class IrisTerminalPort implements TerminalsPort {
         void invoke("close_terminal", { terminalId: id }).catch((error) => console.error("[extensions] closing terminal", error));
       }
     };
+    const resume = () => {
+      if (resumed || disposed) return;
+      resumed = true;
+      void invoke("resume_terminal_output", { terminalId: id }).catch((error) => {
+        console.error("[extensions] resuming terminal", error);
+        terminal.dispose();
+      });
+    };
     terminal = {
       id,
-      onData: data.event,
-      onExit: exit.event,
+      onData: (listener) => {
+        if (disposed) {
+          for (const chunk of pendingOutput) listener(chunk);
+          pendingOutput.length = 0;
+          return { dispose: () => {} };
+        }
+        const subscription = data.event(listener);
+        dataSubscribers += 1;
+        try {
+          for (const chunk of pendingOutput) listener(chunk);
+        } catch (error) {
+          subscription.dispose();
+          dataSubscribers -= 1;
+          terminal.dispose();
+          throw error;
+        }
+        pendingOutput.length = 0;
+        pendingLength = 0;
+        resume();
+        let subscribed = true;
+        return { dispose: () => {
+          if (!subscribed) return;
+          subscribed = false;
+          subscription.dispose();
+          dataSubscribers -= 1;
+        } };
+      },
+      onExit: (listener) => {
+        if (exitCode !== undefined) {
+          listener({ code: exitCode });
+          return { dispose: () => {} };
+        }
+        const subscription = exit.event(listener);
+        resume();
+        return subscription;
+      },
       sendText: async (value, addNewLine = false) => {
         if (disposed) throw new Error("Terminal is closed");
         await invoke("write_to_terminal", { terminalId: id, data: value + (addNewLine ? "\n" : "") });
@@ -67,7 +115,19 @@ export class IrisTerminalPort implements TerminalsPort {
     };
     this.terminals.add(terminal);
     try {
-      unlistenOutput = await listen<string>(`terminal-output-${id}`, (event) => data.fire(event.payload));
+      unlistenOutput = await listen<string>(`terminal-output-${id}`, (event) => {
+        if (dataSubscribers > 0) {
+          data.fire(event.payload);
+        } else {
+          pendingLength += event.payload.length;
+          if (pendingLength > 1_048_576) {
+            console.error("[extensions] terminal output exceeds the startup buffer");
+            terminal.dispose();
+          } else {
+            pendingOutput.push(event.payload);
+          }
+        }
+      });
       unlistenExit = await listen<{ code: number | null }>(`terminal-exit-${id}`, (event) => {
         finish(event.payload.code, true);
       });

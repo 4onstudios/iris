@@ -13,6 +13,7 @@ import { tauriImport } from "../library/tauriImport";
 import { manifest as exampleManifest } from "./sampleExtension";
 import { IrisTerminalPort } from "./terminalPort";
 import { workspaceFilePath } from "./workspaceUri";
+import { toFileUri } from "../library/monacoFileUri";
 
 export type OpenFile = (path: string) => Promise<void>;
 export type CanEditInactiveModel = (model: M.editor.ITextModel) => boolean;
@@ -27,7 +28,6 @@ function requireDesktop(): void {
   if (!isTauri()) throw new Error("Workspace file access requires the desktop app");
 }
 
-const changed = new Emitter<readonly FileChange[]>();
 const runtimeListeners = new Set<() => void>();
 let runtime: IrisExtensionRuntime | undefined;
 export function getIrisExtensionRuntime(): IrisExtensionRuntime | undefined {
@@ -41,6 +41,8 @@ export function onIrisExtensionRuntime(listener: () => void): () => void {
 export class IrisExtensionRuntime {
   readonly host: ExtensionHost;
   readonly terminalPort = new IrisTerminalPort();
+  private readonly changed = new Emitter<readonly FileChange[]>();
+  private readonly unsubscribeFileEvents: Array<() => void>;
   private readonly monacoPorts: ReturnType<typeof createMonacoPorts>;
   private readonly editors = new Set<M.editor.IStandaloneCodeEditor>();
   private focused?: M.editor.IStandaloneCodeEditor;
@@ -50,6 +52,26 @@ export class IrisExtensionRuntime {
   constructor(monaco: Monaco, openFile: OpenFile, canEditInactiveModel: CanEditInactiveModel) {
     this.openFile = openFile;
     this.canEditInactiveModel = canEditInactiveModel;
+    const forwardFileChange = (data: unknown, allowUnknownPath: boolean) => {
+      if (!data || typeof data !== "object" || !("path" in data)) return;
+      const root = getWorkspaceRoot({ allowVirtualRoot: false });
+      if (!root) return;
+      const path = typeof data.path === "string"
+        ? data.path
+        : allowUnknownPath && data.path === null ? root : undefined;
+      if (!path) return;
+      const uri = toFileUri(path);
+      try {
+        workspaceFilePath(uri, root);
+      } catch {
+        return;
+      }
+      this.changed.fire([{ uri, type: "changed" }]);
+    };
+    this.unsubscribeFileEvents = [
+      eventBus.subscribe(Events.FILE_SAVE, (data) => forwardFileChange(data, false)),
+      eventBus.subscribe(Events.WORKSPACE_FILES_CHANGED, (data) => forwardFileChange(data, true)),
+    ];
     const report = (error: unknown) => console.error("[extensions]", error);
     const active = () => {
       if (this.focused && this.editors.has(this.focused) && !this.focused.getModel()?.isDisposed()) {
@@ -59,7 +81,7 @@ export class IrisExtensionRuntime {
     };
     const findModel = (uri: string) => {
       const wanted = monaco.Uri.parse(uri);
-      return monaco.editor.getModels().find((model) =>
+      return monaco.editor.getModels().find((model: M.editor.ITextModel) =>
         model.uri.toString() === wanted.toString(),
       );
     };
@@ -95,7 +117,7 @@ export class IrisExtensionRuntime {
             subscription.dispose();
             reject(signal.reason ?? new Error("Cancelled"));
           };
-          const subscription = monaco.editor.onDidCreateModel((model) => {
+          const subscription = monaco.editor.onDidCreateModel((model: M.editor.ITextModel) => {
             if (model.uri.toString() === monaco.Uri.parse(uri).toString()) finish(model);
           });
           signal.addEventListener("abort", abort, { once: true });
@@ -141,7 +163,7 @@ export class IrisExtensionRuntime {
             path,
             bytes: Array.from(bytes),
           });
-          changed.fire([{ uri, type: "changed" }]);
+          this.changed.fire([{ uri, type: "changed" }]);
         },
         findFiles: async (_caller, pattern, signal) => {
           requireDesktop();
@@ -170,7 +192,7 @@ export class IrisExtensionRuntime {
           await visit(root);
           return found;
         },
-        onDidChangeFiles: () => changed.event,
+        onDidChangeFiles: () => this.changed.event,
       },
       storage: {
         get: async (id, scope, key) => {
@@ -230,6 +252,8 @@ export class IrisExtensionRuntime {
 
   async dispose(): Promise<void> {
     if (runtime === this) runtime = undefined;
+    this.unsubscribeFileEvents.forEach((unsubscribe) => unsubscribe());
+    this.changed.dispose();
     runtimeListeners.forEach((listener) => listener());
     this.terminalPort.disposeAll();
     await this.host.close();

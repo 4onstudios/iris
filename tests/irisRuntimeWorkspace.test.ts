@@ -30,6 +30,7 @@ jest.mock("../src/library/tauriImport", () => ({
 }));
 
 import { IrisExtensionRuntime } from "../src/extensions/irisRuntime";
+import { eventBus, Events } from "../src/library/eventBus";
 
 const model = (uri: string) => ({
   uri: { toString: () => uri, path: new URL(uri).pathname },
@@ -103,5 +104,23 @@ describe("extension Monaco workspace ports", () => {
     expect(result).toHaveLength(10_000);
     expect(result[0]).toBe("file:///projects/iris/file0.ts");
     expect(mockReadDir).toHaveBeenCalledTimes(1);
+  });
+
+  it("forwards workspace-scoped editor saves and tool mutations to extension subscribers", async () => {
+    const changes: Array<readonly { uri: string; type: string }[]> = [];
+    const subscription = mockServices.workspace.onDidChangeFiles("iris.document-info")((batch) => changes.push(batch));
+    eventBus.emit(Events.FILE_SAVE, { path: "/projects/iris/a.ts" });
+    eventBus.emit(Events.WORKSPACE_FILES_CHANGED, { path: "/projects/iris/b.ts", tool: "writeFile" });
+    eventBus.emit(Events.WORKSPACE_FILES_CHANGED, { path: null, tool: "writeFile" });
+    eventBus.emit(Events.FILE_SAVE, { path: "/projects/other/secret.ts" });
+    expect(changes).toEqual([
+      [{ uri: "file:///projects/iris/a.ts", type: "changed" }],
+      [{ uri: "file:///projects/iris/b.ts", type: "changed" }],
+      [{ uri: "file:///projects/iris", type: "changed" }],
+    ]);
+    subscription.dispose();
+    await runtime.dispose();
+    eventBus.emit(Events.FILE_SAVE, { path: "/projects/iris/after-close.ts" });
+    expect(changes).toHaveLength(3);
   });
 });

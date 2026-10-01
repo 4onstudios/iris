@@ -16,6 +16,12 @@ describe("extension workspace URI boundary", () => {
     expect(() => workspaceFilePath("file:///server/share/src/main.ts", "\\\\server\\share")).toThrow();
   });
 
+  it("accepts Monaco's lowercased drive URI under a Windows workspace", () => {
+    expect(workspaceFilePath("file:///c%3A/Users/me/a%3A%40.ts", "C:\\Users\\me"))
+      .toBe("c:/Users/me/a:@.ts");
+    expect(() => workspaceFilePath("file:///d%3A/Users/me/a.ts", "C:\\Users\\me")).toThrow();
+  });
+
   it("rejects sibling paths, traversal, and non-file resources", () => {
     expect(() => workspaceFilePath("file:///projects/iris-other/config", "/projects/iris")).toThrow();
     expect(() => workspaceFilePath("file:///projects/iris/../secret", "/projects/iris")).toThrow();

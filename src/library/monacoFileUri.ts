@@ -1,3 +1,6 @@
+import type { Uri } from "monaco-editor";
+import { URI } from "monaco-editor/base/common/uri.js";
+
 /**
  * Matches values that already carry a URI scheme (e.g. "untitled://", "diff-file://"). Requires
  * "://" rather than a bare ":" so Windows drive letters (e.g. "C:/Users/...") aren't mistaken
@@ -16,15 +19,12 @@ export const toFileUri = (path: string): string => {
   if (hasUriScheme(path)) {
     return path;
   }
-
-  const normalized = path.replace(/\\/g, "/");
-  if (normalized.startsWith("//")) {
-    return encodeURI(`file:${normalized}`).replace(/[?#]/g, (character) =>
-      encodeURIComponent(character),
-    );
-  }
-  const withLeadingSlash = normalized.startsWith("/") ? normalized : `/${normalized}`;
-  return encodeURI(`file://${withLeadingSlash}`).replace(/[?#]/g, (character) =>
-    encodeURIComponent(character),
-  );
+  return (URI as typeof Uri).file(path.replace(/\\/g, "/")).toString();
 };
+
+export const hasWritableFileTab = (
+  uri: string,
+  tabs: readonly { path: string; readOnly?: boolean; isDiff?: boolean }[],
+): boolean => tabs.some((tab) =>
+  !tab.readOnly && !tab.isDiff && toFileUri(tab.path) === uri,
+);
