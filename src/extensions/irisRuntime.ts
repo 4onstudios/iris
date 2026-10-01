@@ -114,9 +114,10 @@ export class IrisExtensionRuntime {
           const root = folder();
           const path = workspaceFilePath(uri, root);
           if (signal.aborted) throw signal.reason;
+          await invoke("authorize_extension_workspace", { expectedRoot: root });
+          if (signal.aborted) throw signal.reason;
           return new Uint8Array(
             await invoke<number[]>("read_extension_workspace_file", {
-              workspaceRoot: root,
               path,
             }),
           );
@@ -129,8 +130,9 @@ export class IrisExtensionRuntime {
             throw new Error("Close the file in the editor before writing it directly; use editor.applyEdits for open documents");
           }
           if (signal.aborted) throw signal.reason;
+          await invoke("authorize_extension_workspace", { expectedRoot: root });
+          if (signal.aborted) throw signal.reason;
           await invoke("write_extension_workspace_file", {
-            workspaceRoot: root,
             path,
             bytes: Array.from(bytes),
           });

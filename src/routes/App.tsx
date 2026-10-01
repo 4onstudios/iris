@@ -10,6 +10,7 @@ import React, {
   Suspense,
 } from "react";
 import { TransformComponent, TransformWrapper } from "react-zoom-pan-pinch";
+import { invoke } from "@tauri-apps/api/core";
 
 import withAuth from "../auth/withAuth";
 import Header, { LayoutArrangement } from "../containers/Header";
@@ -4698,7 +4699,13 @@ const App = (props: any) => {
       const nextPath = (event as CustomEvent<{ path?: string | null }>).detail?.path;
       pending = pending
         .then(async () => {
-          await getIrisExtensionRuntime()?.dispose();
+          try {
+            if (isTauri()) {
+              await invoke("clear_extension_workspace");
+            }
+          } finally {
+            await getIrisExtensionRuntime()?.dispose();
+          }
           if (changeGeneration !== generation || typeof nextPath !== "string") return;
           for (const [editor, monaco] of extensionEditorsRef.current) {
             mountIrisExtensionRuntime(monaco, editor, switchTab);

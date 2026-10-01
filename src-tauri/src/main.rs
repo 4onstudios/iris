@@ -523,6 +523,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_cli::init())
         .manage(Arc::new(TerminalManager::new()))
+        .manage(extension_workspace::ExtensionWorkspaceRoots::default())
         .on_menu_event(menu::handle_menu_event)
         .setup(move |app| {
             let menu = menu::build_app_menu(&app.handle())?;
@@ -679,6 +680,8 @@ fn main() {
             terminal::close_terminal,
             terminal::pause_terminal_output,
             terminal::resume_terminal_output,
+            extension_workspace::authorize_extension_workspace,
+            extension_workspace::clear_extension_workspace,
             extension_workspace::read_extension_workspace_file,
             extension_workspace::write_extension_workspace_file,
             git::get_git_status,
