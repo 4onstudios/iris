@@ -87,8 +87,11 @@ const ExtensionsPanel = () => {
     () =>
       bundled.filter(({ manifest, status, error }) =>
         matchesFilter(
+          // Bundled modules are always installed regardless of their SDK
+          // lifecycle status (e.g. "installed"/"active"/"failed"); keep the
+          // lifecycle status in the search text instead of the filter check.
           parsedQuery,
-          status,
+          "Installed",
           [manifest.name, manifest.id, status, error].join(" "),
         ),
       ),
