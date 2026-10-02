@@ -426,6 +426,12 @@ mod tests {
             workspace_relative_path(root, target).unwrap(),
             Path::new(r"src\file.ts")
         );
+        let unc_root = Path::new(r"\\Server\SHARE\Project");
+        let unc_target = Path::new(r"\\server\Share\project\src\file.ts");
+        assert_eq!(
+            workspace_relative_path(unc_root, unc_target).unwrap(),
+            Path::new(r"src\file.ts")
+        );
         assert!(workspace_relative_path(root, Path::new(r"D:\other\file.ts")).is_err());
     }
 

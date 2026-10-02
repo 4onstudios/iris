@@ -48,6 +48,7 @@ export class IrisExtensionRuntime {
   private focused?: M.editor.IStandaloneCodeEditor;
   private openFile: OpenFile;
   private canEditInactiveModel: CanEditInactiveModel;
+  private workspaceAuthorization?: { root: string; promise: Promise<void> };
 
   constructor(monaco: Monaco, openFile: OpenFile, canEditInactiveModel: CanEditInactiveModel) {
     this.openFile = openFile;
@@ -145,7 +146,7 @@ export class IrisExtensionRuntime {
           const root = folder();
           const path = workspaceFilePath(uri, root);
           if (signal.aborted) throw signal.reason;
-          await invoke("authorize_extension_workspace", { expectedRoot: root });
+          await this.authorizeWorkspace(root);
           if (signal.aborted) throw signal.reason;
           return new Uint8Array(
             await invoke<number[]>("read_extension_workspace_file", {
@@ -161,20 +162,23 @@ export class IrisExtensionRuntime {
             throw new Error("Close the file in the editor before writing it directly; use editor.applyEdits for open documents");
           }
           if (signal.aborted) throw signal.reason;
-          await invoke("authorize_extension_workspace", { expectedRoot: root });
+          await this.authorizeWorkspace(root);
           if (signal.aborted) throw signal.reason;
           await invoke("write_extension_workspace_file", {
             path,
             bytes: Array.from(bytes),
           });
-          this.changed.fire([{ uri, type: "changed" }]);
+          eventBus.emit(Events.WORKSPACE_FILES_CHANGED, { path, tool: "writeFile" });
         },
         findFiles: async (_caller, pattern, signal) => {
           requireDesktop();
-          if (!/^(?:[\w.\-/]+|\*|\*\*)+(?:\.[\w-]+)?$/.test(pattern) || pattern.includes("..")) {
+          if (!/^[\w.\/*-]+$/.test(pattern) || pattern.includes("..")) {
             throw new Error("Unsupported file glob");
           }
           const root = folder();
+          if (signal.aborted) throw signal.reason;
+          await this.authorizeWorkspace(root);
+          if (signal.aborted) throw signal.reason;
           const fs = await tauriImport("@tauri-apps/api/fs");
           const glob = pattern.replace(/\*\*\//g, "\u0001").replace(/\*\*/g, "\u0002").replace(/\*/g, "\u0003");
           const regex = new RegExp("^" + glob.replace(/[|\\{}()[\]^$+?.]/g, "\\$&")
@@ -244,6 +248,20 @@ export class IrisExtensionRuntime {
     this.canEditInactiveModel = canEditInactiveModel;
   }
 
+  private authorizeWorkspace(root: string): Promise<void> {
+    const pending = this.workspaceAuthorization;
+    if (pending) {
+      if (pending.root === root) return pending.promise;
+      return pending.promise.catch(() => undefined).then(() => this.authorizeWorkspace(root));
+    }
+
+    const promise = invoke<void>("authorize_extension_workspace", { expectedRoot: root }).finally(() => {
+      if (this.workspaceAuthorization?.promise === promise) this.workspaceAuthorization = undefined;
+    });
+    this.workspaceAuthorization = { root, promise };
+    return promise;
+  }
+
   attachEditor(editor: M.editor.IStandaloneCodeEditor): void {
     this.editors.add(editor);
     this.focused = editor;
@@ -272,12 +290,21 @@ export function mountIrisExtensionRuntime(
   openFile: OpenFile,
   canEditInactiveModel: CanEditInactiveModel,
 ): IrisExtensionRuntime {
+  const mounted = initializeIrisExtensionRuntime(monaco, openFile, canEditInactiveModel);
+  mounted.attachEditor(editor);
+  return mounted;
+}
+
+export function initializeIrisExtensionRuntime(
+  monaco: Monaco,
+  openFile: OpenFile,
+  canEditInactiveModel: CanEditInactiveModel,
+): IrisExtensionRuntime {
   if (!runtime) {
     runtime = new IrisExtensionRuntime(monaco, openFile, canEditInactiveModel);
     runtimeListeners.forEach((listener) => listener());
   }
   runtime.setOpenFile(openFile);
   runtime.setCanEditInactiveModel(canEditInactiveModel);
-  runtime.attachEditor(editor);
   return runtime;
 }

@@ -99,12 +99,18 @@ import {
   shouldShowEmptyWorkspaceState,
 } from "../library/workspaceSummary";
 import { getWorkspaceRoot, getWorkspaceTree } from "../library/workspaceIdentity";
-import { getIrisExtensionRuntime, mountIrisExtensionRuntime, onIrisExtensionRuntime } from "../extensions/irisRuntime";
+import {
+  getIrisExtensionRuntime,
+  initializeIrisExtensionRuntime,
+  mountIrisExtensionRuntime,
+  onIrisExtensionRuntime,
+} from "../extensions/irisRuntime";
 import { hasWritableFileTab } from "../library/monacoFileUri";
 import ExtensionTerminalView from "../extensions/ExtensionTerminalView";
 import type { Terminal as ExtensionTerminal } from "@4onstudios/iris-extensions";
 import type { Monaco } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
+import * as monaco from "monaco-editor";
 import { gitBlameProvider, type BlameInfo } from "../library/gitBlame";
 import {
   buildReleaseTagCandidates,
@@ -4707,6 +4713,11 @@ const App = (props: any) => {
   );
 
   useEffect(() => {
+    if (!getWorkspaceRoot({ allowVirtualRoot: false })) return;
+    initializeIrisExtensionRuntime(monaco, switchTab, canEditInactiveModel);
+  }, [contextWorkspaceRoot, switchTab, canEditInactiveModel]);
+
+  useEffect(() => {
     let generation = 0;
     let pending = Promise.resolve();
     const handleWorkspaceChanged = (event: Event) => {
@@ -4722,6 +4733,7 @@ const App = (props: any) => {
             await getIrisExtensionRuntime()?.dispose();
           }
           if (changeGeneration !== generation || typeof nextPath !== "string") return;
+          initializeIrisExtensionRuntime(monaco, switchTab, canEditInactiveModel);
           for (const [editor, monaco] of extensionEditorsRef.current) {
             mountIrisExtensionRuntime(monaco, editor, switchTab, canEditInactiveModel);
           }
