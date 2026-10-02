@@ -4703,6 +4703,10 @@ const App = (props: any) => {
     ]);
   }, []);
 
+  const extensionCallbacksRef = useRef({ extensionMonaco, switchTab, canEditInactiveModel });
+  extensionCallbacksRef.current = { extensionMonaco, switchTab, canEditInactiveModel };
+  const extensionWorkspaceChangingRef = useRef(false);
+
   const mountExtensionRuntime = useCallback(
     (editor: MonacoType.editor.IStandaloneCodeEditor, monaco: Monaco) => {
       extensionEditorsRef.current.set(editor, monaco);
@@ -4713,7 +4717,8 @@ const App = (props: any) => {
   );
 
   useEffect(() => {
-    if (!extensionMonaco || !getWorkspaceRoot({ allowVirtualRoot: false })) return;
+    if (extensionWorkspaceChangingRef.current || !extensionMonaco ||
+        !getWorkspaceRoot({ allowVirtualRoot: false })) return;
     initializeIrisExtensionRuntime(extensionMonaco, switchTab, canEditInactiveModel);
   }, [extensionMonaco, contextWorkspaceRoot, switchTab, canEditInactiveModel]);
 
@@ -4722,6 +4727,7 @@ const App = (props: any) => {
     let pending = Promise.resolve();
     const handleWorkspaceChanged = (event: Event) => {
       const changeGeneration = ++generation;
+      extensionWorkspaceChangingRef.current = true;
       const nextPath = (event as CustomEvent<{ path?: string | null }>).detail?.path;
       pending = pending
         .then(async () => {
@@ -4732,7 +4738,10 @@ const App = (props: any) => {
           } finally {
             await getIrisExtensionRuntime()?.dispose();
           }
-          if (changeGeneration !== generation || typeof nextPath !== "string") return;
+          if (changeGeneration !== generation) return;
+          extensionWorkspaceChangingRef.current = false;
+          if (typeof nextPath !== "string") return;
+          const { extensionMonaco, switchTab, canEditInactiveModel } = extensionCallbacksRef.current;
           if (extensionMonaco) {
             initializeIrisExtensionRuntime(extensionMonaco, switchTab, canEditInactiveModel);
           }
@@ -4740,7 +4749,12 @@ const App = (props: any) => {
             mountIrisExtensionRuntime(monaco, editor, switchTab, canEditInactiveModel);
           }
         })
-        .catch((error) => console.error("[extensions] workspace change cleanup", error));
+        .catch((error) => {
+          if (changeGeneration === generation) {
+            extensionWorkspaceChangingRef.current = false;
+          }
+          console.error("[extensions] workspace change cleanup", error);
+        });
     };
 
     window.addEventListener("workspaceChanged", handleWorkspaceChanged);
@@ -4748,7 +4762,7 @@ const App = (props: any) => {
       generation += 1;
       window.removeEventListener("workspaceChanged", handleWorkspaceChanged);
     };
-  }, [extensionMonaco, switchTab, canEditInactiveModel]);
+  }, []);
 
   // Listen for tab switch requests (e.g., from SearchPanel)
   useEffect(() => {

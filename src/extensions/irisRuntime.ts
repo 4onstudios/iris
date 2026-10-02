@@ -44,6 +44,7 @@ export class IrisExtensionRuntime {
   private readonly unsubscribeFileEvents: Array<() => void>;
   private readonly monacoPorts: ReturnType<typeof createMonacoPorts>;
   private readonly editors = new Set<M.editor.IStandaloneCodeEditor>();
+  private readonly editorSubscriptions = new Map<M.editor.IStandaloneCodeEditor, M.IDisposable[]>();
   private focused?: M.editor.IStandaloneCodeEditor;
   private openFile: OpenFile;
   private canEditInactiveModel: CanEditInactiveModel;
@@ -247,13 +248,17 @@ export class IrisExtensionRuntime {
   }
 
   attachEditor(editor: M.editor.IStandaloneCodeEditor): void {
+    if (this.editorSubscriptions.has(editor)) return;
     this.editors.add(editor);
     this.focused = editor;
-    editor.onDidFocusEditorText(() => { this.focused = editor; });
-    editor.onDidDispose(() => {
+    const focus = editor.onDidFocusEditorText(() => { this.focused = editor; });
+    const disposed = editor.onDidDispose(() => {
+      this.editorSubscriptions.get(editor)?.forEach((subscription) => subscription.dispose());
+      this.editorSubscriptions.delete(editor);
       this.editors.delete(editor);
       if (this.focused === editor) this.focused = undefined;
     });
+    this.editorSubscriptions.set(editor, [focus, disposed]);
   }
 
   async dispose(): Promise<void> {
@@ -262,9 +267,14 @@ export class IrisExtensionRuntime {
     this.changed.dispose();
     runtimeListeners.forEach((listener) => listener());
     this.terminalPort.disposeAll();
+    for (const subscriptions of this.editorSubscriptions.values()) {
+      subscriptions.forEach((subscription) => subscription.dispose());
+    }
+    this.editorSubscriptions.clear();
+    this.editors.clear();
+    this.focused = undefined;
     await this.host.close();
     this.monacoPorts.dispose();
-    this.editors.clear();
   }
 }
 

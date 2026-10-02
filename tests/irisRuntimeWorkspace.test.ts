@@ -96,6 +96,38 @@ describe("extension Monaco workspace ports", () => {
     expect(mockMonacoOptions.canEdit(inactive)).toBe(false);
   });
 
+  it("releases editor listeners when the runtime closes or the editor is disposed", async () => {
+    const focusDispose = jest.fn();
+    const editorDispose = jest.fn();
+    let onEditorDispose: (() => void) | undefined;
+    const editor = {
+      onDidFocusEditorText: jest.fn(() => ({ dispose: focusDispose })),
+      onDidDispose: jest.fn((listener: () => void) => {
+        onEditorDispose = listener;
+        return { dispose: editorDispose };
+      }),
+    } as unknown as M.editor.IStandaloneCodeEditor;
+
+    runtime.attachEditor(editor);
+    runtime.attachEditor(editor);
+    expect(editor.onDidFocusEditorText).toHaveBeenCalledTimes(1);
+    onEditorDispose?.();
+    expect(focusDispose).toHaveBeenCalledTimes(1);
+    expect(editorDispose).toHaveBeenCalledTimes(1);
+
+    const secondFocusDispose = jest.fn();
+    const secondEditorDispose = jest.fn();
+    const persistentEditor = {
+      onDidFocusEditorText: () => ({ dispose: secondFocusDispose }),
+      onDidDispose: () => ({ dispose: secondEditorDispose }),
+    } as unknown as M.editor.IStandaloneCodeEditor;
+    runtime.attachEditor(persistentEditor);
+    await runtime.dispose();
+    expect(secondFocusDispose).toHaveBeenCalledTimes(1);
+    expect(secondEditorDispose).toHaveBeenCalledTimes(1);
+    expect(focusDispose).toHaveBeenCalledTimes(1);
+  });
+
   it("enumerates through the authorized backend and converts relative paths to file URIs", async () => {
     const result = await mockServices.workspace.findFiles(
       "iris.document-info",
