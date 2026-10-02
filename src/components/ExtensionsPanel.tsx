@@ -7,11 +7,26 @@ import {
 } from "../library/fileSystemDB";
 import { agentHeaders, initDesktopConnection, resolveApiUrl } from "../library/agentApi";
 import { isTauri } from "../library/tauri";
+import { getIrisExtensionRuntime, onIrisExtensionRuntime } from "../extensions/irisRuntime";
 
 type ParsedFilter = {
   showInstalled: boolean;
   showNotInstalled: boolean;
   searchTerms: string[];
+};
+
+const matchesFilter = (parsed: ParsedFilter, status: string, searchText: string): boolean => {
+  const requiresStatusFilter = parsed.showInstalled || parsed.showNotInstalled;
+  const isInstalled = status === "Installed";
+  if (
+    requiresStatusFilter &&
+    !((parsed.showInstalled && isInstalled) || (parsed.showNotInstalled && !isInstalled))
+  ) {
+    return false;
+  }
+
+  const haystack = searchText.toLowerCase();
+  return parsed.searchTerms.every((term) => haystack.includes(term));
 };
 
 const parseFilterQuery = (query: string): ParsedFilter => {
@@ -42,11 +57,46 @@ const parseFilterQuery = (query: string): ParsedFilter => {
 };
 
 const ExtensionsPanel = () => {
+  const [, setModuleVersion] = useState(0);
+  const [moduleError, setModuleError] = useState("");
   const [query, setQuery] = useState("");
   const [statusOverrides, setStatusOverrides] = useState<
     Record<string, "Installed" | "Available">
   >({});
   const [checkingIds, setCheckingIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    let changeSubscription: { dispose(): void } | undefined;
+    const attach = () => {
+      changeSubscription?.dispose();
+      changeSubscription = getIrisExtensionRuntime()?.host.onDidChangeExtensions(() => {
+        setModuleVersion((value) => value + 1);
+      });
+      setModuleVersion((value) => value + 1);
+    };
+    attach();
+    const unsubscribe = onIrisExtensionRuntime(attach);
+    return () => { unsubscribe(); changeSubscription?.dispose(); };
+  }, []);
+
+  const moduleHost = getIrisExtensionRuntime()?.host;
+  const bundled = moduleHost?.listExtensions() ?? [];
+  const moduleCommands = moduleHost?.listCommands() ?? [];
+  const parsedQuery = useMemo(() => parseFilterQuery(query), [query]);
+  const filteredBundled = useMemo(
+    () =>
+      bundled.filter(({ manifest, status, error }) =>
+        matchesFilter(
+          // Bundled modules are always installed regardless of their SDK
+          // lifecycle status (e.g. "installed"/"active"/"failed"); keep the
+          // lifecycle status in the search text instead of the filter check.
+          parsedQuery,
+          "Installed",
+          [manifest.name, manifest.id, status, error].join(" "),
+        ),
+      ),
+    [bundled, parsedQuery],
+  );
 
   const checkExtensionInstalled = async (extensionId: string): Promise<boolean | null> => {
     if (!isTauri()) {
@@ -154,38 +204,20 @@ const ExtensionsPanel = () => {
   };
 
   const filteredExtensions = useMemo(() => {
-    const parsed = parseFilterQuery(query);
-    const requiresStatusFilter = parsed.showInstalled || parsed.showNotInstalled;
-
     return extensions.filter((extension) => {
-      if (requiresStatusFilter) {
-        const isInstalled = extension.status === "Installed";
-        const statusMatch =
-          (parsed.showInstalled && isInstalled) ||
-          (parsed.showNotInstalled && !isInstalled);
-        if (!statusMatch) {
-          return false;
-        }
-      }
-
-      if (parsed.searchTerms.length === 0) {
-        return true;
-      }
-
-      const haystack = [
-        extension.name,
-        extension.publisher,
-        extension.description,
-        extension.docsUrl,
+      return matchesFilter(
+        parsedQuery,
         extension.status,
-      ]
-        .join(" ")
-        .toLowerCase();
-
-      // Every term must match somewhere in the extension metadata.
-      return parsed.searchTerms.every((term) => haystack.includes(term));
+        [
+          extension.name,
+          extension.publisher,
+          extension.description,
+          extension.docsUrl,
+          extension.status,
+        ].join(" "),
+      );
     });
-  }, [extensions, query]);
+  }, [extensions, parsedQuery]);
 
   const appendToken = (token: "@installed" | "@not-installed") => {
     setQuery((previous) => {
@@ -226,6 +258,32 @@ const ExtensionsPanel = () => {
         >
           @not-installed
         </button>
+      </div>
+
+      <div className="extensions-list" role="list" aria-label="Bundled extension modules">
+        {filteredBundled.map(({ manifest, status, error }) => (
+          <div className="extension-item" role="listitem" key={manifest.id}>
+            <div className="extension-item-head">
+              <div className="extension-item-title">{manifest.name}</div>
+              <span className="extension-status extension-status-installed">{status}</span>
+            </div>
+            <div className="extension-item-description">{error || manifest.id}</div>
+            <div className="extension-item-actions">
+              {moduleCommands.filter((command) => command.id.startsWith(`${manifest.id}.`)).map((command) => (
+                <button key={command.id} type="button" className="extension-action-btn"
+                  onClick={() => {
+                    setModuleError("");
+                    void moduleHost?.executeCommand(command.id).catch((failure) => {
+                      setModuleError(failure instanceof Error ? failure.message : String(failure));
+                    });
+                  }}>
+                  {command.title}
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+        {moduleError && <div className="extensions-empty-state" role="alert">{moduleError}</div>}
       </div>
 
       <div className="extensions-list" role="list">
@@ -297,7 +355,7 @@ const ExtensionsPanel = () => {
           </div>
         ))}
 
-        {filteredExtensions.length === 0 ? (
+        {filteredExtensions.length === 0 && filteredBundled.length === 0 ? (
           <div className="extensions-empty-state" role="status">
             No extensions match this filter.
           </div>

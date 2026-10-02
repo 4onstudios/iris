@@ -23,6 +23,7 @@ import {
   getStoredDiffShowMovedBlocks,
 } from "../library/diff";
 import { getSharedMonacoDiffEditorOptions } from "../library/diff";
+import { toFileUri } from "../library/monacoFileUri";
 import { useTheme } from "../contexts/ThemeContext";
 import RateLimitMessage from "./RateLimitMessage";
 import Alert from "../components/Alert";
@@ -343,6 +344,7 @@ type CursorMovePayload = {
 type RevealDirection = "up" | "down";
 
 type CodeEditorProps = {
+  onEditorMount?: (editor: MonacoType.editor.IStandaloneCodeEditor, monaco: Monaco) => void;
   language: LanguageOption;
   code: string | string[];
   // eslint-disable-next-line no-unused-vars
@@ -768,7 +770,7 @@ const createInlineWidget = (
   return container;
 };
 
-const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, currentFile, onSaveFile, onCursorMove, isSidebarVisible, currentDiffData, onViewDiff, activeHunkId, onActiveDiffChange = () => {}, editorZoom, onDirtyStateChange, onLspStatusChange, onLspStatusMessageChange, onLspLanguageChange, onCursorPositionChange, onSelectionInfoChange, onTotalLinesChange, onOvertypeModeChange, onWordWrapChange, onRenderWhitespaceChange, onTabSizeChange, onInsertSpacesChange, onFormatOnSaveChange, onAutoSaveChange, onShowRulerChange, onShowLanguageDropdownChange, onShowTabSizeDropdownChange, onShowMarkdownPreviewChange, onShowSvgPreviewChange }: CodeEditorProps) => {
+const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, currentFile, onSaveFile, onCursorMove, isSidebarVisible, currentDiffData, onViewDiff, activeHunkId, onActiveDiffChange = () => {}, editorZoom, onDirtyStateChange, onLspStatusChange, onLspStatusMessageChange, onLspLanguageChange, onCursorPositionChange, onSelectionInfoChange, onTotalLinesChange, onOvertypeModeChange, onWordWrapChange, onRenderWhitespaceChange, onTabSizeChange, onInsertSpacesChange, onFormatOnSaveChange, onAutoSaveChange, onShowRulerChange, onShowLanguageDropdownChange, onShowTabSizeDropdownChange, onShowMarkdownPreviewChange, onShowSvgPreviewChange, onEditorMount }: CodeEditorProps) => {
 
   const { mode: appThemeMode } = useTheme();
   const monaco = useMonaco();
@@ -1160,7 +1162,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     const uri = typeof location.uri === "string" && location.uri.length > 0
       ? location.uri
       : typeof location.filePath === "string" && location.filePath.length > 0
-        ? encodeURI(`file://${location.filePath.startsWith("/") ? "" : "/"}${location.filePath.replace(/\\/g, "/")}`)
+        ? toFileUri(location.filePath)
         : "";
 
     if (!uri) {
@@ -2429,6 +2431,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const handleEditorMount = (editor: MonacoType.editor.IStandaloneCodeEditor, monacoNs: Monaco) => {
     editorRef.current = editor;
     monacoRef.current = monacoNs;
+    onEditorMount?.(editor, monacoNs);
     setEditorMountVersion((version) => version + 1);
 
     // Merge-conflict CodeLens ("Accept Current/Incoming/Both Changes") is

@@ -9,6 +9,7 @@ use std::sync::{
     Arc, Mutex,
 };
 use std::thread;
+use std::time::Duration;
 use tauri::{Emitter, Window};
 use uuid::Uuid;
 
@@ -75,6 +76,8 @@ pub struct TerminalSession {
     paused: Arc<AtomicBool>,
     /// Buffer for output received while paused
     output_buffer: Arc<Mutex<VecDeque<String>>>,
+    /// Exit notification retained until the frontend resumes a paused session
+    pending_exit: Arc<Mutex<Option<serde_json::Value>>>,
     /// The window to emit events to (for flushing buffered output)
     window: Window,
     /// The terminal ID (for event naming)
@@ -434,6 +437,7 @@ impl TerminalManager {
     /// * `window` - The Tauri window to emit terminal output events to
     /// * `working_dir` - Optional working directory for the shell. If `None`,
     ///   the shell starts in its default directory.
+    /// * `start_paused` - Buffer startup output and the exit event until listeners are ready.
     ///
     /// # Returns
     ///
@@ -456,6 +460,7 @@ impl TerminalManager {
         &self,
         window: Window,
         working_dir: Option<String>,
+        start_paused: bool,
     ) -> Result<String, String> {
         let pty_system = native_pty_system();
         let terminal_id = Uuid::new_v4().to_string();
@@ -597,6 +602,8 @@ impl TerminalManager {
             .slave
             .spawn_command(cmd)
             .map_err(|e| e.to_string())?;
+        let child: Arc<Mutex<Box<dyn portable_pty::Child + Send>>> = Arc::new(Mutex::new(child));
+        let child_for_reader = Arc::clone(&child);
 
         // Clone for thread
         let terminal_id_clone = terminal_id.clone();
@@ -615,10 +622,12 @@ impl TerminalManager {
         let stop_flag_clone = stop_flag.clone();
 
         // Create pause flag and output buffer for reconnection handling
-        let paused = Arc::new(AtomicBool::new(false));
+        let paused = Arc::new(AtomicBool::new(start_paused));
         let paused_clone = paused.clone();
         let output_buffer: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
         let output_buffer_clone = output_buffer.clone();
+        let pending_exit: Arc<Mutex<Option<serde_json::Value>>> = Arc::new(Mutex::new(None));
+        let pending_exit_clone = pending_exit.clone();
 
         // Spawn thread to read output.
         //
@@ -653,32 +662,42 @@ impl TerminalManager {
 
                         let output = String::from_utf8_lossy(&buffer[..n]).to_string();
 
-                        // Acquire ordering: Synchronizes with Release in pause_output/resume_output.
-                        // Ensures we see the buffer flush that happened before paused was set to false.
-                        // This prevents emitting buffered output twice or losing output.
-                        if paused_clone.load(Ordering::Acquire) {
-                            // Buffer the output during reconnection
-                            if let Ok(mut buf) = output_buffer_clone.lock() {
-                                // Prevent unbounded growth
-                                if buf.len() >= MAX_OUTPUT_BUFFER_SIZE {
-                                    buf.pop_front();
-                                    // Log overflow warning once to avoid spamming
-                                    if !overflow_logged {
-                                        println!(
-                                            "[terminal] {} output buffer overflow - oldest output dropped. \
-                                            Frontend may not have reconnected in time.",
-                                            terminal_id_clone
-                                        );
-                                        overflow_logged = true;
+                        // Hold the buffer lock across the paused check and emission so
+                        // resume cannot overtake a read or leave a chunk behind.
+                        match output_buffer_clone.lock() {
+                            Ok(mut buf) => {
+                                if paused_clone.load(Ordering::Acquire) {
+                                    // Buffer the output during reconnection
+                                    // Prevent unbounded growth
+                                    if buf.len() >= MAX_OUTPUT_BUFFER_SIZE {
+                                        buf.pop_front();
+                                        // Log overflow warning once to avoid spamming
+                                        if !overflow_logged {
+                                            println!(
+                                                "[terminal] {} output buffer overflow - oldest output dropped. \
+                                                Frontend may not have reconnected in time.",
+                                                terminal_id_clone
+                                            );
+                                            overflow_logged = true;
+                                        }
                                     }
+                                    buf.push_back(output);
+                                } else {
+                                    // Keep emission ordered with the buffered output flush.
+                                    overflow_logged = false;
+                                    let _ = window_clone.emit(
+                                        &format!("terminal-output-{}", terminal_id_clone),
+                                        output,
+                                    );
                                 }
-                                buf.push_back(output);
                             }
-                        } else {
-                            // Reset overflow flag when unpaused (frontend reconnected)
-                            overflow_logged = false;
-                            let _ = window_clone
-                                .emit(&format!("terminal-output-{}", terminal_id_clone), output);
+                            Err(error) => {
+                                println!(
+                                    "[terminal] {} output buffer lock poisoned: {}",
+                                    terminal_id_clone, error
+                                );
+                                break;
+                            }
                         }
                     }
                     Err(e) => {
@@ -690,17 +709,74 @@ impl TerminalManager {
                     }
                 }
             }
-            // thread exits, no log needed
+            if !stop_flag_clone.load(Ordering::SeqCst) {
+                loop {
+                    if stop_flag_clone.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let status = match child_for_reader.lock() {
+                        Ok(mut child) => match child.try_wait() {
+                            Ok(status) => status,
+                            Err(error) => {
+                                println!(
+                                    "[terminal] {} failed to get process exit status: {}",
+                                    terminal_id_clone, error
+                                );
+                                break;
+                            }
+                        },
+                        Err(error) => {
+                            println!(
+                                "[terminal] {} child process lock poisoned: {}",
+                                terminal_id_clone, error
+                            );
+                            break;
+                        }
+                    };
+                    if let Some(status) = status {
+                        let payload = serde_json::json!({ "code": status.exit_code() });
+                        match output_buffer_clone.lock() {
+                            Ok(_buffer) => {
+                                if paused_clone.load(Ordering::Acquire) {
+                                    match pending_exit_clone.lock() {
+                                        Ok(mut pending) => *pending = Some(payload),
+                                        Err(error) => println!(
+                                            "[terminal] {} pending exit lock poisoned: {}",
+                                            terminal_id_clone, error
+                                        ),
+                                    }
+                                } else if let Err(error) = window_clone
+                                    .emit(&format!("terminal-exit-{}", terminal_id_clone), payload)
+                                {
+                                    println!(
+                                        "[terminal] {} failed to emit process exit: {}",
+                                        terminal_id_clone, error
+                                    );
+                                }
+                            }
+                            Err(error) => {
+                                println!(
+                                    "[terminal] {} output buffer lock poisoned before exit: {}",
+                                    terminal_id_clone, error
+                                );
+                            }
+                        }
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+            }
         });
 
         // Store session
         let session = TerminalSession {
             pty_pair,
-            child: Arc::new(Mutex::new(child)),
+            child,
             writer: writer.clone(),
             stop_flag: stop_flag.clone(),
             paused,
             output_buffer,
+            pending_exit,
             window: window.clone(),
             terminal_id_for_flush: terminal_id.clone(),
             reader_thread: Arc::new(Mutex::new(Some(reader_thread_handle))),
@@ -887,6 +963,7 @@ impl TerminalManager {
     pub fn pause_output(&self, terminal_id: &str) -> Result<(), String> {
         let sessions = self.sessions.lock().map_err(|e| e.to_string())?;
         if let Some(session) = sessions.get(terminal_id) {
+            let _buffer = session.output_buffer.lock().map_err(|e| e.to_string())?;
             // Release ordering: Ensures any pending writes complete before reader
             // thread sees the paused flag. Pairs with Acquire in reader thread.
             session.paused.store(true, Ordering::Release);
@@ -930,6 +1007,17 @@ impl TerminalManager {
                     );
                 }
             }
+            let mut pending = session.pending_exit.lock().map_err(|e| e.to_string())?;
+            if let Some(payload) = pending.as_ref() {
+                session
+                    .window
+                    .emit(
+                        &format!("terminal-exit-{}", session.terminal_id_for_flush),
+                        payload.clone(),
+                    )
+                    .map_err(|e| format!("Failed to emit terminal exit: {}", e))?;
+                pending.take();
+            }
 
             // Resume normal emission BEFORE releasing buffer lock
             // This prevents race condition where reader thread could add to buffer
@@ -959,13 +1047,15 @@ impl TerminalManager {
 /// * `window` - Injected by Tauri, the calling window
 /// * `state` - Injected by Tauri, the shared TerminalManager
 /// * `working_dir` - Optional working directory path
+/// * `start_paused` - Buffer output and exit until `resume_terminal_output` is called
 #[tauri::command]
 pub async fn create_terminal(
     window: Window,
     state: tauri::State<'_, Arc<TerminalManager>>,
     working_dir: Option<String>,
+    start_paused: Option<bool>,
 ) -> Result<String, String> {
-    state.create_session(window, working_dir)
+    state.create_session(window, working_dir, start_paused.unwrap_or(false))
 }
 
 /// Writes input data to a terminal session.

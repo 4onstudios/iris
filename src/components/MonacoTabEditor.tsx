@@ -3,6 +3,7 @@ import MonacoEditor from "@monaco-editor/react";
 import type { Monaco } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { Spinner } from "./icons";
+import { toFileUri } from "../library/monacoFileUri";
 
 export const MONACO_LOADING_SPINNER = (
   <div className="monaco-loading-spinner" aria-label="Loading editor">
@@ -37,7 +38,7 @@ const MonacoTabEditor = ({
 }: MonacoTabEditorProps) => {
   return (
     <MonacoEditor
-      path={tabPath}
+      path={toFileUri(tabPath)}
       height={height}
       language={language}
       theme={theme}

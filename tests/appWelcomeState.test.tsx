@@ -7,6 +7,20 @@ import ReactDOM from "react-dom";
 import { act, Simulate } from "react-dom/test-utils";
 
 const mockReact = require("react");
+const mockInitializeExtensionRuntime = jest.fn();
+const mockGetExtensionRuntime = jest.fn();
+
+jest.mock("@monaco-editor/react", () => ({
+  ...jest.requireActual("@monaco-editor/react"),
+  useMonaco: () => ({}),
+}));
+
+jest.mock("../src/extensions/irisRuntime", () => ({
+  initializeIrisExtensionRuntime: (...args: unknown[]) => mockInitializeExtensionRuntime(...args),
+  mountIrisExtensionRuntime: jest.fn(),
+  getIrisExtensionRuntime: () => mockGetExtensionRuntime(),
+  onIrisExtensionRuntime: jest.fn(() => jest.fn()),
+}));
 
 jest.mock("../src/styles/App.css", () => ({}), { virtual: true });
 jest.mock("../src/styles/ImagePreview.css", () => ({}), { virtual: true });
@@ -257,6 +271,7 @@ describe("App welcome state", () => {
     (window as any).workspaceRoot = undefined;
     (window as any).directoryHandle = undefined;
     jest.clearAllMocks();
+    mockGetExtensionRuntime.mockReset();
   });
 
   it("renders welcome page when a project is open but no files are open", async () => {
@@ -277,6 +292,45 @@ describe("App welcome state", () => {
       "No file is currently open. Open one to start editing.",
     );
     expect(container.textContent).toContain("Quick Open");
+  });
+
+  it("reinitializes extensions after workspace cleanup even when clearing tabs rerenders App", async () => {
+    (window as any).workspaceRoot = "/projects/project";
+    (window as any).workspaceStructure = { type: "folder", path: "/projects/project", children: [] };
+    let finishDisposing: (() => void) | undefined;
+    const disposing = new Promise<void>((resolve) => { finishDisposing = resolve; });
+    const dispose = jest.fn(() => disposing);
+    mockGetExtensionRuntime.mockReturnValue({
+      dispose,
+      terminalPort: { onDidShow: () => ({ dispose: jest.fn() }) },
+    });
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(App, {
+          auth: { isAuthenticated: false, loginWithRedirect: jest.fn() },
+        }),
+        container,
+      );
+    });
+    const initializations = mockInitializeExtensionRuntime.mock.calls.length;
+    expect(initializations).toBeGreaterThan(0);
+    const previousSwitchTab = mockInitializeExtensionRuntime.mock.calls[initializations - 1][1];
+
+    act(() => {
+      (window as any).workspaceRoot = "/projects/next";
+      (window as any).workspaceStructure = { type: "folder", path: "/projects/next", children: [] };
+      window.dispatchEvent(new CustomEvent("workspaceChanged", { detail: { path: "/projects/next" } }));
+    });
+    expect(mockInitializeExtensionRuntime).toHaveBeenCalledTimes(initializations);
+
+    await act(async () => {
+      finishDisposing?.();
+      await disposing;
+    });
+    expect(dispose).toHaveBeenCalled();
+    expect(mockInitializeExtensionRuntime).toHaveBeenCalledTimes(initializations + 1);
+    expect(mockInitializeExtensionRuntime.mock.calls[initializations][1]).not.toBe(previousSwitchTab);
   });
 
   it("reveals the chat panel when the empty state's primary action is clicked", async () => {

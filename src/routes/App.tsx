@@ -10,6 +10,7 @@ import React, {
   Suspense,
 } from "react";
 import { TransformComponent, TransformWrapper } from "react-zoom-pan-pinch";
+import { invoke } from "@tauri-apps/api/core";
 
 import withAuth from "../auth/withAuth";
 import Header, { LayoutArrangement } from "../containers/Header";
@@ -98,6 +99,17 @@ import {
   shouldShowEmptyWorkspaceState,
 } from "../library/workspaceSummary";
 import { getWorkspaceRoot, getWorkspaceTree } from "../library/workspaceIdentity";
+import {
+  getIrisExtensionRuntime,
+  initializeIrisExtensionRuntime,
+  mountIrisExtensionRuntime,
+  onIrisExtensionRuntime,
+} from "../extensions/irisRuntime";
+import { hasWritableFileTab } from "../library/monacoFileUri";
+import ExtensionTerminalView from "../extensions/ExtensionTerminalView";
+import type { Terminal as ExtensionTerminal } from "@4onstudios/iris-extensions";
+import { useMonaco, type Monaco } from "@monaco-editor/react";
+import type * as MonacoType from "monaco-editor";
 import { gitBlameProvider, type BlameInfo } from "../library/gitBlame";
 import {
   buildReleaseTagCandidates,
@@ -622,6 +634,30 @@ const App = (props: any) => {
   const [editorShowSvgPreview, setEditorShowSvgPreview] = useState(false);
 
   const terminalRef = useRef<TerminalBridgeHandle | null>(null);
+  const [extensionTerminal, setExtensionTerminal] = useState<ExtensionTerminal | undefined>();
+  const extensionMonaco = useMonaco();
+  const extensionEditorsRef = useRef(
+    new Map<MonacoType.editor.IStandaloneCodeEditor, Monaco>(),
+  );
+  useEffect(() => {
+    let dispose: { dispose(): void } | undefined;
+    const attach = () => {
+      dispose?.dispose();
+      const running = getIrisExtensionRuntime();
+      if (running) {
+        dispose = running.terminalPort.onDidShow((terminal) => {
+          setExtensionTerminal(terminal);
+          if (terminal) setIsTerminalOpen(true);
+        });
+      } else setExtensionTerminal(undefined);
+    };
+    attach();
+    const unsubscribe = onIrisExtensionRuntime(attach);
+    return () => { unsubscribe(); dispose?.dispose(); };
+  }, []);
+  useEffect(() => () => {
+    void getIrisExtensionRuntime()?.dispose();
+  }, []);
   const diffSessionVersionRef = useRef<Record<string, number>>({});
 
   // Stable callbacks for ChatBot — inline arrows would create a new reference
@@ -885,6 +921,7 @@ const App = (props: any) => {
   const diffTabsRef = useRef<Record<string, any>>(diffTabs);
   const currentFileRef = useRef<any>(currentFile);
   const openTabsRef = useRef<AppTab[]>(openTabs);
+  const isRateLimitedRef = useRef(state.isRateLimited);
   const activeTabRef = useRef<string | null>(activeTab);
   const isSwitchingTabRef = useRef(false); // Flag to prevent auto-save on tab switch
   const savingInProgressRef = useRef<Record<string, boolean>>({}); // Track files currently being saved
@@ -934,6 +971,9 @@ const App = (props: any) => {
   useEffect(() => {
     openTabsRef.current = openTabs;
   }, [openTabs]);
+  useEffect(() => {
+    isRateLimitedRef.current = state.isRateLimited;
+  }, [state.isRateLimited]);
 
   // Keep split view refs in sync
   useEffect(() => {
@@ -4653,6 +4693,77 @@ const App = (props: any) => {
     ],
   );
 
+  const canEditInactiveModel = useCallback((model: MonacoType.editor.ITextModel) => {
+    if (model.isDisposed() || model.uri.scheme !== "file" || isRateLimitedRef.current) {
+      return false;
+    }
+    return hasWritableFileTab(model.uri.toString(), [
+      ...openTabsRef.current,
+      ...rightPaneTabsRef.current,
+    ]);
+  }, []);
+
+  const extensionCallbacksRef = useRef({ extensionMonaco, switchTab, canEditInactiveModel });
+  extensionCallbacksRef.current = { extensionMonaco, switchTab, canEditInactiveModel };
+  const extensionWorkspaceChangingRef = useRef(false);
+
+  const mountExtensionRuntime = useCallback(
+    (editor: MonacoType.editor.IStandaloneCodeEditor, monaco: Monaco) => {
+      extensionEditorsRef.current.set(editor, monaco);
+      editor.onDidDispose(() => extensionEditorsRef.current.delete(editor));
+      mountIrisExtensionRuntime(monaco, editor, switchTab, canEditInactiveModel);
+    },
+    [switchTab, canEditInactiveModel],
+  );
+
+  useEffect(() => {
+    if (extensionWorkspaceChangingRef.current || !extensionMonaco ||
+        !getWorkspaceRoot({ allowVirtualRoot: false })) return;
+    initializeIrisExtensionRuntime(extensionMonaco, switchTab, canEditInactiveModel);
+  }, [extensionMonaco, contextWorkspaceRoot, switchTab, canEditInactiveModel]);
+
+  useEffect(() => {
+    let generation = 0;
+    let pending = Promise.resolve();
+    const handleWorkspaceChanged = (event: Event) => {
+      const changeGeneration = ++generation;
+      extensionWorkspaceChangingRef.current = true;
+      const nextPath = (event as CustomEvent<{ path?: string | null }>).detail?.path;
+      pending = pending
+        .then(async () => {
+          try {
+            if (isTauri()) {
+              await invoke("clear_extension_workspace");
+            }
+          } finally {
+            await getIrisExtensionRuntime()?.dispose();
+          }
+          if (changeGeneration !== generation) return;
+          extensionWorkspaceChangingRef.current = false;
+          if (typeof nextPath !== "string") return;
+          const { extensionMonaco, switchTab, canEditInactiveModel } = extensionCallbacksRef.current;
+          if (extensionMonaco) {
+            initializeIrisExtensionRuntime(extensionMonaco, switchTab, canEditInactiveModel);
+          }
+          for (const [editor, monaco] of extensionEditorsRef.current) {
+            mountIrisExtensionRuntime(monaco, editor, switchTab, canEditInactiveModel);
+          }
+        })
+        .catch((error) => {
+          if (changeGeneration === generation) {
+            extensionWorkspaceChangingRef.current = false;
+          }
+          console.error("[extensions] workspace change cleanup", error);
+        });
+    };
+
+    window.addEventListener("workspaceChanged", handleWorkspaceChanged);
+    return () => {
+      generation += 1;
+      window.removeEventListener("workspaceChanged", handleWorkspaceChanged);
+    };
+  }, []);
+
   // Listen for tab switch requests (e.g., from SearchPanel)
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(Events.TAB_SWITCH, (data) => {
@@ -6151,6 +6262,7 @@ const App = (props: any) => {
                         </div>
                       ) : (
                         <CodeEditor
+                          onEditorMount={(editor, monaco) => mountExtensionRuntime(editor, monaco)}
                           code={leftEditorCode}
                           diffs={leftEditorDiffs}
                           onResolveDiff={() => { }}
@@ -6265,6 +6377,7 @@ const App = (props: any) => {
                         renderHtmlPreview(rightPaneCurrentFile)
                         ) : rightPaneCurrentFile ? (
                           <CodeEditor
+                            onEditorMount={(editor, monaco) => mountExtensionRuntime(editor, monaco)}
                             code={rightEditorCode}
                             diffs={rightEditorDiffs}
                             onResolveDiff={() => {}}
@@ -6376,13 +6489,21 @@ const App = (props: any) => {
                     }}
                   />
                   <Suspense fallback={<div className="terminal-panel-loading" />}>
-                    <LazyTerminalPanel
-                      ref={terminalRef}
-                      isOpen={isTerminalOpen}
-                      onClose={() => setIsTerminalOpen(false)}
-                      onToggle={() => setIsTerminalOpen((prev) => !prev)}
-                      uiZoom={uiZoom}
-                    />
+                    <div style={{ display: extensionTerminal ? "none" : "contents" }}>
+                      <LazyTerminalPanel
+                        ref={terminalRef}
+                        isOpen={isTerminalOpen}
+                        onClose={() => setIsTerminalOpen(false)}
+                        onToggle={() => setIsTerminalOpen((prev) => !prev)}
+                        uiZoom={uiZoom}
+                      />
+                    </div>
+                    {extensionTerminal && (
+                      <ExtensionTerminalView
+                        terminal={extensionTerminal}
+                        onClose={() => extensionTerminal.dispose()}
+                      />
+                    )}
                   </Suspense>
                 </div>
               </div>{/* end editor-column */}
