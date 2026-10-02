@@ -84,10 +84,10 @@ export class IrisExtensionRuntime {
       }
       return [...this.editors].find((editor) => !editor.getModel()?.isDisposed());
     };
-    const findModel = (uri: string) => {
-      const wanted = monaco.Uri.parse(uri);
+    const findModel = (path: string) => {
+      const wanted = monaco.Uri.file(path).toString();
       return monaco.editor.getModels().find((model: M.editor.ITextModel) =>
-        model.uri.toString() === wanted.toString(),
+        model.uri.toString() === wanted,
       );
     };
     this.monacoPorts = createMonacoPorts(monaco, {
@@ -101,8 +101,9 @@ export class IrisExtensionRuntime {
       onError: report,
       openDocument: async (uri, signal) => {
         const path = workspaceFilePath(uri, folder());
-        if (!findModel(uri)) await this.openFile(path);
-        const existing = findModel(uri);
+        const canonicalUri = monaco.Uri.file(path).toString();
+        if (!findModel(path)) await this.openFile(path);
+        const existing = findModel(path);
         if (existing) return existing;
         return await new Promise<M.editor.ITextModel>((resolve, reject) => {
           const deadline = window.setTimeout(() => {
@@ -123,10 +124,10 @@ export class IrisExtensionRuntime {
             reject(signal.reason ?? new Error("Cancelled"));
           };
           const subscription = monaco.editor.onDidCreateModel((model: M.editor.ITextModel) => {
-            if (model.uri.toString() === monaco.Uri.parse(uri).toString()) finish(model);
+            if (model.uri.toString() === canonicalUri) finish(model);
           });
           signal.addEventListener("abort", abort, { once: true });
-          finish(findModel(uri));
+          finish(findModel(path));
           if (signal.aborted) abort();
         });
       },
@@ -158,7 +159,7 @@ export class IrisExtensionRuntime {
           requireDesktop();
           const root = folder();
           const path = workspaceFilePath(uri, root);
-          if (findModel(uri)) {
+          if (findModel(path)) {
             throw new Error("Close the file in the editor before writing it directly; use editor.applyEdits for open documents");
           }
           if (signal.aborted) throw signal.reason;

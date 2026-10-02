@@ -83,6 +83,61 @@ describe("extension Monaco workspace ports", () => {
     expect(openFile).not.toHaveBeenCalled();
   });
 
+  it.each([
+    "file:///projects/iris/a.ts?alias",
+    "file://localhost/projects/iris/a.ts",
+  ])("finds the open document for equivalent URI %s", async (uri) => {
+    const canonical = model("file:///projects/iris/a.ts");
+    models = [canonical];
+    const selected = await mockMonacoOptions.openDocument(uri, new AbortController().signal);
+    expect(selected).toBe(canonical);
+    expect(openFile).not.toHaveBeenCalled();
+  });
+
+  it("resolves an aliased URI when the canonical editor model appears later", async () => {
+    const canonical = model("file:///projects/iris/a.ts");
+    let onCreate: ((created: M.editor.ITextModel) => void) | undefined;
+    const monaco = {
+      Uri: {
+        parse: (uri: string) => ({ toString: () => uri }),
+        file: (path: string) => ({ toString: () => `file://${path}` }),
+      },
+      editor: {
+        getModels: () => models,
+        onDidCreateModel: (listener: (created: M.editor.ITextModel) => void) => {
+          onCreate = listener;
+          return { dispose: jest.fn() };
+        },
+        EditorOption: { readOnly: 1 },
+      },
+    } as unknown as Monaco;
+    await runtime.dispose();
+    runtime = new IrisExtensionRuntime(monaco, openFile, canEditInactive);
+    const opened = mockMonacoOptions.openDocument(
+      "file://localhost/projects/iris/a.ts?alias",
+      new AbortController().signal,
+    );
+    await Promise.resolve();
+    expect(onCreate).toBeDefined();
+    onCreate?.(canonical);
+    await expect(opened).resolves.toBe(canonical);
+    expect(openFile).toHaveBeenCalledWith("/projects/iris/a.ts");
+  });
+
+  it.each([
+    "file:///projects/iris/a.ts?alias",
+    "file://localhost/projects/iris/a.ts",
+  ])("refuses direct writes to an open document through equivalent URI %s", async (uri) => {
+    models = [model("file:///projects/iris/a.ts")];
+    await expect(mockServices.workspace.writeFile(
+      "iris.document-info",
+      uri,
+      new Uint8Array([1]),
+      new AbortController().signal,
+    )).rejects.toThrow("Close the file in the editor");
+    expect(mockInvoke).not.toHaveBeenCalled();
+  });
+
   it("uses tab writability for an inactive model but respects attached editor readonly", () => {
     const inactive = model("file:///projects/iris/a.ts");
     expect(mockMonacoOptions.canEdit(inactive)).toBe(true);
