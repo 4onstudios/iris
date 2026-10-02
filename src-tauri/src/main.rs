@@ -684,6 +684,7 @@ fn main() {
             extension_workspace::clear_extension_workspace,
             extension_workspace::read_extension_workspace_file,
             extension_workspace::write_extension_workspace_file,
+            extension_workspace::find_extension_workspace_files,
             git::get_git_status,
             git::get_git_file_diff,
             git::get_git_file_blame,

@@ -108,9 +108,8 @@ import {
 import { hasWritableFileTab } from "../library/monacoFileUri";
 import ExtensionTerminalView from "../extensions/ExtensionTerminalView";
 import type { Terminal as ExtensionTerminal } from "@4onstudios/iris-extensions";
-import type { Monaco } from "@monaco-editor/react";
+import { useMonaco, type Monaco } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
-import * as monaco from "monaco-editor";
 import { gitBlameProvider, type BlameInfo } from "../library/gitBlame";
 import {
   buildReleaseTagCandidates,
@@ -636,6 +635,7 @@ const App = (props: any) => {
 
   const terminalRef = useRef<TerminalBridgeHandle | null>(null);
   const [extensionTerminal, setExtensionTerminal] = useState<ExtensionTerminal | undefined>();
+  const extensionMonaco = useMonaco();
   const extensionEditorsRef = useRef(
     new Map<MonacoType.editor.IStandaloneCodeEditor, Monaco>(),
   );
@@ -4713,9 +4713,9 @@ const App = (props: any) => {
   );
 
   useEffect(() => {
-    if (!getWorkspaceRoot({ allowVirtualRoot: false })) return;
-    initializeIrisExtensionRuntime(monaco, switchTab, canEditInactiveModel);
-  }, [contextWorkspaceRoot, switchTab, canEditInactiveModel]);
+    if (!extensionMonaco || !getWorkspaceRoot({ allowVirtualRoot: false })) return;
+    initializeIrisExtensionRuntime(extensionMonaco, switchTab, canEditInactiveModel);
+  }, [extensionMonaco, contextWorkspaceRoot, switchTab, canEditInactiveModel]);
 
   useEffect(() => {
     let generation = 0;
@@ -4733,7 +4733,9 @@ const App = (props: any) => {
             await getIrisExtensionRuntime()?.dispose();
           }
           if (changeGeneration !== generation || typeof nextPath !== "string") return;
-          initializeIrisExtensionRuntime(monaco, switchTab, canEditInactiveModel);
+          if (extensionMonaco) {
+            initializeIrisExtensionRuntime(extensionMonaco, switchTab, canEditInactiveModel);
+          }
           for (const [editor, monaco] of extensionEditorsRef.current) {
             mountIrisExtensionRuntime(monaco, editor, switchTab, canEditInactiveModel);
           }
@@ -4746,7 +4748,7 @@ const App = (props: any) => {
       generation += 1;
       window.removeEventListener("workspaceChanged", handleWorkspaceChanged);
     };
-  }, [switchTab, canEditInactiveModel]);
+  }, [extensionMonaco, switchTab, canEditInactiveModel]);
 
   // Listen for tab switch requests (e.g., from SearchPanel)
   useEffect(() => {

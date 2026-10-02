@@ -5,7 +5,9 @@ import type { HostServices } from "@4onstudios/iris-extensions/host";
 
 let mockMonacoOptions: MonacoOptions;
 let mockServices: HostServices;
-const mockReadDir = jest.fn();
+const mockInvoke = jest.fn();
+
+jest.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => mockInvoke(...args) }));
 
 jest.mock("@4onstudios/iris-extensions/adapters/monaco", () => ({
   createMonacoPorts: (_monaco: Monaco, options: MonacoOptions) => {
@@ -25,9 +27,6 @@ jest.mock("../src/library/workspaceIdentity", () => ({
   getWorkspaceRoot: () => "/projects/iris",
 }));
 jest.mock("../src/library/tauri", () => ({ isTauri: () => true }));
-jest.mock("../src/library/tauriImport", () => ({
-  tauriImport: async () => ({ readDir: mockReadDir }),
-}));
 
 import { IrisExtensionRuntime } from "../src/extensions/irisRuntime";
 import { eventBus, Events } from "../src/library/eventBus";
@@ -47,7 +46,12 @@ describe("extension Monaco workspace ports", () => {
     models = [];
     openFile.mockClear();
     canEditInactive.mockClear();
-    mockReadDir.mockReset();
+    mockInvoke.mockReset();
+    mockInvoke.mockImplementation((command: string) =>
+      command === "find_extension_workspace_files"
+        ? Promise.resolve(["root.ts", "src/nested/deep.ts"])
+        : Promise.resolve(),
+    );
     const monaco = {
       Uri: {
         parse: (uri: string) => ({ toString: () => uri, path: new URL(uri).pathname }),
@@ -92,18 +96,17 @@ describe("extension Monaco workspace ports", () => {
     expect(mockMonacoOptions.canEdit(inactive)).toBe(false);
   });
 
-  it("stops collecting results within a single oversized directory", async () => {
-    mockReadDir.mockResolvedValue(
-      Array.from({ length: 10_005 }, (_, index) => ({ name: `file${index}.ts`, isFile: true })),
-    );
+  it("enumerates through the authorized backend and converts relative paths to file URIs", async () => {
     const result = await mockServices.workspace.findFiles(
       "iris.document-info",
-      "*.ts",
+      "**/*.ts",
       new AbortController().signal,
     );
-    expect(result).toHaveLength(10_000);
-    expect(result[0]).toBe("file:///projects/iris/file0.ts");
-    expect(mockReadDir).toHaveBeenCalledTimes(1);
+    expect(result).toEqual(["file:///projects/iris/root.ts", "file:///projects/iris/src/nested/deep.ts"]);
+    expect(mockInvoke.mock.calls).toEqual([
+      ["authorize_extension_workspace", { expectedRoot: "/projects/iris" }],
+      ["find_extension_workspace_files", { pattern: "**/*.ts" }],
+    ]);
   });
 
   it("forwards workspace-scoped editor saves and tool mutations to extension subscribers", async () => {

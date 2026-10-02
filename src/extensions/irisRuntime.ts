@@ -9,7 +9,6 @@ import type { HostServices } from "@4onstudios/iris-extensions/host";
 import { eventBus, Events } from "../library/eventBus";
 import { getWorkspaceRoot } from "../library/workspaceIdentity";
 import { isTauri } from "../library/tauri";
-import { tauriImport } from "../library/tauriImport";
 import { manifest as exampleManifest } from "./sampleExtension";
 import { IrisTerminalPort } from "./terminalPort";
 import { workspaceFilePath } from "./workspaceUri";
@@ -172,33 +171,18 @@ export class IrisExtensionRuntime {
         },
         findFiles: async (_caller, pattern, signal) => {
           requireDesktop();
-          if (!/^[\w.\/*-]+$/.test(pattern) || pattern.includes("..")) {
+          if (!/^[\w./*-]+$/.test(pattern) || pattern.includes("..")) {
             throw new Error("Unsupported file glob");
           }
           const root = folder();
           if (signal.aborted) throw signal.reason;
           await this.authorizeWorkspace(root);
           if (signal.aborted) throw signal.reason;
-          const fs = await tauriImport("@tauri-apps/api/fs");
-          const glob = pattern.replace(/\*\*\//g, "\u0001").replace(/\*\*/g, "\u0002").replace(/\*/g, "\u0003");
-          const regex = new RegExp("^" + glob.replace(/[|\\{}()[\]^$+?.]/g, "\\$&")
-            .replace(/\u0001/g, "(?:.*/)?").replace(/\u0002/g, ".*").replace(/\u0003/g, "[^/]*") + "$");
-          const found: string[] = [];
-          const visit = async (dir: string, relative = "", depth = 0): Promise<void> => {
-            if (signal.aborted) throw signal.reason;
-            if (depth > 32 || found.length >= 10_000) return;
-            const entries = await fs.readDir(dir);
-            for (const entry of entries) {
-              if (signal.aborted) throw signal.reason;
-              if (found.length >= 10_000) break;
-              const child = relative ? `${relative}/${entry.name}` : entry.name;
-              const full = `${dir.replace(/[/\\]$/, "")}/${entry.name}`;
-              if (entry.isDirectory || entry.children) await visit(full, child, depth + 1);
-              else if (regex.test(child)) found.push(monaco.Uri.file(full).toString());
-            }
-          };
-          await visit(root);
-          return found;
+          const relativePaths = await invoke<string[]>("find_extension_workspace_files", { pattern });
+          if (signal.aborted) throw signal.reason;
+          return relativePaths.map((path) =>
+            monaco.Uri.file(`${root.replace(/[/\\]$/, "")}/${path}`).toString(),
+          );
         },
         onDidChangeFiles: () => this.changed.event,
       },

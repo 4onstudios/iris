@@ -1,5 +1,6 @@
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
+use regex::Regex;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -153,11 +154,14 @@ fn workspace_relative_path(root: &Path, target: &Path) -> Result<PathBuf, String
         let root_components: Vec<_> = root.components().collect();
         let target_components: Vec<_> = target.components().collect();
         if target_components.len() < root_components.len()
-            || !root_components.iter().zip(&target_components).all(|(root, target)| {
-                root.as_os_str()
-                    .to_string_lossy()
-                    .eq_ignore_ascii_case(&target.as_os_str().to_string_lossy())
-            })
+            || !root_components
+                .iter()
+                .zip(&target_components)
+                .all(|(root, target)| {
+                    root.as_os_str()
+                        .to_string_lossy()
+                        .eq_ignore_ascii_case(&target.as_os_str().to_string_lossy())
+                })
         {
             return Err("File is outside the workspace".to_string());
         }
@@ -209,6 +213,89 @@ fn write_workspace_file(
         .map_err(|error| format!("Failed to write workspace file: {}", error))
 }
 
+fn workspace_glob(pattern: &str) -> Result<Regex, String> {
+    if pattern.is_empty()
+        || pattern.len() > 4096
+        || pattern.contains("..")
+        || !pattern.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-' | b'/' | b'*')
+        })
+    {
+        return Err("Unsupported file glob".to_string());
+    }
+    let mut regex = String::from("^");
+    let mut chars = pattern.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '*' if chars.peek() == Some(&'*') => {
+                chars.next();
+                if chars.peek() == Some(&'/') {
+                    chars.next();
+                    regex.push_str("(?:.*/)?");
+                } else {
+                    regex.push_str(".*");
+                }
+            }
+            '*' => regex.push_str("[^/]*"),
+            '.' => regex.push_str(r"\."),
+            _ => regex.push(ch),
+        }
+    }
+    regex.push('$');
+    Regex::new(&regex).map_err(|error| format!("Invalid file glob: {}", error))
+}
+
+fn find_workspace_files(root: &AuthorizedWorkspace, pattern: &str) -> Result<Vec<String>, String> {
+    let matcher = workspace_glob(pattern)?;
+    let mut found = Vec::new();
+    visit_workspace_files(&root.dir, "", 0, &matcher, &mut found)?;
+    Ok(found)
+}
+
+fn visit_workspace_files(
+    dir: &Dir,
+    relative: &str,
+    depth: usize,
+    matcher: &Regex,
+    found: &mut Vec<String>,
+) -> Result<(), String> {
+    if depth > 32 || found.len() >= 10_000 {
+        return Ok(());
+    }
+    for entry in dir
+        .entries()
+        .map_err(|error| format!("Failed to list workspace directory: {}", error))?
+    {
+        if found.len() >= 10_000 {
+            break;
+        }
+        let entry = entry.map_err(|error| format!("Failed to list workspace entry: {}", error))?;
+        let name = match entry.file_name().into_string() {
+            Ok(name) => name,
+            Err(_) => continue,
+        };
+        let child = if relative.is_empty() {
+            name.clone()
+        } else {
+            format!("{}/{}", relative, name)
+        };
+        let kind = entry
+            .file_type()
+            .map_err(|error| format!("Failed to inspect workspace entry: {}", error))?;
+        if kind.is_dir() {
+            if depth < 32 {
+                let child_dir = dir
+                    .open_dir(&name)
+                    .map_err(|error| format!("Failed to open workspace directory: {}", error))?;
+                visit_workspace_files(&child_dir, &child, depth + 1, matcher, found)?;
+            }
+        } else if kind.is_file() && matcher.is_match(&child) {
+            found.push(child);
+        }
+    }
+    Ok(())
+}
+
 #[command]
 pub async fn read_extension_workspace_file(
     window: WebviewWindow,
@@ -230,10 +317,23 @@ pub async fn write_extension_workspace_file(
     write_workspace_file(&root, Path::new(&path), &bytes)
 }
 
+#[command]
+pub async fn find_extension_workspace_files(
+    window: WebviewWindow,
+    state: tauri::State<'_, ExtensionWorkspaceRoots>,
+    pattern: String,
+) -> Result<Vec<String>, String> {
+    let root = state.root_for(window.label())?;
+    tauri::async_runtime::spawn_blocking(move || find_workspace_files(&root, &pattern))
+        .await
+        .map_err(|error| format!("Workspace enumeration failed: {}", error))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        read_workspace_file, workspace_relative_path, write_workspace_file, ExtensionWorkspaceRoots,
+        find_workspace_files, read_workspace_file, workspace_relative_path, write_workspace_file,
+        ExtensionWorkspaceRoots,
     };
     use std::fs;
     #[cfg(windows)]
@@ -394,6 +494,88 @@ mod tests {
         );
 
         fs::remove_dir_all(root).expect("remove test files");
+    }
+
+    #[test]
+    fn enumerates_only_matching_workspace_files_with_relative_paths() {
+        let root = test_root();
+        let workspace = root.join("workspace");
+        fs::create_dir_all(workspace.join("src/nested")).unwrap();
+        fs::write(workspace.join("root.ts"), b"").unwrap();
+        fs::write(workspace.join("src/nested/deep.ts"), b"").unwrap();
+        fs::write(workspace.join("src/nested/other.js"), b"").unwrap();
+        let state = ExtensionWorkspaceRoots::default();
+        state
+            .authorize_selected("first", 0, &workspace, &workspace, workspace.clone())
+            .unwrap();
+        let authorized = state.root_for("first").unwrap();
+        let mut found = find_workspace_files(&authorized, "**/*.ts").unwrap();
+        found.sort();
+        assert_eq!(found, ["root.ts", "src/nested/deep.ts"]);
+        assert_eq!(
+            find_workspace_files(&authorized, "*.ts").unwrap(),
+            ["root.ts"]
+        );
+        assert!(find_workspace_files(&authorized, "../*.ts").is_err());
+        assert!(find_workspace_files(&authorized, "").is_err());
+        assert!(state.root_for("second").is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn limits_matches_even_in_a_single_wide_directory() {
+        let root = test_root();
+        let workspace = root.join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+        for index in 0..10_001 {
+            fs::write(workspace.join(format!("file{}.ts", index)), b"").unwrap();
+        }
+        let state = ExtensionWorkspaceRoots::default();
+        state
+            .authorize_selected("first", 0, &workspace, &workspace, workspace.clone())
+            .unwrap();
+        assert_eq!(
+            find_workspace_files(&state.root_for("first").unwrap(), "*.ts")
+                .unwrap()
+                .len(),
+            10_000
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn enumeration_stays_on_authorized_directory_after_path_replacement() {
+        use std::os::unix::fs::symlink;
+
+        let root = test_root();
+        let workspace = root.join("workspace");
+        let moved = root.join("original");
+        let outside = root.join("outside");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(workspace.join("inside.ts"), b"").unwrap();
+        fs::write(outside.join("secret.ts"), b"").unwrap();
+        let state = ExtensionWorkspaceRoots::default();
+        state
+            .authorize_selected("first", 0, &workspace, &workspace, workspace.clone())
+            .unwrap();
+        let authorized = state.root_for("first").unwrap();
+
+        fs::rename(&workspace, &moved).unwrap();
+        symlink(&outside, &workspace).unwrap();
+        assert_eq!(
+            find_workspace_files(&authorized, "**/*.ts").unwrap(),
+            ["inside.ts"]
+        );
+        symlink(&outside, moved.join("linked")).unwrap();
+        assert_eq!(
+            find_workspace_files(&authorized, "**/*.ts").unwrap(),
+            ["inside.ts"]
+        );
+
+        fs::remove_file(&workspace).unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
