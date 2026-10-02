@@ -9,7 +9,10 @@ import { exec, execFile } from "child_process";
 import { promisify } from "util";
 import { structuredPatch } from "diff";
 import git from "isomorphic-git";
-import agentRouter, { requireDesktopAuth } from "@4onstudios/iris-agent/api/agent";
+import agentRouter, {
+  requireDesktopAuth,
+  resolveMcpOAuthServer,
+} from "@4onstudios/iris-agent/api/agent";
 import { hydrateDesktopApiKeys, sanitizeApiKeys } from "./src/agent/acpRuntime";
 import { AcpClient, buildEnrichedPrompt, isBypassApprovalMode } from "./src/agent/acpClient";
 import { installAgentShutdownHandlers } from "./src/agent/acpShutdown";
@@ -932,7 +935,7 @@ app.post(
         : undefined,
     );
 
-    const mcpServers = Array.isArray(req.body?.mcpServers)
+    let mcpServers = Array.isArray(req.body?.mcpServers)
       ? sanitizeMcpServers(req.body.mcpServers)
       : undefined;
 
@@ -983,6 +986,14 @@ app.post(
     });
 
     try {
+      if (mcpServers) {
+        mcpServers = await Promise.all(
+          mcpServers.map(async (server) => ({
+            ...server,
+            headers: (await resolveMcpOAuthServer(server)).headers,
+          })),
+        );
+      }
       const result = await AcpClient.prompt({
         agentId,
         workspace: workspaceRoot,

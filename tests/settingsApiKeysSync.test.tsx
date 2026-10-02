@@ -10,6 +10,7 @@ const mockResolveApiUrl = jest.fn((path: string) => path);
 const mockAgentHeaders = jest.fn((): Record<string, string> => ({}));
 const mockInitDesktopConnection = jest.fn(async () => {});
 const mockRefreshDesktopConnection = jest.fn(async () => {});
+const mockShellOpen = jest.fn(async (_url: string) => {});
 const mockSqlLoad = jest.fn(async () => ({
   execute: jest.fn(async () => {}),
   select: jest.fn(async () => []),
@@ -45,6 +46,7 @@ jest.mock("../src/contexts/ThemeContext", () => ({
 jest.mock("../src/library/tauri", () => ({
   isTauri: () => true,
   dialog: {},
+  shell: { open: (url: string) => mockShellOpen(url) },
 }));
 
 jest.mock("../src/library/agentApi", () => ({
@@ -64,12 +66,6 @@ jest.mock("../src/library/localRuntime", () => ({
   DEFAULT_LOCAL_RUNTIME_API_KEY: "ollama",
   DEFAULT_LOCAL_RUNTIME_BASE_URL: "http://127.0.0.1:11434/v1",
   API_KEYS_STORAGE_KEY: "settings.apiKeys",
-}));
-
-jest.mock("../src/library/mcpSettings", () => ({
-  MCP_SERVERS_STORAGE_KEY: "settings.mcpServers",
-  loadMcpServersFromStorage: jest.fn(() => []),
-  saveMcpServersToStorage: jest.fn(),
 }));
 
 jest.mock("../src/library/chatSessionStore", () => ({
@@ -190,6 +186,109 @@ describe("Settings API key sync UX", () => {
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
     container.remove();
     jest.clearAllMocks();
+  });
+
+  it("cancels OAuth polling and allows reconnecting without a stale result", async () => {
+    localStorage.setItem("settings.mcpServers", JSON.stringify([{
+      id: "miro", name: "Miro", command: "", url: "https://mcp.miro.com/",
+      args: [], env: {}, enabled: true,
+    }]));
+    const originalFetch = global.fetch;
+    let startCount = 0;
+    let pollingSignal: AbortSignal | null | undefined;
+    let finishPoll: ((response: Response) => void) | undefined;
+    const oauthFetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/mcp/oauth/start")) {
+        startCount++;
+        return Promise.resolve(createMockResponse({
+          success: true, flowId: `flow-${startCount}`,
+          authorizationUrl: "https://miro.example/authorize",
+        }));
+      }
+      if (String(input).includes("/mcp/oauth/status/")) {
+        pollingSignal = init?.signal;
+        return new Promise<Response>((resolve) => { finishPoll = resolve; });
+      }
+      return originalFetch(input, init);
+    });
+    global.fetch = oauthFetch;
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<Settings isOpen onClose={jest.fn()} />);
+    });
+    const button = (label: string) => {
+      const found = Array.from(container.querySelectorAll("button"))
+        .find((element) => element.textContent?.trim() === label);
+      if (!found) throw new Error(`Missing button: ${label}`);
+      return found;
+    };
+    await act(async () => {
+      const mcpTab = Array.from(container.querySelectorAll<HTMLButtonElement>(".settings-tab"))
+        .find((element) => element.textContent?.includes("MCP"));
+      if (!mcpTab) throw new Error("Missing MCP tab");
+      mcpTab.click();
+    });
+    await act(async () => { button("Connect to Miro").click(); });
+    expect(mockShellOpen).toHaveBeenCalledWith("https://miro.example/authorize");
+    await act(async () => { jest.advanceTimersByTime(1000); });
+    expect(pollingSignal?.aborted).toBe(false);
+    await act(async () => { button("Cancel").click(); });
+    expect(pollingSignal?.aborted).toBe(true);
+    expect(container.textContent).toContain("Connection cancelled.");
+    expect(button("Connect to Miro").disabled).toBe(false);
+    await act(async () => { button("Connect to Miro").click(); });
+    expect(startCount).toBe(2);
+    await act(async () => {
+      finishPoll?.(createMockResponse({ success: true, status: "connected", tools: [] }));
+    });
+    expect(container.textContent).toContain("Connecting...");
+    await act(async () => { button("Cancel").click(); });
+    const callsBeforeTimers = oauthFetch.mock.calls.length;
+    await act(async () => { jest.advanceTimersByTime(5000); });
+    expect(oauthFetch.mock.calls).toHaveLength(callsBeforeTimers);
+  });
+
+  it("shows a masked imported access token and connects with headers instead of browser OAuth", async () => {
+    localStorage.setItem("settings.mcpServers", JSON.stringify([{
+      id: "remote", name: "Remote", command: "", url: "https://example.com/mcp",
+      args: [], env: {}, enabled: true,
+      headers: { authorization: ["Bearer", "form-token"].join(" "), "X-Team": "team" },
+    }]));
+    const originalFetch = global.fetch;
+    let inspected: { headers: Record<string, string> } | undefined;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/mcp/inspect")) {
+        inspected = JSON.parse(String(init?.body)).server;
+        return Promise.resolve(createMockResponse({ success: true, tools: [] }));
+      }
+      return originalFetch(input, init);
+    });
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<Settings isOpen onClose={jest.fn()} />);
+    });
+    await act(async () => {
+      const tab = Array.from(container.querySelectorAll<HTMLButtonElement>(".settings-tab"))
+        .find((element) => element.textContent?.includes("MCP"));
+      if (!tab) throw new Error("Missing MCP tab");
+      tab.click();
+    });
+    const token = container.querySelector<HTMLInputElement>("#mcp-token-remote");
+    expect(token?.type).toBe("password");
+    expect(token?.value).toBe("form-token");
+    expect(container.querySelector<HTMLTextAreaElement>(".mcp-env-input")?.value).toBe("X-Team: team");
+    await act(async () => {
+      const connect = Array.from(container.querySelectorAll("button"))
+        .find((element) => element.textContent === "Connect to Remote");
+      if (!connect) throw new Error("Missing connect button");
+      connect.click();
+    });
+    expect(inspected?.headers).toEqual({
+      authorization: ["Bearer", "form-token"].join(" "), "X-Team": "team",
+    });
+    expect(mockShellOpen).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Sign in with OAuth");
+    expect(container.textContent).toContain("Connected. Discovered 0 tools.");
   });
 
   it("shows unsynced state and allows inline Sync now", async () => {
