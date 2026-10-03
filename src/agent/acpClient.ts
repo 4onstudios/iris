@@ -398,7 +398,15 @@ const getMcpServersFingerprint = (mcpServers?: Array<Record<string, unknown>>): 
               .map((k) => `${k}:${hashSecret(s.env[k] || "")}`)
               .join(";")
           : "";
-      return `${s.id || ""}|${s.name || ""}|${s.command || ""}|${argsFp}|${envFp}|${s.enabled !== false ? "1" : "0"}`;
+      const headersFp =
+        s.headers && typeof s.headers === "object"
+          ? Object.entries(s.headers as Record<string, unknown>)
+              .filter((entry): entry is [string, string] => typeof entry[1] === "string")
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([name, value]) => `${name}:${hashSecret(value)}`)
+              .join(";")
+          : "";
+      return `${s.id || ""}|${s.name || ""}|${s.command || ""}|${s.url || ""}|${argsFp}|${envFp}|${headersFp}|${s.enabled !== false ? "1" : "0"}`;
     })
     .sort()
     .join(",");
@@ -515,7 +523,7 @@ export const formatAcpError = (error: unknown): Error => {
   return formatted;
 };
 
-const toAcpMcpServers = (
+export const toAcpMcpServers = (
   mcpServers?: Array<Record<string, unknown>>,
 ): Array<Record<string, unknown>> | undefined => {
   if (!mcpServers || mcpServers.length === 0) {
@@ -531,6 +539,18 @@ const toAcpMcpServers = (
       continue;
     }
     const name = server.name || server.id || "mcp-server";
+    if (typeof server.url === "string" && server.url.trim()) {
+      const headers = Object.entries(server.headers || {})
+        .filter((entry): entry is [string, string] => typeof entry[1] === "string")
+        .map(([headerName, value]) => ({ name: headerName, value }));
+      result.push({
+        type: "http",
+        name,
+        url: server.url,
+        headers,
+      });
+      continue;
+    }
     if (typeof server.command === "string" && server.command.trim()) {
       const args = Array.isArray(server.args) ? server.args.map(String) : [];
       const envArr: Array<{ name: string; value: string }> = [];

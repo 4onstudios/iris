@@ -181,6 +181,8 @@ MCP servers are local processes that expose tools to the AIRIS coding agent via 
 
 #### Adding an MCP Server
 
+For remote HTTP servers, the form includes an optional masked **Access token** field when adding or editing a server. Paste the token itself (without the `Bearer` prefix); Iris sends it in the HTTP authorization header. Manually entered tokens are saved locally with the server settings, not in an encrypted credential store. **Connect** discovers tools directly, with any configured headers, including for public servers and servers using API keys. Use **Sign in with OAuth** for browser-based authorization. URL and custom-header edits are saved when the field loses focus; invalid URLs stay in the form for correction without replacing the saved URL. The JSON editor continues to accept HTTP headers, including custom authentication schemes; bearer headers imported from JSON appear in the masked token field.
+
 Each MCP server configuration requires:
 
 | Field | Description | Example |

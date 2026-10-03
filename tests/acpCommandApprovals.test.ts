@@ -23,6 +23,7 @@ import {
   formatAcpError,
   isBypassApprovalMode,
   isPathInsideWorkspace,
+  toAcpMcpServers,
 } from "../src/agent/acpClient";
 import { IrisClient } from "@4onstudios/iris-agent";
 import fs from "node:fs";
@@ -47,6 +48,39 @@ describe("isBypassApprovalMode", () => {
     expect(isBypassApprovalMode(undefined)).toBe(false);
     expect(isBypassApprovalMode("")).toBe(false);
     expect(isBypassApprovalMode("something-else")).toBe(false);
+  });
+});
+
+describe("ACP MCP server transports", () => {
+  it("converts HTTP MCP config to ACP HTTP transport", () => {
+    expect(toAcpMcpServers([
+      {
+        id: "miro",
+        name: "miro-mcp",
+        command: "",
+        url: "https://mcp.miro.com/",
+        args: [],
+        env: {},
+        headers: { Authorization: "Bearer token" },
+        enabled: true,
+      },
+      {
+        id: "disabled",
+        name: "disabled",
+        command: "",
+        url: "https://example.com/mcp",
+        args: [],
+        env: {},
+        enabled: false,
+      },
+    ])).toEqual([
+      {
+        type: "http",
+        name: "miro-mcp",
+        url: "https://mcp.miro.com/",
+        headers: [{ name: "Authorization", value: "Bearer token" }],
+      },
+    ]);
   });
 });
 

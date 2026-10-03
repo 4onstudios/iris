@@ -3,22 +3,59 @@ export const MCP_SERVERS_STORAGE_KEY = "settings.mcpServers";
 export const MAX_MCP_SERVERS = 10;
 const MAX_COMMAND_LENGTH = 300;
 const MAX_NAME_LENGTH = 100;
+const MAX_URL_LENGTH = 2000;
 const MAX_ARG_LENGTH = 500;
 const MAX_ARGS = 40;
 const MAX_ENV_VARS = 60;
 const MAX_ENV_KEY_LENGTH = 120;
 const MAX_ENV_VALUE_LENGTH = 2000;
+const MAX_HEADERS = 60;
+const MAX_HEADER_NAME_LENGTH = 120;
+const MAX_HEADER_VALUE_LENGTH = 2000;
 
 export type McpServerConfig = {
   id: string;
   name: string;
   command: string;
+  url?: string;
   args: string[];
   env: Record<string, string>;
+  headers?: Record<string, string>;
   enabled: boolean;
 };
 
+export const getMcpAccessToken = (headers: Record<string, string> = {}): string => {
+  const authorization = Object.entries(headers).find(
+    ([name]) => name.toLowerCase() === "authorization",
+  )?.[1];
+  return authorization?.match(/^Bearer\s+(.+)$/i)?.[1] || "";
+};
+
+export const setMcpAccessToken = (
+  headers: Record<string, string> = {},
+  token: string,
+): Record<string, string> => {
+  const next = Object.fromEntries(
+    Object.entries(headers).filter(([name]) => name.toLowerCase() !== "authorization"),
+  );
+  if (token.trim()) next.Authorization = `Bearer ${token.trim()}`;
+  return next;
+};
+
 const isSafeEnvKey = (key: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key);
+const isSafeHeaderName = (name: string): boolean =>
+  /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name);
+
+const sanitizeUrl = (value: unknown): string => {
+  const url = safeString(value, MAX_URL_LENGTH);
+  if (!url) return "";
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? url : "";
+  } catch {
+    return "";
+  }
+};
 
 const splitCommandString = (value: string): string[] => {
   const parts: string[] = [];
@@ -87,6 +124,32 @@ const sanitizeEnv = (env: unknown): Record<string, string> => {
   return Object.fromEntries(entries);
 };
 
+const sanitizeHeaders = (headers: unknown): Record<string, string> => {
+  if (!headers || typeof headers !== "object") return {};
+
+  const entries = Array.isArray(headers)
+    ? headers
+        .map((item) => {
+          if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+          const rawItem = item as Record<string, unknown>;
+          return [
+            safeString(rawItem.name, MAX_HEADER_NAME_LENGTH),
+            safeString(rawItem.value, MAX_HEADER_VALUE_LENGTH),
+          ] as const;
+        })
+        .filter((entry): entry is readonly [string, string] => entry !== null)
+    : Object.entries(headers).map(
+        ([name, value]) =>
+          [safeString(name, MAX_HEADER_NAME_LENGTH), safeString(value, MAX_HEADER_VALUE_LENGTH)] as const,
+      );
+
+  return Object.fromEntries(
+    entries
+      .filter(([name]) => name.length > 0 && isSafeHeaderName(name))
+      .slice(0, MAX_HEADERS),
+  );
+};
+
 const getDefaultId = (index: number): string => `mcp-${Date.now()}-${index}`;
 
 const resolveUniqueId = (
@@ -120,17 +183,20 @@ const normalizeMcpServerDraft = (
   const rawId = safeString(raw.id, 120);
   const rawName = safeString(raw.name, MAX_NAME_LENGTH);
   const command = safeString(raw.command, MAX_COMMAND_LENGTH);
+  const url = safeString(raw.url, MAX_URL_LENGTH);
 
-  const name = rawName || command || "New MCP Server";
+  const name = rawName || command || url || "New MCP Server";
   const id = resolveUniqueId(rawId, rawName, index, seenIds);
 
   return {
     id,
     name,
     command,
+    ...(url ? { url } : {}),
     args: sanitizeArgs(raw.args),
     env: sanitizeEnv(raw.env),
-    enabled: raw.enabled !== false,
+    headers: sanitizeHeaders(raw.headers),
+    enabled: raw.enabled !== undefined ? raw.enabled !== false : raw.disabled !== true,
   };
 };
 
@@ -157,21 +223,24 @@ export const sanitizeMcpServer = (
 
   const raw = input as Record<string, unknown>;
   const command = safeString(raw.command, MAX_COMMAND_LENGTH);
-  if (!command) return null;
+  const url = sanitizeUrl(raw.url);
+  if ((!command && !url) || (command && url)) return null;
 
   const rawId = safeString(raw.id, 120);
   const rawName = safeString(raw.name, MAX_NAME_LENGTH);
 
-  const name = rawName || command;
+  const name = rawName || command || url;
   const id = resolveUniqueId(rawId, rawName, index, seenIds);
 
   return {
     id,
     name,
     command,
+    ...(url ? { url } : {}),
     args: sanitizeArgs(raw.args),
     env: sanitizeEnv(raw.env),
-    enabled: raw.enabled !== false,
+    headers: sanitizeHeaders(raw.headers),
+    enabled: raw.enabled !== undefined ? raw.enabled !== false : raw.disabled !== true,
   };
 };
 
@@ -206,8 +275,12 @@ export const toStableMcpFingerprint = (servers: McpServerConfig[]): string => {
       id: server.id,
       name: server.name,
       command: server.command,
+      url: server.url || "",
       args: [...server.args],
       env: Object.fromEntries(Object.entries(server.env).sort(([a], [b]) => a.localeCompare(b))),
+      headers: Object.fromEntries(
+        Object.entries(server.headers || {}).sort(([a], [b]) => a.localeCompare(b)),
+      ),
       enabled: server.enabled,
     }))
     .sort((a, b) => a.id.localeCompare(b.id));
@@ -221,7 +294,21 @@ export const loadMcpServersFromStorage = (): McpServerConfig[] => {
   try {
     const raw = localStorage.getItem(MCP_SERVERS_STORAGE_KEY);
     if (!raw) return [];
-    return normalizeMcpServerDrafts(JSON.parse(raw));
+    const stored = JSON.parse(raw);
+    const servers = normalizeMcpServerDrafts(stored);
+    const hasLegacyOAuthToken =
+      Array.isArray(stored) &&
+      stored.some(
+        (server) =>
+          server &&
+          typeof server === "object" &&
+          !Array.isArray(server) &&
+          "oauthAccessToken" in server,
+      );
+    if (hasLegacyOAuthToken) {
+      localStorage.setItem(MCP_SERVERS_STORAGE_KEY, JSON.stringify(servers));
+    }
+    return servers;
   } catch {
     return [];
   }
@@ -239,9 +326,6 @@ export const getEnabledMcpServersFromStorage = (): McpServerConfig[] =>
   sanitizeMcpServers(loadMcpServersFromStorage().filter((server) => server.enabled));
 
 export const getStoredMcpServersForApi = (): McpServerConfig[] | undefined => {
-  const allStored = loadMcpServersFromStorage();
-  if (allStored.length === 0) {
-    return undefined;
-  }
-  return getEnabledMcpServersFromStorage();
+  const servers = loadMcpServersFromStorage();
+  return servers.length > 0 ? servers.filter((server) => server.enabled) : undefined;
 };

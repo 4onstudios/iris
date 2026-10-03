@@ -7,12 +7,25 @@ import {
   sanitizeMcpServers,
   sanitizeMcpServer,
   getStoredMcpServersForApi,
+  getMcpAccessToken,
+  setMcpAccessToken,
   type McpServerConfig,
 } from "../src/library/mcpSettings";
 
 describe("mcp settings sanitization", () => {
   afterEach(() => {
     localStorage.removeItem(MCP_SERVERS_STORAGE_KEY);
+  });
+
+  it("maps the optional access token to a single bearer header without changing other headers", () => {
+    const original = { authorization: "Basic custom", "X-Workspace": "team" };
+    const headers = setMcpAccessToken(original, " example-token ");
+    expect(getMcpAccessToken(headers)).toBe("example-token");
+    expect(Object.keys(headers)).toEqual(["X-Workspace", "Authorization"]);
+    expect(original.authorization).toBe("Basic custom");
+    expect(setMcpAccessToken(headers, "")).toEqual({ "X-Workspace": "team" });
+    expect(getMcpAccessToken({ AUTHORIZATION: "bearer imported-token" })).toBe("imported-token");
+    expect(getMcpAccessToken(original)).toBe("");
   });
 
   it("keeps only valid server definitions", () => {
@@ -107,6 +120,68 @@ describe("mcp settings sanitization", () => {
       command: "C:\\Program Files\\nodejs\\node.exe",
       args: ["server.js"],
     });
+  });
+
+  it("accepts standard remote HTTP configs and maps disabled to enabled", () => {
+    const result = sanitizeMcpServers([
+      {
+        name: "miro-mcp",
+        url: "https://mcp.miro.com/",
+        disabled: false,
+        autoApprove: [],
+        headers: {
+          Authorization: "Bearer token",
+          "invalid header": "ignored",
+        },
+      },
+      {
+        name: "disabled-remote",
+        url: "https://example.com/mcp",
+        disabled: true,
+      },
+    ]);
+
+    expect(result).toHaveLength(2);
+    expect(result[0]).toMatchObject({
+      name: "miro-mcp",
+      command: "",
+      url: "https://mcp.miro.com/",
+      enabled: true,
+      headers: { Authorization: "Bearer token" },
+    });
+    expect(result[1].enabled).toBe(false);
+  });
+
+  it("does not persist or inject OAuth credentials into MCP settings", () => {
+    localStorage.setItem(
+      MCP_SERVERS_STORAGE_KEY,
+      JSON.stringify([
+        {
+          id: "miro",
+          name: "miro-mcp",
+          command: "",
+          url: "https://mcp.miro.com/",
+          args: [],
+          env: {},
+          headers: { "X-Workspace": "team-1" },
+          oauthAccessToken: "legacy-token",
+          enabled: true,
+        },
+      ]),
+    );
+
+    expect(loadMcpServersFromStorage()[0]).not.toHaveProperty("oauthAccessToken");
+    expect(localStorage.getItem(MCP_SERVERS_STORAGE_KEY)).not.toContain("legacy-token");
+    expect(getStoredMcpServersForApi()?.[0]).toMatchObject({
+      headers: { "X-Workspace": "team-1" },
+    });
+  });
+
+  it("rejects unsupported or ambiguous MCP transport configs", () => {
+    expect(sanitizeMcpServers([
+      { name: "bad-scheme", url: "file:///tmp/mcp" },
+      { name: "ambiguous", command: "npx", url: "https://example.com/mcp" },
+    ])).toEqual([]);
   });
 
   it("preserves command fields when loading drafts from storage", () => {
@@ -240,5 +315,15 @@ describe("mcp settings sanitization", () => {
     expect(server).not.toBeNull();
     expect(server!.id).not.toBe("StandaloneServer");
     expect(server!.id).toMatch(/^mcp-\d+-0$/);
+  });
+
+  it("serializes an explicit empty array when every stored server is disabled", () => {
+    saveMcpServersToStorage([{
+      id: "disabled", name: "Disabled", command: "node",
+      args: [], env: {}, enabled: false,
+    }]);
+    expect(getStoredMcpServersForApi()).toEqual([]);
+    expect(JSON.stringify({ mcpServers: getStoredMcpServersForApi() }))
+      .toBe('{"mcpServers":[]}');
   });
 });
