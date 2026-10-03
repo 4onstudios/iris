@@ -2738,6 +2738,8 @@ const Settings = ({
                           onBlur={() => {
                             const draft = mcpUrlDrafts[server.id];
                             if (draft === undefined) return;
+                            mcpConnectionControllers.current.get(server.id)?.abort();
+                            mcpConnectionControllers.current.delete(server.id);
                             const validServer = sanitizeMcpServer({ ...server, url: draft });
                             if (!validServer) {
                               setMcpInspectById((prev) => ({

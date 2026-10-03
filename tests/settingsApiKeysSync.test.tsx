@@ -387,6 +387,78 @@ describe("Settings API key sync UX", () => {
     });
   });
 
+  it.each([
+    ["discovery", "https://replacement.example/mcp"],
+    ["discovery", ""],
+    ["oauth", "https://replacement.example/mcp"],
+    ["oauth", ""],
+  ])("aborts pending %s before validating URL draft %j", async (mode, draft) => {
+    localStorage.setItem("settings.mcpServers", JSON.stringify([{
+      id: "remote", name: "Remote", command: "", url: "https://example.com/mcp",
+      args: [], env: {}, enabled: true,
+    }]));
+    const originalFetch = global.fetch;
+    let pendingSignal: AbortSignal | null | undefined;
+    let finishRequest: ((response: Response) => void) | undefined;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/mcp/oauth/start")) {
+        return Promise.resolve(createMockResponse({
+          success: true, flowId: "pending-flow", authorizationUrl: "https://example.com/authorize",
+        }));
+      }
+      if (String(input).endsWith("/mcp/inspect") ||
+          String(input).includes("/mcp/oauth/status/")) {
+        pendingSignal = init?.signal;
+        return new Promise<Response>((resolve) => { finishRequest = resolve; });
+      }
+      return originalFetch(input, init);
+    });
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<Settings isOpen onClose={jest.fn()} />);
+    });
+    await act(async () => {
+      const tab = Array.from(container.querySelectorAll<HTMLButtonElement>(".settings-tab"))
+        .find((element) => element.textContent?.includes("MCP"));
+      if (!tab) throw new Error("Missing MCP tab");
+      tab.click();
+    });
+    await act(async () => {
+      const label = mode === "oauth" ? "Sign in with OAuth" : "Connect to Remote";
+      const connect = Array.from(container.querySelectorAll("button"))
+        .find((element) => element.textContent === label);
+      if (!connect) throw new Error("Missing connect button");
+      connect.click();
+    });
+    if (mode === "oauth") {
+      await act(async () => { jest.advanceTimersByTime(1000); });
+    }
+    expect(pendingSignal?.aborted).toBe(false);
+    expect(container.textContent).toContain("Connecting...");
+    const url = container.querySelector<HTMLInputElement>('input[type="url"]');
+    if (!url) throw new Error("Missing URL field");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(url, draft);
+      url.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      url.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    expect(pendingSignal?.aborted).toBe(true);
+    const status = draft ? "Server URL updated." : "Enter a valid HTTP or HTTPS server URL.";
+    expect(container.textContent).toContain(status);
+    await act(async () => {
+      finishRequest?.(createMockResponse({
+        success: true, status: "connected", tools: [{ name: "stale_endpoint_tool" }],
+      }));
+    });
+    expect(container.textContent).toContain(status);
+    expect(container.textContent).not.toContain("stale_endpoint_tool");
+    expect(container.textContent).not.toContain("Connecting...");
+    const saved = JSON.parse(localStorage.getItem("settings.mcpServers") || "[]")[0];
+    expect(saved.url).toBe(draft || "https://example.com/mcp");
+  });
+
   it("shows unsynced state and allows inline Sync now", async () => {
     await act(async () => {
       root = createRoot(container);
