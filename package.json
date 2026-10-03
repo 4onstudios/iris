@@ -9,7 +9,7 @@
   "dependencies": {
     "@4onstudios/iris-agent": "^0.3.0",
     "@4onstudios/iris-extensions": "^0.1.1",
-    "@agentclientprotocol/codex-acp": "^2.0.0",
+    "@agentclientprotocol/codex-acp": "^2.0.1",
     "@assistant-ui/react": "^0.15.22",
     "@monaco-editor/react": "^4.7.0",
     "@tauri-apps/api": "^2.12.0",
@@ -22,7 +22,7 @@
     "diff": "^9.0.0",
     "express": "^5.2.1",
     "glob": "^13.0.0",
-    "isomorphic-git": "^1.42.3",
+    "isomorphic-git": "^1.42.4",
     "katex": "^0.18.9",
     "material-icon-theme": "^5.38.1",
     "mixpanel-browser": "^2.83.0",
