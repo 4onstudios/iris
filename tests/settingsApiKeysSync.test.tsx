@@ -228,7 +228,7 @@ describe("Settings API key sync UX", () => {
       if (!mcpTab) throw new Error("Missing MCP tab");
       mcpTab.click();
     });
-    await act(async () => { button("Connect to Miro").click(); });
+    await act(async () => { button("Sign in with OAuth").click(); });
     expect(mockShellOpen).toHaveBeenCalledWith("https://miro.example/authorize");
     await act(async () => { jest.advanceTimersByTime(1000); });
     expect(pollingSignal?.aborted).toBe(false);
@@ -236,7 +236,7 @@ describe("Settings API key sync UX", () => {
     expect(pollingSignal?.aborted).toBe(true);
     expect(container.textContent).toContain("Connection cancelled.");
     expect(button("Connect to Miro").disabled).toBe(false);
-    await act(async () => { button("Connect to Miro").click(); });
+    await act(async () => { button("Sign in with OAuth").click(); });
     expect(startCount).toBe(2);
     await act(async () => {
       finishPoll?.(createMockResponse({ success: true, status: "connected", tools: [] }));
@@ -289,6 +289,102 @@ describe("Settings API key sync UX", () => {
     expect(mockShellOpen).not.toHaveBeenCalled();
     expect(container.textContent).toContain("Sign in with OAuth");
     expect(container.textContent).toContain("Connected. Discovered 0 tools.");
+  });
+
+  it.each([{}, { "X-API-Key": "test-api-key" }])(
+    "discovers remote tools directly without forcing OAuth with headers %j",
+    async (headers) => {
+      localStorage.setItem("settings.mcpServers", JSON.stringify([{
+        id: "remote", name: "Remote", command: "", url: "https://example.com/mcp",
+        args: [], env: {}, enabled: true, headers,
+      }]));
+      const originalFetch = global.fetch;
+      const discoveryFetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) =>
+        String(input).endsWith("/mcp/inspect")
+          ? Promise.resolve(createMockResponse({ success: true, tools: [] }))
+          : originalFetch(input, init),
+      );
+      global.fetch = discoveryFetch;
+      await act(async () => {
+        root = createRoot(container);
+        root.render(<Settings isOpen onClose={jest.fn()} />);
+      });
+      await act(async () => {
+        const tab = Array.from(container.querySelectorAll<HTMLButtonElement>(".settings-tab"))
+          .find((element) => element.textContent?.includes("MCP"));
+        if (!tab) throw new Error("Missing MCP tab");
+        tab.click();
+      });
+      await act(async () => {
+        const connect = Array.from(container.querySelectorAll("button"))
+          .find((element) => element.textContent === "Connect to Remote");
+        if (!connect) throw new Error("Missing connect button");
+        connect.click();
+      });
+      const request = discoveryFetch.mock.calls.find(
+        ([input]) => String(input).endsWith("/mcp/inspect"),
+      );
+      expect(request).toBeDefined();
+      expect(JSON.parse(String(request?.[1]?.body)).server.headers).toEqual(headers);
+      expect(mockShellOpen).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps URL and header text drafts until blur without losing HTTP fields or the bearer token", async () => {
+    localStorage.setItem("settings.mcpServers", JSON.stringify([{
+      id: "remote", name: "Remote", command: "", url: "https://example.com/mcp",
+      args: [], env: {}, enabled: true,
+      headers: { Authorization: ["Bearer", "kept-token"].join(" "), "X-Team": "team" },
+    }]));
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<Settings isOpen onClose={jest.fn()} />);
+    });
+    await act(async () => {
+      const tab = Array.from(container.querySelectorAll<HTMLButtonElement>(".settings-tab"))
+        .find((element) => element.textContent?.includes("MCP"));
+      if (!tab) throw new Error("Missing MCP tab");
+      tab.click();
+    });
+    const url = container.querySelector<HTMLInputElement>('input[type="url"]');
+    const headers = container.querySelector<HTMLTextAreaElement>(".mcp-env-input");
+    if (!url || !headers) throw new Error("Missing HTTP fields");
+    const changeValue = async (element: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+      const prototype = element instanceof HTMLInputElement
+        ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(element, value);
+        element.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    const stored = () => JSON.parse(localStorage.getItem("settings.mcpServers") || "[]")[0];
+    await changeValue(url, "");
+    expect(url.value).toBe("");
+    expect(container.querySelector("#mcp-token-remote")).not.toBeNull();
+    await act(async () => {
+      url.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    expect(stored().url).toBe("https://example.com/mcp");
+    expect(container.textContent).toContain("Enter a valid HTTP or HTTPS server URL.");
+    await changeValue(url, "https://replacement.example/mcp");
+    await act(async () => {
+      url.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    expect(stored().url).toBe("https://replacement.example/mcp");
+    await changeValue(headers, "X");
+    expect(headers.value).toBe("X");
+    await changeValue(headers, "X-Team: updated\n");
+    expect(headers.value).toBe("X-Team: updated\n");
+    expect(stored().headers["X-Team"]).toBe("team");
+    await changeValue(headers, "X-Team: updated\nX-API-Key: new-key");
+    await act(async () => {
+      headers.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    expect(stored().headers).toEqual({
+      Authorization: ["Bearer", "kept-token"].join(" "),
+      "X-Team": "updated",
+      "X-API-Key": "new-key",
+    });
   });
 
   it("shows unsynced state and allows inline Sync now", async () => {

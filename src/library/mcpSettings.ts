@@ -326,6 +326,6 @@ export const getEnabledMcpServersFromStorage = (): McpServerConfig[] =>
   sanitizeMcpServers(loadMcpServersFromStorage().filter((server) => server.enabled));
 
 export const getStoredMcpServersForApi = (): McpServerConfig[] | undefined => {
-  const enabledServers = loadMcpServersFromStorage().filter((server) => server.enabled);
-  return enabledServers.length > 0 ? enabledServers : undefined;
+  const servers = loadMcpServersFromStorage();
+  return servers.length > 0 ? servers.filter((server) => server.enabled) : undefined;
 };

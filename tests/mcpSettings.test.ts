@@ -316,4 +316,14 @@ describe("mcp settings sanitization", () => {
     expect(server!.id).not.toBe("StandaloneServer");
     expect(server!.id).toMatch(/^mcp-\d+-0$/);
   });
+
+  it("serializes an explicit empty array when every stored server is disabled", () => {
+    saveMcpServersToStorage([{
+      id: "disabled", name: "Disabled", command: "node",
+      args: [], env: {}, enabled: false,
+    }]);
+    expect(getStoredMcpServersForApi()).toEqual([]);
+    expect(JSON.stringify({ mcpServers: getStoredMcpServersForApi() }))
+      .toBe('{"mcpServers":[]}');
+  });
 });

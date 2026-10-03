@@ -76,6 +76,7 @@ describe("ACP Agent MCP Server Resolution", () => {
             env: {
               TEST_VAR: "test-val",
             },
+            headers: {},
             enabled: true,
           },
         ],
@@ -95,6 +96,7 @@ describe("ACP Agent MCP Server Resolution", () => {
         command: "python",
         args: ["server.py"],
         env: {},
+        headers: {},
         enabled: true,
       },
     ];
@@ -159,6 +161,7 @@ describe("ACP Agent MCP Server Resolution", () => {
             command: "python",
             args: [],
             env: {},
+            headers: {},
             enabled: true,
           },
         ],
@@ -193,6 +196,7 @@ describe("ACP Agent MCP Server Resolution", () => {
             command: "bash",
             args: [],
             env: {},
+            headers: {},
             enabled: true,
           },
         ],
@@ -224,6 +228,7 @@ describe("ACP Agent MCP Server Resolution", () => {
             command: "python",
             args: [],
             env: {},
+            headers: {},
             enabled: true,
           },
         ],
@@ -258,6 +263,7 @@ describe("ACP Agent MCP Server Resolution", () => {
             command: "ruby",
             args: [],
             env: {},
+            headers: {},
             enabled: true,
           },
         ],
@@ -297,6 +303,7 @@ describe("ACP Agent MCP Server Resolution", () => {
             command: "ruby",
             args: [],
             env: {},
+            headers: {},
             enabled: true,
           },
         ],
@@ -333,6 +340,7 @@ describe("ACP Agent MCP Server Resolution", () => {
             command: "go",
             args: [],
             env: {},
+            headers: {},
             enabled: true,
           },
         ],
@@ -340,5 +348,37 @@ describe("ACP Agent MCP Server Resolution", () => {
     );
 
     spyRead.mockRestore();
+  });
+
+  it("forwards remote MCP URLs and authorization headers from the environment", async () => {
+    const headers = {
+      Authorization: ["Bearer", "test-access-token"].join(" "),
+      "X-Workspace": "team-1",
+    };
+    process.env.IRIS_MCP_SERVERS = JSON.stringify([
+      { name: "remote-mcp", url: "https://example.com/mcp", headers },
+    ]);
+
+    await runIrisAcpAgent({
+      modelId: "gpt-4o",
+      workspacePath: "/tmp/test-workspace",
+    });
+
+    expect(createCodingAgent).toHaveBeenCalledWith(
+      "gpt-4o",
+      "/tmp/test-workspace",
+      {
+        mcpServers: [{
+          id: "remote-mcp",
+          name: "remote-mcp",
+          command: "",
+          url: "https://example.com/mcp",
+          args: [],
+          env: {},
+          headers,
+          enabled: true,
+        }],
+      },
+    );
   });
 });

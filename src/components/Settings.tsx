@@ -952,11 +952,15 @@ const Settings = ({
   const [localRuntimeLastTestedAt, setLocalRuntimeLastTestedAt] = useState("");
   const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
   const [mcpInspectById, setMcpInspectById] = useState<Record<string, McpInspectState>>({});
+  const [mcpUrlDrafts, setMcpUrlDrafts] = useState<Record<string, string>>({});
+  const [mcpHeaderDrafts, setMcpHeaderDrafts] = useState<Record<string, string>>({});
   const mcpConnectionControllers = React.useRef(new Map<string, AbortController>());
 
   useEffect(() => {
     const controllers = mcpConnectionControllers.current;
     if (!isOpen) {
+      setMcpUrlDrafts({});
+      setMcpHeaderDrafts({});
       for (const controller of controllers.values()) controller.abort();
       controllers.clear();
       setMcpInspectById((prev) =>
@@ -1114,6 +1118,16 @@ const Settings = ({
   const removeMcpServer = (serverId: string) => {
     mcpConnectionControllers.current.get(serverId)?.abort();
     mcpConnectionControllers.current.delete(serverId);
+    setMcpUrlDrafts((prev) => {
+      const next = { ...prev };
+      delete next[serverId];
+      return next;
+    });
+    setMcpHeaderDrafts((prev) => {
+      const next = { ...prev };
+      delete next[serverId];
+      return next;
+    });
     persistMcpServers(mcpServers.filter((server) => server.id !== serverId));
     setMcpInspectById((prev) => {
       const next = { ...prev };
@@ -1346,6 +1360,8 @@ const Settings = ({
         );
       }
       persistMcpServers(nextServers);
+      setMcpUrlDrafts({});
+      setMcpHeaderDrafts({});
       setMcpJsonError("");
       setMcpViewMode("list");
     } catch (error) {
@@ -2654,13 +2670,7 @@ const Settings = ({
                     <button
                       className="api-keys-test-btn"
                       type="button"
-                      onClick={() =>
-                        server.url && !Object.keys(server.headers || {}).some(
-                          (name) => name.toLowerCase() === "authorization",
-                        )
-                          ? void connectOAuthMcpServer(server)
-                          : void inspectMcpServer(server)
-                      }
+                      onClick={() => void inspectMcpServer(server)}
                       disabled={isChecking}
                     >
                       {isChecking
@@ -2720,9 +2730,41 @@ const Settings = ({
                         <input
                           className="setting-text-input"
                           type="url"
-                          value={server.url}
+                          value={mcpUrlDrafts[server.id] ?? server.url}
                           placeholder="https://example.com/mcp"
-                          onChange={(e) => updateMcpServer(server.id, { url: e.target.value })}
+                          onChange={(e) => setMcpUrlDrafts((prev) => ({
+                            ...prev, [server.id]: e.target.value,
+                          }))}
+                          onBlur={() => {
+                            const draft = mcpUrlDrafts[server.id];
+                            if (draft === undefined) return;
+                            const validServer = sanitizeMcpServer({ ...server, url: draft });
+                            if (!validServer) {
+                              setMcpInspectById((prev) => ({
+                                ...prev,
+                                [server.id]: {
+                                  status: "error",
+                                  message: "Enter a valid HTTP or HTTPS server URL.",
+                                  tools: [],
+                                },
+                              }));
+                              return;
+                            }
+                            updateMcpServer(server.id, { url: validServer.url });
+                            setMcpInspectById((prev) => ({
+                              ...prev,
+                              [server.id]: {
+                                status: "idle",
+                                message: "Server URL updated. Connect to discover tools.",
+                                tools: [],
+                              },
+                            }));
+                            setMcpUrlDrafts((prev) => {
+                              const next = { ...prev };
+                              delete next[server.id];
+                              return next;
+                            });
+                          }}
                           autoCapitalize="off"
                           autoCorrect="off"
                           autoComplete="url"
@@ -2730,17 +2772,27 @@ const Settings = ({
                         />
                         <textarea
                           className="setting-text-input mcp-env-input"
-                          value={formatHeadersInput(
+                          value={mcpHeaderDrafts[server.id] ?? formatHeadersInput(
                             getMcpAccessToken(server.headers)
                               ? setMcpAccessToken(server.headers, "")
                               : server.headers,
                           )}
                           placeholder="HTTP headers, e.g. Authorization: Bearer token"
-                          onChange={(e) => {
-                            const headers = parseHeadersInput(e.target.value);
+                          onChange={(e) => setMcpHeaderDrafts((prev) => ({
+                            ...prev, [server.id]: e.target.value,
+                          }))}
+                          onBlur={() => {
+                            const draft = mcpHeaderDrafts[server.id];
+                            if (draft === undefined) return;
+                            const headers = parseHeadersInput(draft);
                             const token = getMcpAccessToken(server.headers);
                             updateMcpServer(server.id, {
                               headers: token ? setMcpAccessToken(headers, token) : headers,
+                            });
+                            setMcpHeaderDrafts((prev) => {
+                              const next = { ...prev };
+                              delete next[server.id];
+                              return next;
                             });
                           }}
                           spellCheck={false}
