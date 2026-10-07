@@ -29,10 +29,11 @@ mod terminal;
 mod window_size;
 
 use dock_menu::{
-    apply_initial_workspace_to_main_window, handle_opened_url, initial_workspace_from_cli,
-    note_recent_workspace, register_workspace_window, start_dock_menu_handler,
-    unregister_workspace_window,
+    apply_initial_workspace_to_main_window, initial_workspace_from_cli, note_recent_workspace,
+    register_workspace_window, start_dock_menu_handler, unregister_workspace_window,
 };
+#[cfg(target_os = "macos")]
+use dock_menu::handle_opened_url;
 use terminal::TerminalManager;
 
 // Target triple is resolved by Tauri at build time; no longer needed here
@@ -716,6 +717,7 @@ fn main() {
             }
 
             // ── Handle Dock / Finder open requests on macOS ────────
+            #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = &event {
                 println!("[dock-menu] Received Opened event with {} URL(s)", urls.len());
                 for url in urls {

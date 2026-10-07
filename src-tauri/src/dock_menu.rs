@@ -316,6 +316,7 @@ pub fn note_recent_workspace(
         return Err(format!("Workspace path does not exist: {}", trimmed_path));
     }
 
+    #[cfg(target_os = "macos")]
     let name = path_buf
         .file_name()
         .and_then(|n| n.to_str())
