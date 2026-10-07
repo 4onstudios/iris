@@ -15,18 +15,29 @@ on:
         required: false
         default: false
         type: boolean
+      linux_bundle:
+        description: "Linux bundle to build during a retry"
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - deb
+          - rpm
+          - appimage
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ inputs.release_tag || github.ref_name }}
+  group: release-${{ inputs.release_tag || github.ref_name }}-${{ inputs.linux_bundle || 'all' }}
   cancel-in-progress: false
 
 jobs:
   publish:
     name: Build ${{ matrix.platform }}
     runs-on: ${{ matrix.platform }}
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -75,3 +86,4 @@ jobs:
           prerelease: false
           includeUpdaterJson: false
           tauriScript: npm run tauri
+          args: ${{ runner.os == 'Linux' && inputs.linux_bundle && inputs.linux_bundle != 'all' && format('--bundles {0}', inputs.linux_bundle) || '' }}
