@@ -106,6 +106,49 @@ describe("CommandLifecycle", () => {
     expect(lifecycle.getTask("task-b")?.status).toBe("completed");
   });
 
+  it("keeps a terminal busy while a queued shell command runs after completion", () => {
+    jest.useFakeTimers();
+    try {
+      const lifecycle = new CommandLifecycle();
+      lifecycle.start(task());
+      lifecycle.output(
+        "terminal-a",
+        commandSignal("sleep 40") + completionSignal(0),
+      );
+      expect(lifecycle.getTask("task-a")?.status).toBe("completed");
+      expect(lifecycle.isBusy("terminal-a")).toBe(true);
+
+      lifecycle.output("terminal-a", commandSignal("echo queued"));
+      jest.advanceTimersByTime(100);
+      expect(lifecycle.isBusy("terminal-a")).toBe(true);
+      expect(() =>
+        lifecycle.start(task("terminal-a", "task-b")),
+      ).toThrow(/still running/);
+
+      lifecycle.output("terminal-a", completionSignal(0));
+      expect(lifecycle.isBusy("terminal-a")).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("releases a completed terminal after the queued-command grace period", () => {
+    jest.useFakeTimers();
+    try {
+      const lifecycle = new CommandLifecycle();
+      lifecycle.start(task());
+      lifecycle.output(
+        "terminal-a",
+        commandSignal("sleep 40") + completionSignal(0),
+      );
+      expect(lifecycle.isBusy("terminal-a")).toBe(true);
+      jest.advanceTimersByTime(100);
+      expect(lifecycle.isBusy("terminal-a")).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   describe("OwnedTerminalRegistry", () => {
     const setup = () => {
       const outputs = new Map<string, (output: string) => void>();

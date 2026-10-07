@@ -3,6 +3,7 @@ import type { CommandTaskInfo, WaitForCommandOutputResult } from "./bridge";
 const MAX_OUTPUT_CHARS = 12000;
 const MAX_SIGNAL_CHARS = 4096;
 const MAX_SETTLED_TASKS = 200;
+const SHELL_COMMAND_GRACE_MS = 100;
 // OSC shell-integration records necessarily contain terminal control bytes.
 // eslint-disable-next-line no-control-regex
 const SIGNAL = /\u001b\]633;(E;[^\u0007\u001b]*|D;-?\d+)(?:\u0007|\u001b\\)/g;
@@ -26,6 +27,8 @@ export class CommandLifecycle {
   private tasks = new Map<string, TrackedCommand>();
   private activeTasks = new Map<string, string>();
   private signalBuffers = new Map<string, string>();
+  private shellBusyTerminals = new Set<string>();
+  private shellBusyTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   start(info: CommandTaskInfo, onUpdate?: TrackedCommand["onUpdate"]): void {
     if (!info.terminalId) {
@@ -54,7 +57,10 @@ export class CommandLifecycle {
   }
 
   isBusy(terminalId: string): boolean {
-    return this.activeTasks.has(terminalId);
+    return (
+      this.activeTasks.has(terminalId) ||
+      this.shellBusyTerminals.has(terminalId)
+    );
   }
 
   getTask(taskId: string): CommandTaskInfo | undefined {
@@ -63,19 +69,28 @@ export class CommandLifecycle {
   }
 
   output(terminalId: string, chunk: string): void {
-    const taskId = this.activeTasks.get(terminalId);
-    const task = taskId ? this.tasks.get(taskId) : undefined;
-    if (!task) {
-      return;
+    const initialTaskId = this.activeTasks.get(terminalId);
+    const initialTask = initialTaskId
+      ? this.tasks.get(initialTaskId)
+      : undefined;
+    if (initialTask) {
+      initialTask.output = (initialTask.output + chunk).slice(
+        -MAX_OUTPUT_CHARS,
+      );
+      initialTask.chunkCount += 1;
     }
-    task.output = (task.output + chunk).slice(-MAX_OUTPUT_CHARS);
-    task.chunkCount += 1;
     const buffer = (this.signalBuffers.get(terminalId) ?? "") + chunk;
     let consumed = 0;
     // Parse before clipping: completion can occur at the start of a large chunk.
     for (const match of buffer.matchAll(SIGNAL)) {
       consumed = (match.index ?? 0) + match[0].length;
+      const taskId = this.activeTasks.get(terminalId);
+      const task = taskId ? this.tasks.get(taskId) : undefined;
       if (match[1].startsWith("E;")) {
+        if (!task) {
+          this.markShellBusy(terminalId);
+          continue;
+        }
         const command = match[1]
           .slice(2)
           .replace(
@@ -93,7 +108,7 @@ export class CommandLifecycle {
         } else {
           task.commandObserved = false;
         }
-      } else if (task.commandObserved) {
+      } else if (task?.commandObserved) {
         task.commandObserved = false;
         if (task.remainingLines.length > 0) {
           continue;
@@ -103,7 +118,9 @@ export class CommandLifecycle {
           status: exitCode === 0 ? "completed" : "failed",
           exitCode,
         });
-        break;
+        this.markShellBusy(terminalId, true);
+      } else if (this.shellBusyTerminals.has(terminalId)) {
+        this.clearShellBusy(terminalId);
       }
     }
     const remainder = buffer.slice(consumed);
@@ -115,7 +132,10 @@ export class CommandLifecycle {
         : remainder
             .slice(escapeIndex)
             .slice(
-              -Math.max(MAX_SIGNAL_CHARS, task.info.command.length * 4 + 64),
+              -Math.max(
+                MAX_SIGNAL_CHARS,
+                (initialTask?.info.command.length ?? 0) * 4 + 64,
+              ),
             ),
     );
   }
@@ -145,6 +165,7 @@ export class CommandLifecycle {
       this.finish(task, { status: "failed" });
     }
     this.signalBuffers.delete(terminalId);
+    this.clearShellBusy(terminalId);
   }
 
   async wait(
@@ -204,6 +225,31 @@ export class CommandLifecycle {
       listener();
     }
     this.prune();
+  }
+
+  private markShellBusy(terminalId: string, releaseAfterGrace = false): void {
+    const existingTimer = this.shellBusyTimers.get(terminalId);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      this.shellBusyTimers.delete(terminalId);
+    }
+    this.shellBusyTerminals.add(terminalId);
+    if (releaseAfterGrace) {
+      const timer = setTimeout(() => {
+        this.shellBusyTimers.delete(terminalId);
+        this.shellBusyTerminals.delete(terminalId);
+      }, SHELL_COMMAND_GRACE_MS);
+      this.shellBusyTimers.set(terminalId, timer);
+    }
+  }
+
+  private clearShellBusy(terminalId: string): void {
+    const timer = this.shellBusyTimers.get(terminalId);
+    if (timer) {
+      clearTimeout(timer);
+      this.shellBusyTimers.delete(terminalId);
+    }
+    this.shellBusyTerminals.delete(terminalId);
   }
 
   private prune(): void {

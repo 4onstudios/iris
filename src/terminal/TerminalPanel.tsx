@@ -244,6 +244,27 @@ export const pruneSettledCommandTasks = (
   }
 };
 
+export const findLatestCommandTask = (
+  tasks: Map<string, TerminalCommandTask>,
+  {
+    chatSessionId,
+    workspaceRoot,
+    panelScope,
+  }: {
+    chatSessionId: string;
+    workspaceRoot: string | null;
+    panelScope: string;
+  },
+): TerminalCommandTask | undefined =>
+  [...tasks.values()]
+    .reverse()
+    .find(
+      (task) =>
+        task.chatSessionId === chatSessionId &&
+        task.workspaceRoot === workspaceRoot &&
+        task.panelScope === panelScope,
+    );
+
 export const isCommandTaskOwnershipCurrent = ({
   taskId,
   task,
@@ -844,6 +865,7 @@ export const mergeCommandTask = ({
       base?.inputGeneration,
     chatSessionId: patch.chatSessionId ?? current?.chatSessionId ?? base?.chatSessionId,
     workspaceRoot: patch.workspaceRoot ?? current?.workspaceRoot ?? base?.workspaceRoot,
+    panelScope: patch.panelScope ?? current?.panelScope ?? base?.panelScope,
   };
 };
 
@@ -1682,6 +1704,7 @@ const TerminalPanel = forwardRef(
                 inputGeneration,
                 chatSessionId: options?.chatSessionId,
                 workspaceRoot: commandWorkspaceRoot ?? undefined,
+                panelScope: terminalInstanceKey,
               });
               if (ownedTerminals.owns(terminalId)) {
                 ownedTerminals.lifecycle.start(task, (updated) => {
@@ -3774,8 +3797,11 @@ const TerminalPanel = forwardRef(
               ? `Chat ${tab.chatSessionId.slice(-8)}`
               : `Terminal ${index + 1}`;
             const ownedTask = tab.chatSessionId
-              ? [...terminalCommandTasksRef.current.values()].reverse().find((task) =>
-                  task.chatSessionId === tab.chatSessionId && task.workspaceRoot === workingDir)
+              ? findLatestCommandTask(terminalCommandTasksRef.current, {
+                  chatSessionId: tab.chatSessionId,
+                  workspaceRoot: workingDir,
+                  panelScope: terminalInstanceKey,
+                })
               : undefined;
             const taskLabel = ownedTask?.status === "cancelling" ? "stopping"
               : ownedTask?.status === "running" ? "running" : undefined;

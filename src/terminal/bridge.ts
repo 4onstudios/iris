@@ -19,6 +19,7 @@ export type CommandTaskInfo = {
   inputGeneration?: number;
   chatSessionId?: string;
   workspaceRoot?: string;
+  panelScope?: string;
 };
 
 export type ExecuteInTerminalResult = {

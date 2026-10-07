@@ -1,6 +1,7 @@
 import {
   canDiscardTerminalOwnership,
   flushDeferredTerminalCleanup,
+  findLatestCommandTask,
   isCommandTaskOwnershipCurrent,
   pruneSettledCommandTasks,
   runSerializedTerminalOperation,
@@ -165,6 +166,41 @@ describe("isCommandTaskOwnershipCurrent", () => {
         inputGeneration: 4,
       }),
     ).toBe(false);
+  });
+
+  describe("findLatestCommandTask", () => {
+    it("isolates task status by panel scope", () => {
+      const baseTask: CommandTaskInfo = {
+        taskId: "task-panel-1",
+        command: "sleep 10",
+        commandMarkerId: 1,
+        terminalId: "terminal-1",
+        status: "running",
+        startedAt: 1,
+        updatedAt: 1,
+        chatSessionId: "chat-a",
+        workspaceRoot: "/workspace",
+        panelScope: "panel-1",
+      };
+      const otherPanelTask: CommandTaskInfo = {
+        ...baseTask,
+        taskId: "task-panel-2",
+        terminalId: "terminal-2",
+        panelScope: "panel-2",
+      };
+      const tasks = new Map<string, CommandTaskInfo>([
+        [baseTask.taskId, baseTask],
+        [otherPanelTask.taskId, otherPanelTask],
+      ]);
+
+      expect(
+        findLatestCommandTask(tasks, {
+          chatSessionId: "chat-a",
+          workspaceRoot: "/workspace",
+          panelScope: "panel-1",
+        })?.taskId,
+      ).toBe("task-panel-1");
+    });
   });
 
   describe("canDiscardTerminalOwnership", () => {
