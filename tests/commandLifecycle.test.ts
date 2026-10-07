@@ -205,6 +205,50 @@ describe("CommandLifecycle", () => {
       expect(outputs.size).toBe(0);
       expect(registry.owns("terminal-1")).toBe(false);
     });
+
+    it("isolates shells across panel scopes sharing a workspace and chat", async () => {
+      const { registry, outputs } = setup();
+      const firstPanel = jest.fn();
+      const secondPanel = jest.fn();
+      const first = await registry.ensure(
+        "/workspace",
+        "chat-a",
+        firstPanel,
+        "panel-1",
+      );
+      const second = await registry.ensure(
+        "/workspace",
+        "chat-a",
+        secondPanel,
+        "panel-2",
+      );
+      expect(second.terminalId).not.toBe(first.terminalId);
+      outputs.get(second.terminalId)?.("from second panel");
+      expect(secondPanel).toHaveBeenCalledWith(second, "from second panel");
+      expect(firstPanel).not.toHaveBeenCalled();
+      await registry.close(second.terminalId);
+      expect(registry.owns(first.terminalId)).toBe(true);
+      await registry.close(first.terminalId);
+    });
+
+    it("releases registry state even when the backend close rejects", async () => {
+      const { registry, outputs, exits, transport } = setup();
+      const terminal = await registry.ensure("/workspace", "chat-a", jest.fn());
+      registry.lifecycle.start(task(terminal.terminalId));
+      transport.close.mockRejectedValueOnce(new Error("Close failed"));
+      await expect(registry.close(terminal.terminalId)).rejects.toThrow(
+        "Close failed",
+      );
+      expect(registry.owns(terminal.terminalId)).toBe(false);
+      expect(outputs.size).toBe(0);
+      expect(exits.size).toBe(0);
+      expect(
+        await registry.lifecycle.wait("task-a", { timeoutMs: 1 }),
+      ).toMatchObject({ terminalLost: true, success: false });
+      const next = await registry.ensure("/workspace", "chat-a", jest.fn());
+      expect(next.terminalId).not.toBe(terminal.terminalId);
+      await registry.close(next.terminalId);
+    });
   });
 
   it("returns an explicit terminal-loss result rather than waiting forever", async () => {

@@ -26,7 +26,7 @@
     "katex": "^0.18.9",
     "material-icon-theme": "^5.38.1",
     "mixpanel-browser": "^2.83.0",
-    "monaco-editor": "^0.56.0",
+    "monaco-editor": "^0.57.0",
     "puppeteer": "^25.12.0",
     "pyright": "^1.1.414",
     "react": "^18.3.1",
@@ -106,7 +106,7 @@
   "devDependencies": {
     "@babel/plugin-transform-runtime": "^7.29.7",
     "@babel/preset-env": "^7.20.2",
-    "@babel/preset-react": "^7.29.7",
+    "@babel/preset-react": "^8.0.1",
     "@babel/preset-typescript": "^7.28.5",
     "@mdx-js/loader": "^3.1.1",
     "@mdx-js/react": "^3.1.1",

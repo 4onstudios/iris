@@ -252,13 +252,14 @@ export class OwnedTerminalRegistry {
     workspaceRoot: string,
     chatSessionId: string,
     onOutput: (terminal: OwnedTerminal, output: string) => void,
+    panelScope = "default",
   ): Promise<OwnedTerminal> {
     if (!workspaceRoot.trim() || !chatSessionId.trim()) {
       return Promise.reject(
         new Error("Agent terminals require a workspace and chat session"),
       );
     }
-    const key = JSON.stringify([workspaceRoot, chatSessionId]);
+    const key = JSON.stringify([panelScope, workspaceRoot, chatSessionId]);
     const existing = this.terminals.get(key);
     if (existing) {
       return Promise.resolve(existing);
@@ -318,15 +319,18 @@ export class OwnedTerminalRegistry {
   }
 
   async close(terminalId: string): Promise<void> {
-    await this.transport.close(terminalId);
-    this.lifecycle.terminalEnded(terminalId, "Terminal was closed");
-    for (const unlisten of this.listeners.get(terminalId) ?? []) {
-      unlisten();
-    }
-    this.listeners.delete(terminalId);
-    for (const [key, terminal] of this.terminals) {
-      if (terminal.terminalId === terminalId) {
-        this.terminals.delete(key);
+    try {
+      await this.transport.close(terminalId);
+    } finally {
+      this.lifecycle.terminalEnded(terminalId, "Terminal was closed");
+      for (const unlisten of this.listeners.get(terminalId) ?? []) {
+        unlisten();
+      }
+      this.listeners.delete(terminalId);
+      for (const [key, terminal] of this.terminals) {
+        if (terminal.terminalId === terminalId) {
+          this.terminals.delete(key);
+        }
       }
     }
   }

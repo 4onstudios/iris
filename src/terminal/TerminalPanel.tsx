@@ -1576,7 +1576,7 @@ const TerminalPanel = forwardRef(
                 appendTerminalOutputChunk(output, "terminal", terminal.terminalId);
                 updateTerminalCwdFromOutput(output, terminal.terminalId, key);
                 updateLastCommandFromOutput(output, terminal.terminalId);
-              });
+              }, terminalInstanceKey);
             if (options.signal?.aborted || workingDirRef.current !== workspaceRoot) {
               if (!ownedTerminals.lifecycle.isBusy(owned.terminalId)) {
                 await ownedTerminals.close(owned.terminalId);
@@ -2215,6 +2215,7 @@ const TerminalPanel = forwardRef(
       appendTerminalOutputChunk,
       updateTerminalCwdFromOutput,
       updateLastCommandFromOutput,
+      terminalInstanceKey,
     ],
   );
 
