@@ -50,6 +50,15 @@ import type {
 import "./Xterm.css";
 import "./TerminalPanel.css";
 import "./TerminalSecurity.css";
+import { OwnedTerminalRegistry } from "./commandLifecycle";
+
+const ownedTerminals = new OwnedTerminalRegistry({
+  create: (workingDir) => invoke<string>("create_terminal", { workingDir, startPaused: true }),
+  listenOutput: (id, callback) => listen<string>(`terminal-output-${id}`, (event) => callback(event.payload)),
+  listenExit: (id, callback) => listen(`terminal-exit-${id}`, callback),
+  resume: (terminalId) => invoke("resume_terminal_output", { terminalId }),
+  close: (terminalId) => invoke("close_terminal", { terminalId }),
+});
 
 // Shared registries are namespaced by instance key to avoid cross-instance collisions.
 const globalTerminalSessions = new Map();
@@ -235,6 +244,27 @@ export const pruneSettledCommandTasks = (
   }
 };
 
+export const findLatestCommandTask = (
+  tasks: Map<string, TerminalCommandTask>,
+  {
+    chatSessionId,
+    workspaceRoot,
+    panelScope,
+  }: {
+    chatSessionId: string;
+    workspaceRoot: string | null;
+    panelScope: string;
+  },
+): TerminalCommandTask | undefined =>
+  [...tasks.values()]
+    .reverse()
+    .find(
+      (task) =>
+        task.chatSessionId === chatSessionId &&
+        task.workspaceRoot === workspaceRoot &&
+        task.panelScope === panelScope,
+    );
+
 export const isCommandTaskOwnershipCurrent = ({
   taskId,
   task,
@@ -356,8 +386,9 @@ const requestGlobalTerminalCleanup = (terminalId: string): boolean => {
   return flushGlobalTerminalCleanup(terminalId);
 };
 
-type TerminalTab = {
+export type TerminalTab = {
   id: string;
+  chatSessionId?: string;
 };
 
 type TerminalHistoryEntry = {
@@ -385,6 +416,20 @@ type TerminalOutputChunk = {
 const createTerminalTab = (): TerminalTab => ({
   id: `terminal-tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 });
+
+export const getTerminalTabsAfterClose = (
+  tabs: TerminalTab[],
+  tabId: string,
+  replacementTab: TerminalTab,
+): TerminalTab[] => {
+  const closingTab = tabs.find((tab) => tab.id === tabId);
+  if (!closingTab || (tabs.length <= 1 && !closingTab.chatSessionId)) {
+    return tabs;
+  }
+  return tabs.length === 1
+    ? [replacementTab]
+    : tabs.filter((tab) => tab.id !== tabId);
+};
 
 const createSimulatedTerminalState = (): SimulatedTerminalState => ({
   history: [],
@@ -823,7 +868,7 @@ export const mergeCommandTask = ({
     command: current?.command ?? base?.command ?? "",
     commandMarkerId: current?.commandMarkerId ?? base?.commandMarkerId ?? 0,
     terminalId: patch.terminalId ?? current?.terminalId ?? base?.terminalId,
-    status: (patch.status as CommandTaskStatus) ?? current?.status ?? base?.status ?? "started",
+    status: patch.status ?? current?.status ?? base?.status ?? "started",
     startedAt: current?.startedAt ?? base?.startedAt ?? now,
     updatedAt: now,
     finishedAt: patch.finishedAt ?? current?.finishedAt ?? base?.finishedAt,
@@ -832,6 +877,9 @@ export const mergeCommandTask = ({
       patch.inputGeneration ??
       current?.inputGeneration ??
       base?.inputGeneration,
+    chatSessionId: patch.chatSessionId ?? current?.chatSessionId ?? base?.chatSessionId,
+    workspaceRoot: patch.workspaceRoot ?? current?.workspaceRoot ?? base?.workspaceRoot,
+    panelScope: patch.panelScope ?? current?.panelScope ?? base?.panelScope,
   };
 };
 
@@ -881,6 +929,7 @@ const TerminalPanel = forwardRef(
   const terminalTabsRef = useRef<TerminalTab[]>(terminalTabs);
   const [activeTerminalTabId, setActiveTerminalTabId] = useState("terminal-tab-initial");
   const [terminalSessionRevision, setTerminalSessionRevision] = useState(0);
+  const [, setCommandTaskRevision] = useState(0);
   const [simulatedTerminalStates, setSimulatedTerminalStates] = useState<
     Record<string, SimulatedTerminalState>
   >(() => ({
@@ -1539,7 +1588,7 @@ const TerminalPanel = forwardRef(
     (): TerminalBridgeHandle => ({
       executeInTerminal: async (
         command: string,
-        options?: { signal?: AbortSignal },
+        options?: { signal?: AbortSignal; chatSessionId?: string },
       ): Promise<ExecuteInTerminalResult> => {
         console.log("📡 executeInTerminal called with command:", command);
         console.log("📡 useRealTerminal:", useRealTerminal, "isOpen:", isOpen);
@@ -1549,7 +1598,69 @@ const TerminalPanel = forwardRef(
           return { success: false, error: "Terminal not available" };
         }
 
-        const session = getActiveTerminalSession();
+        const commandWorkspaceRoot = workingDirRef.current;
+        let session = getActiveTerminalSession();
+        if (options?.chatSessionId) {
+          const workspaceRoot = workingDirRef.current;
+          if (!workspaceRoot) {
+            return { success: false, error: "No workspace for the chat terminal" };
+          }
+          try {
+            const owned = await ownedTerminals.ensure(workspaceRoot, options.chatSessionId,
+              (terminal, output) => {
+                const key = getScopedSessionKey(getWorkspaceSessionKey(terminal.workspaceRoot, `chat-${terminal.chatSessionId}`));
+                appendTerminalOutputChunk(output, "terminal", terminal.terminalId);
+                updateTerminalCwdFromOutput(output, terminal.terminalId, key);
+                updateLastCommandFromOutput(output, terminal.terminalId);
+              }, terminalInstanceKey);
+            if (options.signal?.aborted || workingDirRef.current !== workspaceRoot) {
+              if (!ownedTerminals.lifecycle.isBusy(owned.terminalId)) {
+                await ownedTerminals.close(owned.terminalId);
+              }
+              return { success: false, error: "Chat terminal launch was cancelled" };
+            }
+            const tabId = `chat-${options.chatSessionId}`;
+            const sessionKey = getScopedSessionKey(getWorkspaceSessionKey(workspaceRoot, tabId));
+            session = globalTerminalSessions.get(sessionKey);
+            if (session?.terminalId !== owned.terminalId) {
+              const replacedTerminalId = session?.terminalId ?? null;
+              session?.unlisten?.();
+              session?.pendingUnlisten?.();
+              session?.onDataDisposable?.dispose();
+              session?.term?.dispose();
+
+              if (replacedTerminalId && replacedTerminalId !== owned.terminalId) {
+                discardTerminalBuffer(replacedTerminalId);
+                try {
+                  if (ownedTerminals.owns(replacedTerminalId)) {
+                    await ownedTerminals.close(replacedTerminalId);
+                  } else {
+                    await invoke("close_terminal", { terminalId: replacedTerminalId });
+                  }
+                } catch (closeError) {
+                  console.warn("Failed to close replaced chat terminal session:", closeError);
+                }
+              }
+
+              globalTerminalSessions.set(sessionKey, {
+                terminalId: owned.terminalId, reuseTerminalId: owned.terminalId,
+                term: null, fitAddon: null, currentContainer: null,
+                onDataDisposable: null, unlisten: null,
+              });
+              session = globalTerminalSessions.get(sessionKey);
+              setTerminalSessionRevision((revision) => revision + 1);
+            }
+            if (!terminalTabsRef.current.some((tab) => tab.id === tabId)) {
+              const tabs = [...terminalTabsRef.current, { id: tabId, chatSessionId: options.chatSessionId }];
+              terminalTabsRef.current = tabs;
+              setTerminalTabs(tabs);
+            }
+            setActiveTerminalTabId(tabId);
+          } catch (error) {
+            console.error("Failed to create chat terminal:", error);
+            return { success: false, error: error instanceof Error ? error.message : String(error) };
+          }
+        }
         console.log(
           "📡 Session found:",
           !!session,
@@ -1579,6 +1690,14 @@ const TerminalPanel = forwardRef(
                 abortError.name = "AbortError";
                 throw abortError;
               }
+              if (options?.chatSessionId && workingDirRef.current !== commandWorkspaceRoot) {
+                throw new Error("Workspace changed before the chat command could be launched");
+              }
+              if (
+                !(await ownedTerminals.lifecycle.waitUntilAvailable(terminalId))
+              ) {
+                throw new Error("A command is still running on this chat terminal; stop it or close the terminal first");
+              }
 
               // The output marker, synthetic command chunk, ownership claim,
               // task registration, and PTY write must be ordered together.
@@ -1589,15 +1708,32 @@ const TerminalPanel = forwardRef(
               lastExecutedCommandByTerminalIdRef.current.set(terminalId, command);
               const startedAt = Date.now();
               const inputGeneration = claimTerminalForNewInput(terminalId);
-              pendingWorkspaceSignalRef.current += submittedLineCount;
-              upsertCommandTask(taskId, {}, {
+              if (!ownedTerminals.owns(terminalId)) {
+                pendingWorkspaceSignalRef.current += submittedLineCount;
+              }
+              const task = upsertCommandTask(taskId, {}, {
                 command,
                 commandMarkerId: markerId,
                 terminalId,
                 status: "running",
                 startedAt,
                 inputGeneration,
+                chatSessionId: options?.chatSessionId,
+                workspaceRoot: commandWorkspaceRoot ?? undefined,
+                panelScope: terminalInstanceKey,
               });
+              if (ownedTerminals.owns(terminalId)) {
+                ownedTerminals.lifecycle.start(task, (updated) => {
+                  upsertCommandTask(taskId, updated);
+                  setCommandTaskRevision((revision) => revision + 1);
+                  if (updated.exitCode !== undefined && updated.workspaceRoot) {
+                    eventBus.emit(Events.WORKSPACE_FILES_CHANGED, {
+                      path: updated.workspaceRoot, tool: "terminalCommand", recursive: true,
+                    });
+                  }
+                });
+                setCommandTaskRevision((revision) => revision + 1);
+              }
 
               try {
                 await invoke("write_to_terminal", {
@@ -1605,10 +1741,14 @@ const TerminalPanel = forwardRef(
                   data: terminalInput,
                 });
               } catch (writeError) {
-                pendingWorkspaceSignalRef.current = Math.max(
-                  0,
-                  pendingWorkspaceSignalRef.current - submittedLineCount,
-                );
+                ownedTerminals.lifecycle.launchFailed(taskId,
+                  writeError instanceof Error ? writeError.message : String(writeError));
+                if (!ownedTerminals.owns(terminalId)) {
+                  pendingWorkspaceSignalRef.current = Math.max(
+                    0,
+                    pendingWorkspaceSignalRef.current - submittedLineCount,
+                  );
+                }
                 upsertCommandTask(taskId, {
                   status: "failed",
                   finishedAt: Date.now(),
@@ -1667,6 +1807,10 @@ const TerminalPanel = forwardRef(
         const trackedTask = taskId
           ? terminalCommandTasksRef.current.get(taskId)
           : undefined;
+        if (taskId && ownedTerminals.lifecycle.getTask(taskId)) {
+          const result = await ownedTerminals.lifecycle.wait(taskId, { timeoutMs, signal });
+          return { ...result, output: sanitizeTerminalOutputForDisplay(result.output).trim() };
+        }
         const hasTrackedTask = Boolean(taskId && trackedTask);
         const resolvedTerminalId = trackedTask?.terminalId;
 
@@ -1682,7 +1826,7 @@ const TerminalPanel = forwardRef(
         const requireMatchingCommand =
           typeof expectedCommand === "string" && expectedCommand.trim().length > 0;
 
-        if (hasTrackedTask && taskId) {
+        if (hasTrackedTask && taskId && trackedTask?.finishedAt === undefined) {
           upsertCommandTask(taskId, { status: "running" });
         }
 
@@ -1858,11 +2002,6 @@ const TerminalPanel = forwardRef(
               status: "failed",
               finishedAt: Date.now(),
             });
-          } else if (timedOut) {
-            upsertCommandTask(taskId, {
-              status: "timed_out",
-              finishedAt: Date.now(),
-            });
           }
         }
 
@@ -1877,7 +2016,7 @@ const TerminalPanel = forwardRef(
         // before the command (and its filesystem changes) actually finished.
 
         return {
-          success: true,
+          success: completed ? completionExitCode === 0 : true,
           output,
           chunkCount: matchedChunks.length,
           completed,
@@ -1941,6 +2080,7 @@ const TerminalPanel = forwardRef(
                   terminalId,
                   data: "\x03",
                 });
+                ownedTerminals.lifecycle.cancelling(taskId);
                 return { success: true };
               },
             );
@@ -2005,8 +2145,11 @@ const TerminalPanel = forwardRef(
       getOutput: ({
         sinceChunkId,
         maxChars = MAX_TERMINAL_CAPTURE_CHARS,
+        taskId,
       }: GetTerminalOutputParams = {}): GetTerminalOutputResult => {
-        const activeTerminalId = getActiveTerminalSession()?.terminalId as
+        const activeTerminalId = (taskId
+          ? terminalCommandTasksRef.current.get(taskId)?.terminalId
+          : getActiveTerminalSession()?.terminalId) as
           | string
           | undefined;
         if (!activeTerminalId) {
@@ -2085,8 +2228,9 @@ const TerminalPanel = forwardRef(
       },
       isTerminalReady: () => {
         const session = getActiveTerminalSession();
-        const isReady =
-          useRealTerminal && isOpen && session && session.terminalId;
+        const isReady = Boolean(
+          useRealTerminal && isOpen && session?.terminalId,
+        );
         console.log("🔍 isTerminalReady check:", {
           useRealTerminal,
           isOpen,
@@ -2107,6 +2251,10 @@ const TerminalPanel = forwardRef(
       upsertCommandTask,
       useRealTerminal,
       workingDir,
+      appendTerminalOutputChunk,
+      updateTerminalCwdFromOutput,
+      updateLastCommandFromOutput,
+      terminalInstanceKey,
     ],
   );
 
@@ -2266,11 +2414,14 @@ const TerminalPanel = forwardRef(
           if (isCancelled()) {
             return;
           }
-          updateTerminalCwdFromOutput(event.payload, id ?? undefined, sessionKey);
-          updateLastCommandFromOutput(event.payload, id ?? undefined);
-          appendTerminalOutputChunk(event.payload, "terminal", id ?? undefined);
+          const isOwned = id ? ownedTerminals.owns(id) : false;
+          if (!isOwned) {
+            updateTerminalCwdFromOutput(event.payload, id ?? undefined, sessionKey);
+            updateLastCommandFromOutput(event.payload, id ?? undefined);
+            appendTerminalOutputChunk(event.payload, "terminal", id ?? undefined);
+            handleWorkspaceSignalForOutput(event.payload);
+          }
           term.write(event.payload);
-          handleWorkspaceSignalForOutput(event.payload);
         });
 
         if (id && isCancelled()) {
@@ -2285,12 +2436,16 @@ const TerminalPanel = forwardRef(
           if (isCancelled()) {
             return;
           }
+          if (id && ownedTerminals.owns(id) && !ownedTerminals.lifecycle.isBusy(id)) {
+            term.writeln("\r\nThis terminal is owned by chat. Open a manual terminal to run commands.");
+            return;
+          }
           // Count line endings rather than setting a flag: a paste can submit
           // multiple lines in one event, and each submitted line needs its
           // own slot in pendingWorkspaceSignalRef so its eventual completion
           // signal isn't swallowed by an earlier command's completion.
           const submittedLineCount = countSubmittedTerminalLines(data);
-          if (submittedLineCount > 0) {
+          if (submittedLineCount > 0 && (!id || !ownedTerminals.owns(id))) {
             pendingWorkspaceSignalRef.current += submittedLineCount;
           }
           if (id) {
@@ -2300,7 +2455,7 @@ const TerminalPanel = forwardRef(
                 terminalWriteQueueByTerminalIdRef.current,
                 terminalId,
                 async () => {
-                if (submittedLineCount > 0) {
+                if (submittedLineCount > 0 && !ownedTerminals.owns(terminalId)) {
                   claimTerminalForNewInput(terminalId);
                   terminalActiveTaskIdByTerminalIdRef.current.set(
                     terminalId,
@@ -2465,7 +2620,7 @@ const TerminalPanel = forwardRef(
           // This handles the race where create_terminal succeeded but the session was
           // cleaned up before we could store the terminalId.
           if (id) {
-            invoke("close_terminal", { terminalId: id }).catch((closeErr) =>
+            (ownedTerminals.owns(id) ? ownedTerminals.close(id) : invoke("close_terminal", { terminalId: id })).catch((closeErr) =>
               console.error("Failed to close leaked terminal:", closeErr),
             );
           }
@@ -2534,9 +2689,11 @@ const TerminalPanel = forwardRef(
       // Close backend terminal and wait for completion
       if (session.terminalId) {
         try {
-          await invoke("close_terminal", {
-            terminalId: session.terminalId,
-          });
+          if (ownedTerminals.owns(session.terminalId)) {
+            await ownedTerminals.close(session.terminalId);
+          } else {
+            await invoke("close_terminal", { terminalId: session.terminalId });
+          }
           console.log("✓ Backend terminal closed:", session.terminalId);
         } catch (error) {
           console.error("Failed to close backend terminal:", error);
@@ -2564,7 +2721,7 @@ const TerminalPanel = forwardRef(
         return;
       }
 
-      if (session.terminalId) {
+      if (session.terminalId && !ownedTerminals.owns(session.terminalId)) {
         invoke("pause_terminal_output", { terminalId: session.terminalId }).catch((err) => {
           console.warn("Failed to pause terminal output:", err);
         });
@@ -2690,7 +2847,7 @@ const TerminalPanel = forwardRef(
       // dispose it and prepare to reconnect to the same backend PTY.
       if (term) {
         // Pause backend output before disposing frontend listener
-        if (terminalId) {
+        if (terminalId && !ownedTerminals.owns(terminalId)) {
           invoke("pause_terminal_output", { terminalId }).catch((err) => {
             console.warn("Failed to pause terminal output:", err);
           });
@@ -2754,7 +2911,11 @@ const TerminalPanel = forwardRef(
 
     const closeCancelledTerminal = async (terminalId: string) => {
       try {
-        await invoke("close_terminal", { terminalId });
+        if (ownedTerminals.owns(terminalId)) {
+          await ownedTerminals.close(terminalId);
+        } else {
+          await invoke("close_terminal", { terminalId });
+        }
       } catch (error) {
         console.error("Failed to close cancelled terminal initialization:", error);
       }
@@ -2776,7 +2937,9 @@ const TerminalPanel = forwardRef(
       }
 
       try {
-        await invoke("pause_terminal_output", { terminalId });
+        if (!ownedTerminals.owns(terminalId)) {
+          await invoke("pause_terminal_output", { terminalId });
+        }
       } catch (error) {
         console.warn("Failed to pause cancelled terminal initialization:", error);
         if (globalTerminalSessions.get(sessionKey) === detachedSession) {
@@ -3559,6 +3722,10 @@ const TerminalPanel = forwardRef(
       }
 
       if (session?.terminalId) {
+        if (ownedTerminals.owns(session.terminalId)) {
+          xtermRef.current?.clear();
+          return;
+        }
         try {
           await runSerializedTerminalOperation(
             terminalWriteQueueByTerminalIdRef.current,
@@ -3601,11 +3768,22 @@ const TerminalPanel = forwardRef(
   };
 
   const handleCloseTerminalTab = (tabId: string) => {
-    if (terminalTabs.length <= 1) {
+    const closingTab = terminalTabs.find((tab) => tab.id === tabId);
+    if (!closingTab || (terminalTabs.length <= 1 && !closingTab.chatSessionId)) {
       return;
     }
 
     const tabIndex = terminalTabs.findIndex((tab) => tab.id === tabId);
+    const replacementTab = createTerminalTab();
+    const nextTabs = getTerminalTabsAfterClose(
+      terminalTabs,
+      tabId,
+      replacementTab,
+    );
+    const retainedReplacement =
+      nextTabs.length === 1 && nextTabs[0].id === replacementTab.id
+        ? replacementTab
+        : undefined;
     const workspaceSessionKey = getWorkspaceSessionKey(
       workingDirRef.current || workingDir || "default",
       tabId,
@@ -3615,15 +3793,19 @@ const TerminalPanel = forwardRef(
       console.error("Cleanup error while closing terminal tab:", err),
     );
 
-    setTerminalTabs((prev) => prev.filter((tab) => tab.id !== tabId));
+    setTerminalTabs(nextTabs);
     setSimulatedTerminalStates((prev) => {
       const next = { ...prev };
       delete next[tabId];
+      if (retainedReplacement) {
+        next[retainedReplacement.id] = createSimulatedTerminalState();
+      }
       return next;
     });
 
     if (tabId === activeTerminalTabId) {
       const fallbackTab =
+        retainedReplacement ??
         terminalTabs[tabIndex + 1] ??
         terminalTabs[tabIndex - 1] ??
         terminalTabs.find((tab) => tab.id !== tabId);
@@ -3642,7 +3824,18 @@ const TerminalPanel = forwardRef(
         <div className="terminal-tabs tab-base-strip" role="tablist">
           {terminalTabs.map((tab, index) => {
             const isActive = tab.id === activeTerminalTab?.id;
-            const tabName = `Terminal ${index + 1}`;
+            const tabName = tab.chatSessionId
+              ? `Chat ${tab.chatSessionId.slice(-8)}`
+              : `Terminal ${index + 1}`;
+            const ownedTask = tab.chatSessionId
+              ? findLatestCommandTask(terminalCommandTasksRef.current, {
+                  chatSessionId: tab.chatSessionId,
+                  workspaceRoot: workingDir,
+                  panelScope: terminalInstanceKey,
+                })
+              : undefined;
+            const taskLabel = ownedTask?.status === "cancelling" ? "stopping"
+              : ownedTask?.status === "running" ? "running" : undefined;
 
             return (
               <div
@@ -3666,15 +3859,17 @@ const TerminalPanel = forwardRef(
                     }
                   }}
                   aria-selected={isActive}
+                  title={tab.chatSessionId ? `Chat session ${tab.chatSessionId}${taskLabel ? ` (${taskLabel})` : ""}` : tabName}
                   role="tab"
                   tabIndex={0}
                 >
                   <span className="terminal-icon">$</span>
                   <span className="terminal-tab-name">
                     {useRealTerminal ? tabName : `${tabName} (Simulated)`}
+                    {taskLabel ? ` (${taskLabel})` : ""}
                   </span>
                 </div>
-                {terminalTabs.length > 1 && (
+                {(terminalTabs.length > 1 || tab.chatSessionId) && (
                   <button
                     type="button"
                     className="terminal-tab-close"

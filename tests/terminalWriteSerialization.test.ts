@@ -1,6 +1,8 @@
 import {
   canDiscardTerminalOwnership,
   flushDeferredTerminalCleanup,
+  findLatestCommandTask,
+  getTerminalTabsAfterClose,
   isCommandTaskOwnershipCurrent,
   pruneSettledCommandTasks,
   runSerializedTerminalOperation,
@@ -70,6 +72,27 @@ describe("runSerializedTerminalOperation", () => {
       "command-marker",
       "command-write",
     ]);
+  });
+});
+
+describe("getTerminalTabsAfterClose", () => {
+  const replacement = { id: "manual-replacement" };
+
+  it("replaces a sole chat-owned tab with a manual tab", () => {
+    expect(
+      getTerminalTabsAfterClose(
+        [{ id: "chat-a", chatSessionId: "chat-a" }],
+        "chat-a",
+        replacement,
+      ),
+    ).toEqual([replacement]);
+  });
+
+  it("retains a sole manual tab", () => {
+    const manualTab = { id: "manual-a" };
+    expect(
+      getTerminalTabsAfterClose([manualTab], "manual-a", replacement),
+    ).toEqual([manualTab]);
   });
 });
 
@@ -165,6 +188,41 @@ describe("isCommandTaskOwnershipCurrent", () => {
         inputGeneration: 4,
       }),
     ).toBe(false);
+  });
+
+  describe("findLatestCommandTask", () => {
+    it("isolates task status by panel scope", () => {
+      const baseTask: CommandTaskInfo = {
+        taskId: "task-panel-1",
+        command: "sleep 10",
+        commandMarkerId: 1,
+        terminalId: "terminal-1",
+        status: "running",
+        startedAt: 1,
+        updatedAt: 1,
+        chatSessionId: "chat-a",
+        workspaceRoot: "/workspace",
+        panelScope: "panel-1",
+      };
+      const otherPanelTask: CommandTaskInfo = {
+        ...baseTask,
+        taskId: "task-panel-2",
+        terminalId: "terminal-2",
+        panelScope: "panel-2",
+      };
+      const tasks = new Map<string, CommandTaskInfo>([
+        [baseTask.taskId, baseTask],
+        [otherPanelTask.taskId, otherPanelTask],
+      ]);
+
+      expect(
+        findLatestCommandTask(tasks, {
+          chatSessionId: "chat-a",
+          workspaceRoot: "/workspace",
+          panelScope: "panel-1",
+        })?.taskId,
+      ).toBe("task-panel-1");
+    });
   });
 
   describe("canDiscardTerminalOwnership", () => {

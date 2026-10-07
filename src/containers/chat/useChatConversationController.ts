@@ -18,6 +18,7 @@ import type { AnyRecord, ChatToolResult } from "./core";
 import type { PendingKeepUndoResumeState } from "./editLifecycleActions";
 import type { TerminalContext } from "../../terminal/types";
 import type { ChatMessagePayload, ContextMessageAttachment } from "./chatMessagePayload";
+import type { TerminalBridgeHandle, WaitForCommandOutputResult } from "../../terminal/bridge";
 
 const isDevelopment = process.env.NODE_ENV !== "production";
 const TERMINAL_REF_TIMEOUT = 6000;
@@ -28,13 +29,8 @@ const POST_INTERRUPT_COMPLETION_WAIT_MS = 5000;
 const ATTACHMENT_PREVIEW_MAX_EDGE_PX = 240;
 const MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH = 180_000;
 
-// Commands like `heroku login`, `gh auth login`, or `az login` legitimately
-// block waiting on an out-of-band step (finishing an OAuth flow in a
-// browser, entering a device code, etc.) that can easily take far longer
-// than DEFAULT_TERMINAL_OUTPUT_WAIT_MS. Without a check, the ordinary
-// "wait timed out -> interrupt the process" handling below would send
-// Ctrl+C to a login that's still in progress and report it back to chat as
-// failed, when really the user just hadn't finished signing in yet.
+// Retained for callers that need login-prompt hints. Command lifetime no
+// longer depends on this classification: all commands wait for completion.
 //
 // Rather than guessing this from the command's name/arguments (which
 // requires either a fragile text match or a maintained allowlist of
@@ -509,16 +505,23 @@ export const executeCommandConfirmation = async ({
   terminalRef,
   onOpenTerminal,
   abortSignal,
+  chatSessionId,
 }: {
   confirmation: AnyRecord;
-  terminalRef?: any;
+  terminalRef?: {
+    current?: Pick<TerminalBridgeHandle, "executeInTerminal" | "waitForCommandOutput" | "getOutput" | "isTerminalReady" | "interruptCommand"> | null;
+  };
   onOpenTerminal?: () => void;
   abortSignal?: AbortSignal;
+  chatSessionId?: string | null;
 }): Promise<CommandExecutionResult> => {
   const isTauriMode = isTauri();
 
   if (isTauriMode) {
     throwIfAborted(abortSignal);
+    if (chatSessionId === null) {
+      throw new Error("A chat session must be ready before launching its terminal command");
+    }
 
     if (onOpenTerminal && !terminalRef?.current?.isTerminalReady?.()) {
       onOpenTerminal();
@@ -571,10 +574,13 @@ export const executeCommandConfirmation = async ({
 
       if (!interruptRequested) {
         interruptRequested = true;
-        interruptPromise = interrupt(taskId).then(
-          () => undefined,
-          () => undefined,
-        );
+        interruptPromise = interrupt(taskId).then((result) => {
+          if (!result.success) {
+            console.error("Terminal interruption failed:", result.error);
+          }
+        }, (error: unknown) => {
+          console.error("Terminal interruption failed:", error);
+        });
       }
       return interruptPromise ?? Promise.resolve();
     };
@@ -587,6 +593,7 @@ export const executeCommandConfirmation = async ({
       const terminalExecutionResult =
         await launchBridge.executeInTerminal(confirmation.command, {
           signal: abortSignal,
+          ...(chatSessionId ? { chatSessionId } : {}),
         });
 
       const commandMarkerId = terminalExecutionResult?.commandMarkerId;
@@ -608,33 +615,16 @@ export const executeCommandConfirmation = async ({
         typeof confirmation?.toolArgs?.timeout === "number"
           ? Number(confirmation.toolArgs.timeout)
           : NaN;
-      // Note: this intentionally keeps the ordinary (bounded) polling
-      // interval below rather than widening it to MAX_TERMINAL_OUTPUT_WAIT_MS.
-      // The retry loop already gives a detected login prompt unlimited
-      // effective wait time by re-issuing this wait on every timeout;
-      // widening the interval itself would instead make a single wait
-      // uninterruptible for up to 10 minutes, since waitForCommandOutput
-      // can't be aborted mid-flight - only observed once it returns -
-      // which would badly delay user cancellation.
+      // This bounds one observation, not the command's execution lifetime.
       const waitTimeoutMs = Number.isFinite(toolTimeoutMsRaw)
         ? Math.max(DEFAULT_TERMINAL_OUTPUT_WAIT_MS, Math.min(toolTimeoutMsRaw + 2000, MAX_TERMINAL_OUTPUT_WAIT_MS))
         : DEFAULT_TERMINAL_OUTPUT_WAIT_MS;
 
       if (typeof commandMarkerId === "number") {
         if (typeof waitForCommandOutput === "function") {
-          // The command has already been written to the PTY at this point, so
-          // unlike the earlier waits above, abandoning this one early would
-          // only stop the JS side from watching it — the underlying process
-          // would keep running with nothing left guarding against a new turn
-          // overlapping with it. So on abort we still (a) send a best-effort
-          // terminal interrupt (Ctrl+C, via the abort listener registered
-          // above) and (b) fall through below to the same post-interrupt
-          // confirmation wait used for an ordinary timeout — passing
-          // abortSignal here only lets this particular wait return sooner
-          // once cancelled (aborted: true) instead of sitting out its full
-          // bounded interval; it does not skip waiting for the command to
-          // actually stop.
-          let polledOutput: AnyRecord = await waitForCommandOutput({
+          // Once written to the PTY, cancellation must interrupt the process
+          // and confirm its end, not merely abandon this observation.
+          let polledOutput: WaitForCommandOutputResult = await waitForCommandOutput({
             sinceChunkId: commandMarkerId,
             taskId,
             timeoutMs: waitTimeoutMs,
@@ -647,25 +637,13 @@ export const executeCommandConfirmation = async ({
             );
           }
 
-          // Commands blocked on an out-of-band step (finishing a browser
-          // OAuth flow, entering a device code, etc.) have no fixed upper
-          // bound. Rather than giving up and interrupting the process once
-          // a single wait cycle times out, keep re-issuing the wait - i.e.
-          // keep listening to the command - for as long as its own output
-          // actually looks like it's showing the user such a prompt, it's
-          // still just timing out (not actually done), and nobody has asked
-          // to cancel it. The user explicitly killing the task
-          // (abortRequested, set by the abort listener above, which also
-          // sends Ctrl+C) is the only thing that breaks this loop early.
+          // Quiet builds and interactive commands both remain running until
+          // the shell reports completion or the user explicitly stops them.
           while (
             !abortRequested &&
             polledOutput?.aborted !== true &&
             polledOutput?.timedOut === true &&
-            polledOutput?.completed !== true &&
-            outputLikelyIndicatesInteractiveLoginPrompt(
-              polledOutput?.output,
-              confirmation?.command,
-            )
+            polledOutput?.completed !== true
           ) {
             throwIfAborted(abortSignal);
             polledOutput = await waitForCommandOutput({
@@ -682,17 +660,13 @@ export const executeCommandConfirmation = async ({
           }
 
           if (
-            (polledOutput?.timedOut === true ||
+            (abortRequested ||
               polledOutput?.aborted === true) &&
             polledOutput?.completed !== true
           ) {
-            // A wait timeout (or a cancellation that cut this wait short) is
-            // not process completion. Interrupt the task while ownership is
-            // still verified (a no-op if the abort listener above already
-            // sent it), then allow a bounded grace wait for its completion
-            // signal. If the process ignores SIGINT or the signal never
-            // arrives, fail explicitly instead of keeping the
-            // confirmation/session guard active forever.
+            // Cancellation requests SIGINT, then waits briefly for proof
+            // that the command stopped. An unacknowledged stop keeps the
+            // terminal reserved even after this chat wait settles.
             await interruptLaunchedTask();
             polledOutput = await waitForCommandOutput({
               sinceChunkId: commandMarkerId,
@@ -708,21 +682,21 @@ export const executeCommandConfirmation = async ({
           }
 
           if (polledOutput?.timedOut === true && polledOutput?.completed !== true) {
-            if (typeof taskId === "string") {
-              launchBridge.markCommandTaskFailed?.(
-                taskId,
-                "Command did not finish after interruption",
-              );
-            }
             throw new Error(
-              `Terminal command ${taskId || "unknown"} did not finish after interruption`,
+              `Terminal command ${taskId || "unknown"} did not finish after interruption; its terminal is still reserved. Close that terminal to terminate it.`,
             );
+          }
+          if (polledOutput.terminalLost || polledOutput.error) {
+            throw new Error(polledOutput.error || "Terminal ended before command completion");
           }
 
           throwIfAborted(abortSignal);
+          if (polledOutput.completed !== true) {
+            throw new Error("Terminal did not provide a verified command completion");
+          }
 
           if (!polledOutput?.output && typeof getOutput === "function") {
-            const fallback = getOutput({ sinceChunkId: commandMarkerId });
+            const fallback = getOutput({ sinceChunkId: commandMarkerId, taskId });
             return {
               result: {
                 ...(typeof taskId === "string" ? { taskId } : {}),
@@ -740,29 +714,10 @@ export const executeCommandConfirmation = async ({
             },
           };
         }
-
-        if (typeof getOutput === "function") {
-          throwIfAborted(abortSignal);
-          const snapshot = getOutput({ sinceChunkId: commandMarkerId });
-          return {
-            result: {
-              ...(typeof taskId === "string" ? { taskId } : {}),
-              commandMarkerId,
-              output: snapshot.output,
-              chunkCount: snapshot.chunkCount,
-            },
-          };
-        }
       }
 
       throwIfAborted(abortSignal);
-      return {
-        result: {
-          output: "Command sent to terminal",
-          ...(typeof taskId === "string" ? { taskId } : {}),
-          ...(typeof commandMarkerId === "number" ? { commandMarkerId } : {}),
-        },
-      };
+      throw new Error("Terminal command launched without completion tracking");
     } finally {
       removeAbortInterruptListener();
     }

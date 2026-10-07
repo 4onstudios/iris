@@ -118,6 +118,7 @@ Object.defineProperty(window, "MutationObserver", {
 });
 
 import TerminalPanel from "../src/terminal/TerminalPanel";
+import type { TerminalBridgeHandle, ExecuteInTerminalResult } from "../src/terminal/bridge";
 
 const flushPromises = async () => {
   await act(async () => {
@@ -187,6 +188,105 @@ describe("TerminalPanel workspace changes", () => {
     container.remove();
     localStorage.clear();
     sessionStorage.clear();
+  });
+
+  it("uses session-owned shells and tracks completion after selecting another terminal", async () => {
+    let terminalCounter = 0;
+    mockFns.invoke.mockImplementation((command: string) =>
+      Promise.resolve(
+        command === "create_terminal" ? `owned-test-${++terminalCounter}` : 0,
+      ),
+    );
+    const listeners = new Map<
+      string,
+      Set<(event: { payload: string }) => void>
+    >();
+    mockFns.listen.mockImplementation(
+      (name: string, callback: (event: { payload: string }) => void) => {
+        const callbacks = listeners.get(name) ?? new Set();
+        callbacks.add(callback);
+        listeners.set(name, callbacks);
+        return Promise.resolve(() => callbacks.delete(callback));
+      },
+    );
+    const bridgeRef = React.createRef<TerminalBridgeHandle>();
+    await act(async () => {
+      root.render(
+        React.createElement(TerminalPanel, {
+          ref: bridgeRef,
+          isOpen: true,
+          instanceId: "owned-wiring",
+        }),
+      );
+    });
+    await flushPromises();
+    let launch: ExecuteInTerminalResult = { success: false };
+    await act(async () => {
+      launch = await bridgeRef.current!.executeInTerminal("sleep 40", {
+        chatSessionId: "chat-a",
+      });
+    });
+    await flushPromises();
+    expect(launch.success).toBe(true);
+    expect(mockFns.invoke).toHaveBeenCalledWith("create_terminal", {
+      workingDir: "/workspace/one",
+      startPaused: true,
+    });
+    const task = bridgeRef.current!.getCommandTaskStatus!(launch.taskId!);
+    expect(task).toMatchObject({
+      chatSessionId: "chat-a",
+      workspaceRoot: "/workspace/one",
+      terminalId: "owned-test-2",
+      status: "running",
+    });
+    expect(terminalCounter).toBe(2);
+
+    await act(async () => {
+      container.querySelector<HTMLElement>("[role=tab]")!.click();
+    });
+    await flushPromises();
+    expect(mockFns.invoke).not.toHaveBeenCalledWith("pause_terminal_output", {
+      terminalId: "owned-test-2",
+    });
+    await act(async () => {
+      for (const listener of listeners.get("terminal-output-owned-test-2") ??
+        []) {
+        listener({ payload: "\x1b]633;E;sleep\\x2040\x07\x1b]633;D;0\x07" });
+      }
+    });
+    expect(
+      await bridgeRef.current!.waitForCommandOutput({
+        taskId: launch.taskId,
+        sinceChunkId: launch.commandMarkerId!,
+        timeoutMs: 1,
+      }),
+    ).toMatchObject({ completed: true, exitCode: 0 });
+
+    let secondLaunch: ExecuteInTerminalResult = { success: false };
+    await act(async () => {
+      secondLaunch = await bridgeRef.current!.executeInTerminal("sleep 40", {
+        chatSessionId: "chat-b",
+      });
+    });
+    await flushPromises();
+    expect(
+      bridgeRef.current!.getCommandTaskStatus!(secondLaunch.taskId!)
+        ?.terminalId,
+    ).toBe("owned-test-3");
+    expect(terminalCounter).toBe(3);
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>("[aria-label=\"Close Chat chat-b\"]")!
+        .click();
+    });
+    await flushPromises();
+    expect(
+      await bridgeRef.current!.waitForCommandOutput({
+        taskId: secondLaunch.taskId,
+        sinceChunkId: secondLaunch.commandMarkerId!,
+        timeoutMs: 1,
+      }),
+    ).toMatchObject({ terminalLost: true, success: false });
   });
 
   it("creates a fresh terminal session for the new workspace when the folder changes while open", async () => {

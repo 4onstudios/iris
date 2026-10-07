@@ -46,7 +46,7 @@ import {
 } from "./responseBranchProcessor";
 import { shouldWaitForKeepUndoNavigation } from "./keepUndoResume";
 import type { AnyRecord, ChatToolResult } from "./core";
-import { startSequentialCommandConfirmations } from "./commandConfirmationFlow";
+import { isCommandExecutionFailure, startSequentialCommandConfirmations } from "./commandConfirmationFlow";
 import type { PendingKeepUndoResumeState } from "./editLifecycleActions";
 
 const isDevelopment = process.env.NODE_ENV !== "production";
@@ -423,6 +423,7 @@ type RunConversationLoopParams<T extends AnyRecord> = {
     terminalRef?: any;
     onOpenTerminal?: () => void;
     abortSignal?: AbortSignal;
+    chatSessionId?: string | null;
     onCommand?: (e: any) => void;
   }) => Promise<{ result: AnyRecord }>;
   filterUnseenConfirmations: (confirmations: AnyRecord[]) => AnyRecord[];
@@ -948,15 +949,20 @@ export async function runConversationLoop<T extends AnyRecord>({
                 terminalRef,
                 onOpenTerminal,
                 abortSignal,
+                chatSessionId,
                 onCommand: (e) => {
                   e.preventDefault();
                 },
               });
+              const executionFailed = isCommandExecutionFailure(execData.result);
+              if (executionFailed) {
+                failedApprovals++;
+              }
               autoExecutedToolResults.push({
                 tool: confirmation.toolName,
                 name: confirmation.toolName,
                 args: confirmation.toolArgs,
-                status: execData.result?.success ? "completed" : "failed",
+                status: executionFailed ? "failed" : "completed",
                 result: execData.result,
               });
               markResolvedFromKeys(confirmationKeys);
@@ -1016,6 +1022,7 @@ export async function runConversationLoop<T extends AnyRecord>({
           executeCommandConfirmation,
           terminalRef,
           onOpenTerminal,
+          chatSessionId,
           confirmationFlowActiveRef,
           invalidatedConfirmationFlowTokensRef,
           confirmationFlowExecutingRef,

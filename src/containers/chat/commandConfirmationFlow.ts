@@ -3,6 +3,9 @@ import type { AnyRecord, ChatToolResult } from "./core";
 
 type SetMessagesFn = Dispatch<SetStateAction<AnyRecord[]>>;
 
+export const isCommandExecutionFailure = (result: { success?: boolean; exitCode?: number }): boolean =>
+  result.success === false || (typeof result.exitCode === "number" && result.exitCode !== 0);
+
 type OnSendMessageFn = (
   message: string,
   isRegeneration?: boolean,
@@ -26,6 +29,7 @@ type ExecuteCommandConfirmationFn = (args: {
   confirmation: AnyRecord;
   terminalRef?: any;
   onOpenTerminal?: () => void;
+  chatSessionId?: string | null;
   abortSignal?: AbortSignal;
 }) => Promise<{ result: AnyRecord }>;
 
@@ -40,6 +44,7 @@ type StartSequentialCommandConfirmationsArgs = {
   executeCommandConfirmation: ExecuteCommandConfirmationFn;
   terminalRef?: any;
   onOpenTerminal?: () => void;
+  chatSessionId?: string | null;
   // Holds 0 when no confirmation flow is active, or the token identifying
   // whichever flow is currently active from the moment its first card is
   // shown until the entire chain (approve/skip -> execute -> continuation)
@@ -249,7 +254,7 @@ function setConfirmationCompletedMessage(
                   ? `Always allow rule saved as \`${savedRule.ruleKey}\`. `
                   : "Always allow rule saved. "
                 : ""
-            }Command completed.${
+            }Command ${isCommandExecutionFailure(execResult) ? "failed" : "completed"}.${
               exitCode !== undefined ? `\n\n**Exit code:** ${exitCode}` : ""
             }`,
             isLoading: false,
@@ -445,6 +450,7 @@ export function startSequentialCommandConfirmations({
   executeCommandConfirmation,
   terminalRef,
   onOpenTerminal,
+  chatSessionId,
   confirmationFlowActiveRef,
   invalidatedConfirmationFlowTokensRef,
   confirmationFlowExecutingRef,
@@ -597,13 +603,14 @@ export function startSequentialCommandConfirmations({
           terminalRef,
           onOpenTerminal,
           abortSignal: flowAbortController.signal,
+          chatSessionId,
         });
 
         resolvedConfirmationResults.push({
           tool: confirmation.toolName,
           name: confirmation.toolName,
           args: confirmation.toolArgs,
-          status: "completed",
+          status: isCommandExecutionFailure(execData.result) ? "failed" : "completed",
           result: execData.result,
         });
 

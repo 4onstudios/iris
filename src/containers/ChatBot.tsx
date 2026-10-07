@@ -1550,6 +1550,49 @@ const ChatBot = ({
   }, [messages]);
   pendingCommandConfirmationRef.current = Boolean(activeCommandConfirmation);
 
+  const commandFocusOwnerRef = useRef<{
+    sessionId: string | null;
+    element: Element | null;
+    movedAway: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    const markMovedAway = (event: PointerEvent) => {
+      if (commandFocusOwnerRef.current && event.target instanceof Node &&
+          !footerRef.current?.contains(event.target)) {
+        commandFocusOwnerRef.current.movedAway = true;
+      }
+    };
+    document.addEventListener("pointerdown", markMovedAway);
+    return () => document.removeEventListener("pointerdown", markMovedAway);
+  }, []);
+
+  useEffect(() => {
+    if (activeRunningCommand && !commandFocusOwnerRef.current) {
+      commandFocusOwnerRef.current = {
+        sessionId: activeChatSessionId,
+        element: document.activeElement,
+        movedAway: document.activeElement !== document.body &&
+          !footerRef.current?.contains(document.activeElement),
+      };
+    }
+    const owner = commandFocusOwnerRef.current;
+    if (!owner) return;
+    if (owner.sessionId !== activeChatSessionId || isSessionTransitioning || !isExpanded) {
+      commandFocusOwnerRef.current = null;
+      return;
+    }
+    if (activeRunningCommand || activeCommandConfirmation || isConfirmationFlowActive || isGenerating) {
+      return;
+    }
+    commandFocusOwnerRef.current = null;
+    if (!owner.movedAway &&
+        (document.activeElement === owner.element || document.activeElement === document.body)) {
+      footerRef.current?.querySelector<HTMLTextAreaElement>(".chatbot-composer-textarea:not(:disabled)")?.focus();
+    }
+  }, [activeRunningCommand, activeCommandConfirmation, activeChatSessionId,
+    isConfirmationFlowActive, isGenerating, isSessionTransitioning, isExpanded]);
+
   // isConfirmationFlowActive comes straight from useChatConversationController,
   // which is the single place that derives it from confirmationFlowVersion
   // (see isConfirmationFlowGuardActive in commandConfirmationFlow.ts).
