@@ -69,7 +69,10 @@ const syncCargoTomlVersion = async (version) => {
   }
 
   if (changed) {
-    await fs.writeFile(cargoTomlPath, `${lines.join("\n")}\n`, "utf8");
+    // `lines` came from splitting on newlines, so joining restores the
+    // original trailing newline; appending another one would add a blank
+    // line on every release.
+    await fs.writeFile(cargoTomlPath, lines.join("\n"), "utf8");
   }
 };
 
