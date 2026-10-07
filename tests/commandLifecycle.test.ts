@@ -149,6 +149,49 @@ describe("CommandLifecycle", () => {
     }
   });
 
+  it("waits through speculative grace before allowing the next command", async () => {
+    jest.useFakeTimers();
+    try {
+      const lifecycle = new CommandLifecycle();
+      lifecycle.start(task());
+      lifecycle.output(
+        "terminal-a",
+        commandSignal("sleep 40") + completionSignal(0),
+      );
+
+      const available = lifecycle.waitUntilAvailable("terminal-a");
+      await jest.advanceTimersByTimeAsync(100);
+      await expect(available).resolves.toBe(true);
+      expect(() =>
+        lifecycle.start(task("terminal-a", "task-b")),
+      ).not.toThrow();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("keeps an approved command blocked when queued shell input is observed", async () => {
+    jest.useFakeTimers();
+    try {
+      const lifecycle = new CommandLifecycle();
+      lifecycle.start(task());
+      lifecycle.output(
+        "terminal-a",
+        commandSignal("sleep 40") + completionSignal(0),
+      );
+
+      const available = lifecycle.waitUntilAvailable("terminal-a");
+      lifecycle.output("terminal-a", commandSignal("echo queued"));
+      await jest.advanceTimersByTimeAsync(100);
+      expect(lifecycle.isBusy("terminal-a")).toBe(true);
+
+      lifecycle.output("terminal-a", completionSignal(0));
+      await expect(available).resolves.toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   describe("OwnedTerminalRegistry", () => {
     const setup = () => {
       const outputs = new Map<string, (output: string) => void>();

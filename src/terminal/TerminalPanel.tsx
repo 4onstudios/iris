@@ -386,7 +386,7 @@ const requestGlobalTerminalCleanup = (terminalId: string): boolean => {
   return flushGlobalTerminalCleanup(terminalId);
 };
 
-type TerminalTab = {
+export type TerminalTab = {
   id: string;
   chatSessionId?: string;
 };
@@ -416,6 +416,20 @@ type TerminalOutputChunk = {
 const createTerminalTab = (): TerminalTab => ({
   id: `terminal-tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 });
+
+export const getTerminalTabsAfterClose = (
+  tabs: TerminalTab[],
+  tabId: string,
+  replacementTab: TerminalTab,
+): TerminalTab[] => {
+  const closingTab = tabs.find((tab) => tab.id === tabId);
+  if (!closingTab || (tabs.length <= 1 && !closingTab.chatSessionId)) {
+    return tabs;
+  }
+  return tabs.length === 1
+    ? [replacementTab]
+    : tabs.filter((tab) => tab.id !== tabId);
+};
 
 const createSimulatedTerminalState = (): SimulatedTerminalState => ({
   history: [],
@@ -1679,7 +1693,9 @@ const TerminalPanel = forwardRef(
               if (options?.chatSessionId && workingDirRef.current !== commandWorkspaceRoot) {
                 throw new Error("Workspace changed before the chat command could be launched");
               }
-              if (ownedTerminals.lifecycle.isBusy(terminalId)) {
+              if (
+                !(await ownedTerminals.lifecycle.waitUntilAvailable(terminalId))
+              ) {
                 throw new Error("A command is still running on this chat terminal; stop it or close the terminal first");
               }
 
@@ -3752,11 +3768,22 @@ const TerminalPanel = forwardRef(
   };
 
   const handleCloseTerminalTab = (tabId: string) => {
-    if (terminalTabs.length <= 1) {
+    const closingTab = terminalTabs.find((tab) => tab.id === tabId);
+    if (!closingTab || (terminalTabs.length <= 1 && !closingTab.chatSessionId)) {
       return;
     }
 
     const tabIndex = terminalTabs.findIndex((tab) => tab.id === tabId);
+    const replacementTab = createTerminalTab();
+    const nextTabs = getTerminalTabsAfterClose(
+      terminalTabs,
+      tabId,
+      replacementTab,
+    );
+    const retainedReplacement =
+      nextTabs.length === 1 && nextTabs[0].id === replacementTab.id
+        ? replacementTab
+        : undefined;
     const workspaceSessionKey = getWorkspaceSessionKey(
       workingDirRef.current || workingDir || "default",
       tabId,
@@ -3766,15 +3793,19 @@ const TerminalPanel = forwardRef(
       console.error("Cleanup error while closing terminal tab:", err),
     );
 
-    setTerminalTabs((prev) => prev.filter((tab) => tab.id !== tabId));
+    setTerminalTabs(nextTabs);
     setSimulatedTerminalStates((prev) => {
       const next = { ...prev };
       delete next[tabId];
+      if (retainedReplacement) {
+        next[retainedReplacement.id] = createSimulatedTerminalState();
+      }
       return next;
     });
 
     if (tabId === activeTerminalTabId) {
       const fallbackTab =
+        retainedReplacement ??
         terminalTabs[tabIndex + 1] ??
         terminalTabs[tabIndex - 1] ??
         terminalTabs.find((tab) => tab.id !== tabId);
@@ -3838,7 +3869,7 @@ const TerminalPanel = forwardRef(
                     {taskLabel ? ` (${taskLabel})` : ""}
                   </span>
                 </div>
-                {terminalTabs.length > 1 && (
+                {(terminalTabs.length > 1 || tab.chatSessionId) && (
                   <button
                     type="button"
                     className="terminal-tab-close"

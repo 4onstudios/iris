@@ -2,6 +2,7 @@ import {
   canDiscardTerminalOwnership,
   flushDeferredTerminalCleanup,
   findLatestCommandTask,
+  getTerminalTabsAfterClose,
   isCommandTaskOwnershipCurrent,
   pruneSettledCommandTasks,
   runSerializedTerminalOperation,
@@ -71,6 +72,27 @@ describe("runSerializedTerminalOperation", () => {
       "command-marker",
       "command-write",
     ]);
+  });
+});
+
+describe("getTerminalTabsAfterClose", () => {
+  const replacement = { id: "manual-replacement" };
+
+  it("replaces a sole chat-owned tab with a manual tab", () => {
+    expect(
+      getTerminalTabsAfterClose(
+        [{ id: "chat-a", chatSessionId: "chat-a" }],
+        "chat-a",
+        replacement,
+      ),
+    ).toEqual([replacement]);
+  });
+
+  it("retains a sole manual tab", () => {
+    const manualTab = { id: "manual-a" };
+    expect(
+      getTerminalTabsAfterClose([manualTab], "manual-a", replacement),
+    ).toEqual([manualTab]);
   });
 });
 

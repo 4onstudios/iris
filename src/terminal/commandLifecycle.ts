@@ -29,6 +29,7 @@ export class CommandLifecycle {
   private signalBuffers = new Map<string, string>();
   private shellBusyTerminals = new Set<string>();
   private shellBusyTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private shellBusyWaiters = new Map<string, Set<() => void>>();
 
   start(info: CommandTaskInfo, onUpdate?: TrackedCommand["onUpdate"]): void {
     if (!info.terminalId) {
@@ -61,6 +62,24 @@ export class CommandLifecycle {
       this.activeTasks.has(terminalId) ||
       this.shellBusyTerminals.has(terminalId)
     );
+  }
+
+  async waitUntilAvailable(terminalId: string): Promise<boolean> {
+    if (this.activeTasks.has(terminalId)) {
+      return false;
+    }
+    if (!this.shellBusyTerminals.has(terminalId)) {
+      return true;
+    }
+    if (!this.shellBusyTimers.has(terminalId)) {
+      return false;
+    }
+    await new Promise<void>((resolve) => {
+      const waiters = this.shellBusyWaiters.get(terminalId) ?? new Set();
+      waiters.add(resolve);
+      this.shellBusyWaiters.set(terminalId, waiters);
+    });
+    return !this.isBusy(terminalId);
   }
 
   getTask(taskId: string): CommandTaskInfo | undefined {
@@ -236,8 +255,7 @@ export class CommandLifecycle {
     this.shellBusyTerminals.add(terminalId);
     if (releaseAfterGrace) {
       const timer = setTimeout(() => {
-        this.shellBusyTimers.delete(terminalId);
-        this.shellBusyTerminals.delete(terminalId);
+        this.clearShellBusy(terminalId);
       }, SHELL_COMMAND_GRACE_MS);
       this.shellBusyTimers.set(terminalId, timer);
     }
@@ -250,6 +268,13 @@ export class CommandLifecycle {
       this.shellBusyTimers.delete(terminalId);
     }
     this.shellBusyTerminals.delete(terminalId);
+    const waiters = this.shellBusyWaiters.get(terminalId);
+    if (waiters) {
+      this.shellBusyWaiters.delete(terminalId);
+      for (const resolve of waiters) {
+        resolve();
+      }
+    }
   }
 
   private prune(): void {
