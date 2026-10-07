@@ -1587,10 +1587,25 @@ const TerminalPanel = forwardRef(
             const sessionKey = getScopedSessionKey(getWorkspaceSessionKey(workspaceRoot, tabId));
             session = globalTerminalSessions.get(sessionKey);
             if (session?.terminalId !== owned.terminalId) {
+              const replacedTerminalId = session?.terminalId ?? null;
               session?.unlisten?.();
               session?.pendingUnlisten?.();
               session?.onDataDisposable?.dispose();
               session?.term?.dispose();
+
+              if (replacedTerminalId && replacedTerminalId !== owned.terminalId) {
+                discardTerminalBuffer(replacedTerminalId);
+                try {
+                  if (ownedTerminals.owns(replacedTerminalId)) {
+                    await ownedTerminals.close(replacedTerminalId);
+                  } else {
+                    await invoke("close_terminal", { terminalId: replacedTerminalId });
+                  }
+                } catch (closeError) {
+                  console.warn("Failed to close replaced chat terminal session:", closeError);
+                }
+              }
+
               globalTerminalSessions.set(sessionKey, {
                 terminalId: owned.terminalId, reuseTerminalId: owned.terminalId,
                 term: null, fitAddon: null, currentContainer: null,

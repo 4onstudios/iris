@@ -3,7 +3,7 @@
  */
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { CommandLifecycle } from "../src/terminal/commandLifecycle";
@@ -24,6 +24,10 @@ nativeTest(
     const directory = mkdtempSync(
       path.join(tmpdir(), "iris-command-lifecycle-"),
     );
+    const homeDirectory = mkdtempSync(
+      path.join(tmpdir(), "iris-command-lifecycle-home-"),
+    );
+    mkdirSync(homeDirectory, { recursive: true });
     writeFileSync(path.join(directory, ".zshrc"), script[1]);
     const child = spawn(
       "/usr/bin/expect",
@@ -44,7 +48,7 @@ nativeTest(
         cwd: directory,
         env: {
           ...process.env,
-          HOME: directory,
+          HOME: homeDirectory,
           ZDOTDIR: directory,
           TERM: "xterm-256color",
         },
@@ -113,6 +117,7 @@ nativeTest(
       await closed;
       clearTimeout(killTimer);
       rmSync(directory, { recursive: true, force: true });
+      rmSync(homeDirectory, { recursive: true, force: true });
     }
   },
   60000,

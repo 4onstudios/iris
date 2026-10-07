@@ -954,11 +954,15 @@ export async function runConversationLoop<T extends AnyRecord>({
                   e.preventDefault();
                 },
               });
+              const executionFailed = isCommandExecutionFailure(execData.result);
+              if (executionFailed) {
+                failedApprovals++;
+              }
               autoExecutedToolResults.push({
                 tool: confirmation.toolName,
                 name: confirmation.toolName,
                 args: confirmation.toolArgs,
-                status: isCommandExecutionFailure(execData.result) ? "failed" : "completed",
+                status: executionFailed ? "failed" : "completed",
                 result: execData.result,
               });
               markResolvedFromKeys(confirmationKeys);
