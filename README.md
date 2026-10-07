@@ -25,6 +25,25 @@ Then: **Settings → API Keys** → add your OpenAI/Anthropic/Google key → sta
 
 **Feedback?** Star ⭐ the repo if you find AIRIS useful, or [open an issue](https://github.com/4onstudios/iris/issues/new) to share your experience.
 
+### Desktop chat terminals
+
+Chat-approved commands use a dedicated terminal shell for each chat session and
+workspace. Manual terminal tabs remain separate. The chat waits for the shell's
+actual command-completion signal and exit code, including for quiet or
+long-running commands; an output-observation timeout does not interrupt the
+command. Switching terminal tabs or hiding the terminal panel does not stop
+completion tracking.
+
+Use **Stop** to request interruption. If the command ignores the interruption,
+its terminal remains reserved and shows a stopping state; close that terminal
+to terminate it before running another command there. Interactive input is
+available in a chat terminal while its command is running; use a manual tab for
+new manual commands. Switching chat sessions still cancels the active chat run.
+Commands such as development servers keep running until stopped rather than
+being silently treated as completed. Provider-managed ACP commands retain their
+provider's execution policy; stream heartbeats keep quiet ACP turns connected
+without reporting artificial command completion.
+
 ## Why AIRIS?
 
 - 💰 **70-90% potential cost savings** - Intelligent token optimization through semantic caching and knowledge graphs

@@ -18,6 +18,7 @@ import {
   forwardAbortSignal,
   outputLikelyIndicatesInteractiveLoginPrompt,
 } from "../src/containers/chat/useChatConversationController";
+import type { ExecuteInTerminalResult, WaitForCommandOutputResult } from "../src/terminal/bridge";
 
 describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
   it("interrupts the running command on abort and only settles once the wait itself resolves", async () => {
@@ -28,10 +29,10 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
     }));
     const interruptCommand = jest.fn(async () => ({ success: true }));
 
-    let resolveWait: ((value: unknown) => void) | undefined;
+    let resolveWait: ((value: WaitForCommandOutputResult) => void) | undefined;
     const waitForCommandOutput = jest.fn(
       () =>
-        new Promise((resolve) => {
+        new Promise<WaitForCommandOutputResult>((resolve) => {
           resolveWait = resolve;
         }),
     );
@@ -92,6 +93,8 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
       output: "",
       chunkCount: 0,
       timedOut: false,
+      completed: true,
+      exitCode: 130,
     });
     await Promise.resolve();
     await Promise.resolve();
@@ -136,15 +139,15 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
   });
 
   it("interrupts when abort occurs after the PTY write but before launch metadata resolves", async () => {
-    let resolveLaunch: ((value: unknown) => void) | undefined;
+    let resolveLaunch: ((value: ExecuteInTerminalResult) => void) | undefined;
     const executeInTerminal = jest.fn(
       () =>
-        new Promise((resolve) => {
+        new Promise<ExecuteInTerminalResult>((resolve) => {
           resolveLaunch = resolve;
         }),
     );
     const interruptCommand = jest.fn(async () => ({ success: true }));
-    const waitForCommandOutput = jest.fn(async () => ({
+    const waitForCommandOutput = jest.fn<Promise<WaitForCommandOutputResult>, []>(async () => ({
       success: true,
       output: "",
       chunkCount: 0,
@@ -268,7 +271,7 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
     expect(waitForCommandOutput).not.toHaveBeenCalled();
   });
 
-  it("interrupts a timed-out task and keeps waiting for actual completion", async () => {
+  it("keeps polling an ordinary command after a wait window without interrupting it", async () => {
     const executeInTerminal = jest.fn(async () => ({
       success: true,
       commandMarkerId: 12,
@@ -307,7 +310,7 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
       abortSignal: new AbortController().signal,
     });
 
-    expect(interruptCommand).toHaveBeenCalledWith("task-timeout");
+    expect(interruptCommand).not.toHaveBeenCalled();
     expect(waitForCommandOutput).toHaveBeenCalledTimes(2);
     expect(result.result).toMatchObject({
       taskId: "task-timeout",
@@ -379,7 +382,7 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
     });
   });
 
-  it("fails when ownership is lost during the post-interrupt grace wait", async () => {
+  it("fails when ownership is lost during a subsequent wait window", async () => {
     const executeInTerminal = jest.fn(async () => ({
       success: true,
       commandMarkerId: 14,
@@ -421,11 +424,11 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
       }),
     ).rejects.toThrow("lost terminal ownership");
 
-    expect(interruptCommand).toHaveBeenCalledWith("task-grace-superseded");
+    expect(interruptCommand).not.toHaveBeenCalled();
     expect(waitForCommandOutput).toHaveBeenCalledTimes(2);
   });
 
-  it("fails after the bounded post-interrupt wait when completion never arrives", async () => {
+  it("leaves a cancelled task reserved when completion never arrives", async () => {
     const executeInTerminal = jest.fn(async () => ({
       success: true,
       commandMarkerId: 15,
@@ -439,7 +442,15 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
       completed: false,
       timedOut: true,
     };
-    const waitForCommandOutput = jest.fn(async () => timedOutResult);
+    const waitForCommandOutput = jest.fn<Promise<WaitForCommandOutputResult>, []>(async () => ({
+      ...timedOutResult,
+      aborted: true,
+      timedOut: false,
+    })).mockResolvedValueOnce({
+      ...timedOutResult,
+      aborted: true,
+      timedOut: false,
+    }).mockResolvedValueOnce(timedOutResult);
     const markCommandTaskFailed = jest.fn();
     const terminalRef = {
       current: {
@@ -462,10 +473,7 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
 
     expect(interruptCommand).toHaveBeenCalledTimes(1);
     expect(waitForCommandOutput).toHaveBeenCalledTimes(2);
-    expect(markCommandTaskFailed).toHaveBeenCalledWith(
-      "task-stuck",
-      "Command did not finish after interruption",
-    );
+    expect(markCommandTaskFailed).not.toHaveBeenCalled();
   });
 
   it("fails without interrupting when terminal ownership was superseded", async () => {
@@ -570,7 +578,7 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
     const interruptCommand = jest.fn(async () => ({ success: true }));
 
     let waitCallCount = 0;
-    let resolveSecondWait: ((value: unknown) => void) | undefined;
+    let resolveSecondWait: ((value: WaitForCommandOutputResult) => void) | undefined;
     const abortController = new AbortController();
     const waitForCommandOutput = jest.fn(() => {
       waitCallCount += 1;
@@ -586,7 +594,7 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
       if (waitCallCount === 2) {
         // Represents the loop re-listening; only resolves once the
         // abort/interrupt has been observed below, breaking the loop.
-        return new Promise((resolve) => {
+        return new Promise<WaitForCommandOutputResult>((resolve) => {
           resolveSecondWait = resolve;
         });
       }
@@ -650,7 +658,7 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
     );
   });
 
-  it("does not retry a stalled command whose output never looks like an interactive login prompt, even if its arguments mention login", async () => {
+  it("keeps polling a silent command through multiple observation windows", async () => {
     const executeInTerminal = jest.fn(async () => ({
       success: true,
       commandMarkerId: 23,
@@ -672,6 +680,14 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
         chunkCount: 0,
         completed: false,
         timedOut: true,
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        output: "finished",
+        chunkCount: 1,
+        completed: true,
+        timedOut: false,
+        exitCode: 0,
       });
     const terminalRef = {
       current: {
@@ -683,19 +699,19 @@ describe("executeCommandConfirmation (Tauri terminal interrupt)", () => {
       },
     };
 
-    await expect(
-      executeCommandConfirmation({
-        confirmation: { command: "grep login /dev/zero", toolArgs: {} },
-        terminalRef,
-        abortSignal: new AbortController().signal,
-      }),
-    ).rejects.toThrow("did not finish after interruption");
-
-    // Only the initial wait plus the bounded post-interrupt grace wait -
-    // the retry loop never engages because nothing in the (empty) output
-    // ever looked like an interactive login prompt.
-    expect(waitForCommandOutput).toHaveBeenCalledTimes(2);
-    expect(interruptCommand).toHaveBeenCalledWith("task-grep-login");
+    const result = await executeCommandConfirmation({
+      confirmation: { command: "sleep 100", toolArgs: {} },
+      terminalRef,
+      chatSessionId: "chat-a",
+      abortSignal: new AbortController().signal,
+    });
+    expect(waitForCommandOutput).toHaveBeenCalledTimes(3);
+    expect(interruptCommand).not.toHaveBeenCalled();
+    expect(executeInTerminal).toHaveBeenCalledWith(
+      "sleep 100",
+      expect.objectContaining({ chatSessionId: "chat-a" }),
+    );
+    expect(result.result).toMatchObject({ completed: true, exitCode: 0 });
   });
 });
 
@@ -780,4 +796,3 @@ describe("outputLikelyIndicatesInteractiveLoginPrompt", () => {
     );
   });
 });
-

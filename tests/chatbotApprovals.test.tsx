@@ -519,6 +519,8 @@ describe("ChatBot approval modes", () => {
     const waitForCommandOutput = jest.fn(async () => ({
       success: true,
       output: "build ok\nall tests passed",
+      completed: true,
+      exitCode: 0,
     }));
 
     const terminalRef = {
@@ -643,6 +645,8 @@ describe("ChatBot approval modes", () => {
       output: "",
       chunkCount: 0,
       timedOut: false,
+      completed: true,
+      exitCode: 0,
     }));
     const getOutput = jest.fn(() => ({
       output: "fallback terminal buffer\nsecond line",

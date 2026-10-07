@@ -30,6 +30,19 @@ describe("consumeAgentChatSse", () => {
     }
   });
 
+  it("ignores heartbeat comments and waits for the actual done event", async () => {
+    const onToolResult = jest.fn();
+    const response = createMockSseResponse([
+      ": heartbeat\n\n",
+      ": heartbeat\n\n",
+      "event: done\ndata: {\"success\":true,\"response\":\"Command finished\"}\n\n",
+    ]);
+    expect(await consumeAgentChatSse(response, { onToolResult })).toMatchObject({
+      success: true, response: "Command finished",
+    });
+    expect(onToolResult).not.toHaveBeenCalled();
+  });
+
   it("emits thought/text deltas incrementally before done", async () => {
     const sequence: string[] = [];
     let thought = "";

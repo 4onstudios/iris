@@ -1,6 +1,7 @@
 export type CommandTaskStatus =
   | "started"
   | "running"
+  | "cancelling"
   | "completed"
   | "timed_out"
   | "failed";
@@ -16,6 +17,8 @@ export type CommandTaskInfo = {
   finishedAt?: number;
   exitCode?: number;
   inputGeneration?: number;
+  chatSessionId?: string;
+  workspaceRoot?: string;
 };
 
 export type ExecuteInTerminalResult = {
@@ -51,11 +54,14 @@ export type WaitForCommandOutputResult = {
   // rather than because the command completed, ownership was lost, or
   // timeoutMs elapsed. Mutually exclusive with completed/superseded/timedOut.
   aborted?: boolean;
+  terminalLost?: boolean;
+  error?: string;
 };
 
 export type GetTerminalOutputParams = {
   sinceChunkId?: number;
   maxChars?: number;
+  taskId?: string;
 };
 
 export type GetTerminalOutputResult = {
@@ -78,7 +84,7 @@ export type InterruptCommandResult = {
 export type TerminalBridgeHandle = {
   executeInTerminal: (
     command: string,
-    options?: { signal?: AbortSignal },
+    options?: { signal?: AbortSignal; chatSessionId?: string },
   ) => Promise<ExecuteInTerminalResult>;
   waitForCommandOutput: (
     params: WaitForCommandOutputParams,

@@ -1,9 +1,15 @@
 import {
   startSequentialCommandConfirmations,
   invalidateActiveConfirmationFlow,
+  isCommandExecutionFailure,
 } from "../src/containers/chat/commandConfirmationFlow";
 
 describe("startSequentialCommandConfirmations", () => {
+  it("classifies nonzero exit codes as failed even when a transport reports success", () => {
+    expect(isCommandExecutionFailure({ success: true, exitCode: 1 })).toBe(true);
+    expect(isCommandExecutionFailure({ success: false })).toBe(true);
+    expect(isCommandExecutionFailure({ success: true, exitCode: 0 })).toBe(false);
+  });
   it("clears all confirmation handlers when a command is skipped", async () => {
     let messages: Record<string, unknown>[] = [
       {

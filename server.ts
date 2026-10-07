@@ -18,6 +18,7 @@ import { AcpClient, buildEnrichedPrompt, isBypassApprovalMode } from "./src/agen
 import { installAgentShutdownHandlers } from "./src/agent/acpShutdown";
 import { DEFAULT_ACP_AGENT_ID } from "./src/agent/acpAgentConfig";
 import { sanitizeMcpServers } from "./src/library/mcpSettings";
+import { startSseHeartbeat } from "./src/agent/chat/sseHeartbeat";
 
 type DiffSessionHunkLineType = "context" | "added" | "removed" | "meta";
 type GitDiffHunkPayload = {
@@ -913,9 +914,11 @@ app.post(
     const abortController = new AbortController();
     let closed = false;
     let turnFinished = false;
+    const stopHeartbeat = startSseHeartbeat(res);
 
     res.on("close", () => {
       closed = true;
+      stopHeartbeat();
       if (!turnFinished) {
         abortController.abort();
       }
@@ -1038,6 +1041,7 @@ app.post(
       });
     } finally {
       turnFinished = true;
+      stopHeartbeat();
       if (!res.destroyed) {
         res.end();
       }
