@@ -540,6 +540,10 @@ npm run tauri:build
 
 Installers will be in `src-tauri/target/release/bundle/`
 
+Pushing a version tag matching `v*` builds the macOS, Windows, and Linux
+installers and uploads them to the matching GitHub Release. The release
+workflow can also be run manually for an existing tag.
+
 ### Running Locally (Web)
 
 To run locally, clone the repository and run the following:
