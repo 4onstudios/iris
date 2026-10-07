@@ -544,6 +544,12 @@ Pushing a version tag matching `v*` builds the macOS, Windows, and Linux
 installers and uploads them to the matching GitHub Release. The release
 workflow can also be run manually for an existing tag.
 
+macOS release builds require the `APPLE_CERTIFICATE`,
+`APPLE_CERTIFICATE_PASSWORD`, `KEYCHAIN_PASSWORD`, `APPLE_SIGNING_IDENTITY`,
+`APPLE_API_ISSUER`, `APPLE_API_KEY`, and base64-encoded
+`APPLE_API_PRIVATE_KEY` GitHub Actions secrets for Developer ID signing and
+notarization.
+
 ### Running Locally (Web)
 
 To run locally, clone the repository and run the following:

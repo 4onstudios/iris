@@ -31,6 +31,10 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "macOS": {
+      "entitlements": "Entitlements.plist",
+      "hardenedRuntime": true
+    },
     "externalBin": [
       "binaries/node"
     ]
