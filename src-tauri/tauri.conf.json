@@ -41,7 +41,7 @@
   },
   "productName": "AIRIS",
   "mainBinaryName": "AIRIS",
-  "version": "0.36.2",
+  "version": "0.36.3",
   "identifier": "com.airis.dev",
   "plugins": {
     "cli": {

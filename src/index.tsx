@@ -239,12 +239,10 @@ const renderApp = () => {
   );
 };
 
-void preloadTauriImports()
-  .catch((error) => {
-    // Preload is best-effort. Individual callers still use tauriImport() which
-    // has retry/fallback logic.
-    console.warn("Tauri API preload failed:", error);
-  })
-  .finally(() => {
-    renderApp();
-  });
+renderApp();
+
+void preloadTauriImports().catch((error) => {
+  // Preload is best-effort. Individual callers still use tauriImport() which
+  // has retry/fallback logic.
+  console.warn("Tauri API preload failed:", error);
+});
