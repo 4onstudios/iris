@@ -1,6 +1,6 @@
 [package]
 name = "Airis"
-version = "0.36.3"
+version = "0.36.4"
 description = "AIRIS desktop app for the privacy-first AI coding workspace"
 authors = ["osimuka"]
 license = "UNLICENSED"

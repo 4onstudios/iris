@@ -202,17 +202,23 @@ if (!rootElement) {
   throw new Error("Root element not found");
 }
 
-primeDesktopWorkspaceFromLaunch();
-void primeDesktopWorkspaceFromOsLaunch();
-installValidationEvidenceCollectors();
+const initializeAppShell = () => {
+  try {
+    primeDesktopWorkspaceFromLaunch();
+    void primeDesktopWorkspaceFromOsLaunch().catch((error) => {
+      console.warn("Unable to prime desktop workspace from OS launch args:", error);
+    });
+    installValidationEvidenceCollectors();
 
-// Apply app zoom CSS variables before mounting React to prevent layout shift
-// This must happen synchronously before React renders to avoid flickering
-try {
-  applyInitialZoomCssVariables(window.localStorage, document.documentElement.style);
-} catch (error) {
-  console.warn("Failed to apply initial zoom:", error);
-}
+    // Apply app zoom CSS variables before mounting React to prevent layout shift
+    // This must happen synchronously before React renders to avoid flickering
+    applyInitialZoomCssVariables(window.localStorage, document.documentElement.style);
+  } catch (error) {
+    console.warn("App shell initialization failed; continuing with defaults:", error);
+  }
+};
+
+initializeAppShell();
 
 const root = createRoot(rootElement);
 
