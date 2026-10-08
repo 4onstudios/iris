@@ -1,6 +1,6 @@
 {
   "name": "iris",
-  "version": "0.36.1",
+  "version": "0.36.2",
   "private": true,
   "type": "module",
   "engines": {
@@ -70,6 +70,7 @@
     "desktop:prepare-distribution": "bash scripts/prepare-desktop-distribution.sh",
     "desktop:package-dmg": "bash scripts/package-distribution-dmg.sh",
     "bundle:server": "node scripts/bundle-server.mjs",
+    "sign:macos-native": "node scripts/sign-macos-native-resources.mjs",
     "setup:sidecar": "node scripts/setup-sidecar.mjs",
     "desktop:setup": "npm run bundle:server && npm run setup:sidecar",
     "tauri": "node scripts/run-tauri.mjs",
