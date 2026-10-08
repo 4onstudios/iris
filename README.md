@@ -550,6 +550,14 @@ macOS release builds require the `APPLE_CERTIFICATE`,
 `APPLE_API_PRIVATE_KEY` GitHub Actions secrets for Developer ID signing and
 notarization.
 
+If a desktop launch displays **AIRIS failed to start**, copy the complete error
+message and source location shown in the diagnostic panel, and include the
+installed app version. Errors after the UI mounts display a dismissible
+**AIRIS encountered a runtime error** panel without replacing the workspace.
+Signing and notarization verify distribution requirements, not frontend startup.
+All diff-editor surfaces use `MonacoDiffEditor` to detach their model pair before
+disposing it, including keyed remounts when diff content or view mode changes.
+
 ### Running Locally (Web)
 
 To run locally, clone the repository and run the following:

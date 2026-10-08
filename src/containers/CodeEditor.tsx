@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { DiffEditor, useMonaco } from "@monaco-editor/react";
+import { useMonaco } from "@monaco-editor/react";
+import DiffEditor from "../components/MonacoDiffEditor";
 import type { Monaco } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import ReactMarkdown from "react-markdown";

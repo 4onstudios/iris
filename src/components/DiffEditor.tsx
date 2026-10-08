@@ -27,6 +27,7 @@ import {
   defineMonacoThemes,
 } from "../library/monacoTheme";
 import MonacoTabEditor, { MONACO_LOADING_SPINNER } from "./MonacoTabEditor";
+import MonacoDiffEditor from "./MonacoDiffEditor";
 import {
   getStoredDiffCollapseUnchangedRegions,
   getStoredDiffShowMovedBlocks,
@@ -860,42 +861,9 @@ const IrisDiffEditor = ({
 
   useLayoutEffect(() => {
     return () => {
-      // Reset model before unmount/dispose to avoid Monaco race:
-      // "TextModel got disposed before DiffEditorWidget model got reset".
-      // We need to clear models synchronously BEFORE React unmounts the DOM,
-      // using both direct setModel(null) and checking if editor is disposed.
-      const diffEditor = diffEditorRef.current;
       const fileEditor = fileEditorRef.current;
 
       try {
-        // Check if diff editor exists and isn't already disposed
-        if (diffEditor) {
-          // Attempt to check if the editor instance is still valid
-          const originalEditor = diffEditor.getOriginalEditor?.();
-          const modifiedEditor = diffEditor.getModifiedEditor?.();
-
-          // Clear models from inner editors first if accessible
-          if (originalEditor && typeof originalEditor.setModel === "function") {
-            try {
-              originalEditor.setModel(null);
-            } catch {
-              // Editor may already be disposed
-            }
-          }
-          if (modifiedEditor && typeof modifiedEditor.setModel === "function") {
-            try {
-              modifiedEditor.setModel(null);
-            } catch {
-              // Editor may already be disposed
-            }
-          }
-
-          // Then clear the diff editor model
-          if (typeof diffEditor.setModel === "function") {
-            diffEditor.setModel(null);
-          }
-        }
-
         if (fileEditor && typeof fileEditor.setModel === "function") {
           fileEditor.setModel(null);
         }
@@ -1128,7 +1096,7 @@ const IrisDiffEditor = ({
                   }}
                 />
               ) : (
-                <MonacoReact.DiffEditor
+                <MonacoDiffEditor
                   key={`diff-editor-${filePath}-${viewMode}-${contentVersionRef.current}`}
                   height="100%"
                   original={originalContent || ""}

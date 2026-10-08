@@ -18,16 +18,42 @@
       var root = document.getElementById("root");
       if (!root) return;
 
-      var details = event.error && event.error.stack
-        ? event.error.stack
+      var message = event.error && event.error.message
+        ? event.error.message
         : event.message || "Unknown startup error";
-      root.innerHTML = "";
+      var stack = event.error && event.error.stack ? String(event.error.stack) : "";
+      var details = String(message);
+      if (stack && stack.indexOf(details) === -1) details += "\n\n" + stack;
+      else if (stack) details = stack;
+      if (event.filename) {
+        details += "\n\nSource: " + event.filename + ":" + event.lineno + ":" + event.colno;
+      }
+
+      var mounted = root.getAttribute("data-airis-mounted") === "true";
+      var panel = document.getElementById("airis-error-diagnostic");
+      if (!panel) {
+        panel = document.createElement("section");
+        panel.id = "airis-error-diagnostic";
+        panel.setAttribute("role", "alert");
+        document.body.appendChild(panel);
+      }
+      panel.style.cssText = "position:fixed;z-index:2147483647;inset:" +
+        (mounted ? "auto 0 0 0;max-height:40vh;" : "0;") +
+        "overflow:auto;padding:32px;box-sizing:border-box;background:#0d1117;color:#ff7b72;font:14px/1.5 monospace";
+      panel.replaceChildren();
 
       var error = document.createElement("pre");
-      error.setAttribute("role", "alert");
-      error.style.cssText = "margin:0;padding:32px;min-height:100vh;box-sizing:border-box;background:#0d1117;color:#ff7b72;font:14px/1.5 monospace;white-space:pre-wrap;word-break:break-word";
-      error.textContent = "AIRIS failed to start.\n\n" + details;
-      root.appendChild(error);
+      error.style.cssText = "margin:0;white-space:pre-wrap;word-break:break-word";
+      error.textContent = (mounted ? "AIRIS encountered a runtime error." : "AIRIS failed to start.") +
+        "\n\n" + details;
+      panel.appendChild(error);
+
+      if (mounted) {
+        var dismiss = document.createElement("button");
+        dismiss.textContent = "Dismiss";
+        dismiss.onclick = function () { panel.remove(); };
+        panel.appendChild(dismiss);
+      }
     });
   </script>
   <!--

@@ -6,7 +6,8 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { DiffEditor, useMonaco } from "@monaco-editor/react";
+import { useMonaco } from "@monaco-editor/react";
+import DiffEditor from "./MonacoDiffEditor";
 import type { MonacoDiffEditor } from "@monaco-editor/react";
 import { MONACO_LOADING_SPINNER } from "./MonacoTabEditor";
 import {
@@ -240,39 +241,6 @@ export default function GitDiffEditor({
 
   useLayoutEffect(
     () => () => {
-      // Reset models before unmount to avoid Monaco race:
-      // "TextModel got disposed before DiffEditorWidget model got reset".
-      const diffEditor = diffEditorRef.current;
-
-      try {
-        if (diffEditor) {
-          const originalEditor = diffEditor.getOriginalEditor?.();
-          const modifiedEditor = diffEditor.getModifiedEditor?.();
-
-          if (originalEditor && typeof originalEditor.setModel === "function") {
-            try {
-              originalEditor.setModel(null);
-            } catch {
-              // Best effort.
-            }
-          }
-
-          if (modifiedEditor && typeof modifiedEditor.setModel === "function") {
-            try {
-              modifiedEditor.setModel(null);
-            } catch {
-              // Best effort.
-            }
-          }
-
-          if (typeof diffEditor.setModel === "function") {
-            diffEditor.setModel(null);
-          }
-        }
-      } catch {
-        // Best effort.
-      }
-
       modifiedChangeListenerRef.current?.dispose();
       modifiedChangeListenerRef.current = null;
       diffEditorRef.current = null;
@@ -317,6 +285,7 @@ export default function GitDiffEditor({
               style={{ height: "100%", width: "100%", position: "relative" }}
             >
               <DiffEditor
+                key={`${originalModelPath}|${modifiedModelPath}`}
                 height="100%"
                 language={editorLanguage}
                 theme={monacoThemeName}

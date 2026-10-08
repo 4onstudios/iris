@@ -222,6 +222,13 @@ initializeAppShell();
 
 const root = createRoot(rootElement);
 
+const StartupReady = () => {
+  React.useLayoutEffect(() => {
+    rootElement.setAttribute("data-airis-mounted", "true");
+  }, []);
+  return null;
+};
+
 const renderApp = () => {
   root.render(
     <ErrorBoundary>
@@ -236,6 +243,7 @@ const renderApp = () => {
                   <Route path="/docs/:section" element={<Docs />} />
                   <Route path="/playground" element={<App />} />
                 </Routes>
+                <StartupReady />
               </AuthProviderWithHistory>
             </BrowserRouter>
           </WorkspaceProvider>
