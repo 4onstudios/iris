@@ -13,6 +13,23 @@
   <link rel="apple-touch-icon" href="images/app-icon.svg" />
   <link rel="manifest" href="manifest.json">
   <title>AIRIS</title>
+  <script>
+    window.addEventListener("error", function (event) {
+      var root = document.getElementById("root");
+      if (!root) return;
+
+      var details = event.error && event.error.stack
+        ? event.error.stack
+        : event.message || "Unknown startup error";
+      root.innerHTML = "";
+
+      var error = document.createElement("pre");
+      error.setAttribute("role", "alert");
+      error.style.cssText = "margin:0;padding:32px;min-height:100vh;box-sizing:border-box;background:#0d1117;color:#ff7b72;font:14px/1.5 monospace;white-space:pre-wrap;word-break:break-word";
+      error.textContent = "AIRIS failed to start.\n\n" + details;
+      root.appendChild(error);
+    });
+  </script>
   <!--
     Apply the persisted zoom level as inline CSS variables before any
     stylesheet or React code runs, so the very first paint already matches
@@ -25,7 +42,12 @@
 
 <body>
   <noscript>You need to enable JavaScript to run this app.</noscript>
-  <div id="root"></div>
+  <div id="root">
+    <div role="status"
+      style="display:flex;align-items:center;justify-content:center;min-height:100vh;background:#0d1117;color:#c9d1d9;font:14px/1.5 system-ui,sans-serif">
+      Starting AIRIS...
+    </div>
+  </div>
 </body>
 
 </html>
