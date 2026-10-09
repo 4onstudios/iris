@@ -18,10 +18,10 @@ on:
       linux_bundle:
         description: "Linux bundle to build during a retry"
         required: false
-        default: all
+        default: deb-rpm
         type: choice
         options:
-          - all
+          - deb-rpm
           - deb
           - rpm
           - appimage
@@ -146,4 +146,4 @@ jobs:
           prerelease: false
           includeUpdaterJson: false
           tauriScript: npm run tauri
-          args: ${{ runner.os == 'Linux' && inputs.linux_bundle && inputs.linux_bundle != 'all' && format('--bundles {0}', inputs.linux_bundle) || '' }}
+          args: ${{ runner.os == 'Linux' && format('--bundles {0}', inputs.linux_bundle == 'deb-rpm' && 'deb,rpm' || inputs.linux_bundle || 'deb,rpm') || '' }}
