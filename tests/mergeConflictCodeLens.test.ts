@@ -35,6 +35,7 @@ class FakeModel {
   getValue = () => this.lines.join("\n");
   getLineCount = () => this.lines.length;
   getLineMaxColumn = (line: number) => (this.lines[line - 1]?.length ?? 0) + 1;
+  isDisposed = () => false;
 
   onDidChangeContent = (cb: () => void): Disposable => {
     this.changeListeners.push(cb);
@@ -172,7 +173,7 @@ describe("merge-conflict CodeLens provider (editing path)", () => {
     __resetMergeConflictCommandsForTests();
   });
 
-  it("generates Accept Current/Incoming/Both lenses for each conflict block", () => {
+  it("generates lenses immediately and defers decoration changes until after provider dispatch", async () => {
     const { monacoNs, addModel, getLenses } = makeFakeMonaco();
     const handle = registerMergeConflictCodeLensProvider(monacoNs);
 
@@ -184,6 +185,9 @@ describe("merge-conflict CodeLens provider (editing path)", () => {
     const lenses = getLenses(model);
     const commandIds = lenses.map((l) => l.command?.id);
     expect(commandIds).toEqual([ACCEPT_CURRENT, ACCEPT_INCOMING, ACCEPT_BOTH]);
+    expect(model.deltaDecorations).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(model.deltaDecorations).toHaveBeenCalled();
 
     handle.dispose();
   });
@@ -201,7 +205,7 @@ describe("merge-conflict CodeLens provider (editing path)", () => {
     handle.dispose();
   });
 
-  it("clears previously-tracked decorations once a conflict is resolved", () => {
+  it("clears previously-tracked decorations once a conflict is resolved", async () => {
     const { monacoNs, addModel, getLenses } = makeFakeMonaco();
     const handle = registerMergeConflictCodeLensProvider(monacoNs);
     const model = addModel(
@@ -210,12 +214,14 @@ describe("merge-conflict CodeLens provider (editing path)", () => {
     );
 
     expect(getLenses(model).length).toBeGreaterThan(0);
+    await Promise.resolve();
     expect(model.deltaDecorations).toHaveBeenCalled();
     model.deltaDecorations.mockClear();
 
     // Simulate the conflict having been resolved (markers removed).
     (model as any)["lines"] = ["current"];
     expect(getLenses(model)).toEqual([]);
+    await Promise.resolve();
     expect(model.deltaDecorations).toHaveBeenCalledWith(expect.any(Array), []);
 
     handle.dispose();
@@ -352,7 +358,7 @@ describe("merge-conflict CodeLens provider (editing path)", () => {
     handleB.dispose();
   });
 
-  it("keeps a namespace's live registration intact when a second, concurrent Monaco namespace registers", () => {
+  it("keeps a namespace's live registration intact when a second, concurrent Monaco namespace registers", async () => {
     const first = makeFakeMonaco();
     const second = makeFakeMonaco();
 
@@ -362,6 +368,7 @@ describe("merge-conflict CodeLens provider (editing path)", () => {
       ["<<<<<<< HEAD", "current", "=======", "incoming", ">>>>>>> branch"].join("\n"),
     );
     expect(first.getLenses(modelFirst).length).toBeGreaterThan(0);
+    await Promise.resolve();
 
     // Registering against an entirely different Monaco namespace must not
     // dispose the first namespace's still-live provider/commands.
@@ -371,6 +378,7 @@ describe("merge-conflict CodeLens provider (editing path)", () => {
       ["<<<<<<< HEAD", "current", "=======", "incoming", ">>>>>>> branch"].join("\n"),
     );
     expect(second.getLenses(modelSecond).length).toBeGreaterThan(0);
+    await Promise.resolve();
 
     // The first namespace's provider must still be live and its commands
     // must still resolve conflicts.
@@ -384,7 +392,7 @@ describe("merge-conflict CodeLens provider (editing path)", () => {
     handleSecond.dispose();
   });
 
-  it("scopes decoration ids by namespace so disposing one does not clear or misapply another's", () => {
+  it("scopes decoration ids by namespace so disposing one does not clear or misapply another's", async () => {
     const first = makeFakeMonaco();
     const second = makeFakeMonaco();
     const sharedUri = "file:///shared-across-namespaces.ts";
@@ -404,6 +412,7 @@ describe("merge-conflict CodeLens provider (editing path)", () => {
     // Trigger decoration creation in both namespaces.
     first.getLenses(modelFirst);
     second.getLenses(modelSecond);
+    await Promise.resolve();
 
     expect(modelFirst.deltaDecorations).toHaveBeenCalled();
     expect(modelSecond.deltaDecorations).toHaveBeenCalled();
