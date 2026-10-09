@@ -320,18 +320,50 @@ const createSharedRegistration = (
   ensureCommandsRegistered(monacoNs);
 
   const changeEmitter = new monacoNs.Emitter<void>();
+  const pendingDecorationUpdates = new Map<
+    string,
+    { model: MonacoType.editor.ITextModel; blocks: ReturnType<typeof parseMergeConflicts> }
+  >();
+  const scheduledDecorationUpdates = new Set<string>();
+  let disposed = false;
+
+  const scheduleConflictDecorations = (
+    model: MonacoType.editor.ITextModel,
+    blocks: ReturnType<typeof parseMergeConflicts>,
+  ) => {
+    const modelUri = model.uri.toString();
+    pendingDecorationUpdates.set(modelUri, { model, blocks });
+    if (scheduledDecorationUpdates.has(modelUri)) {
+      return;
+    }
+
+    scheduledDecorationUpdates.add(modelUri);
+    queueMicrotask(() => {
+      scheduledDecorationUpdates.delete(modelUri);
+      const update = pendingDecorationUpdates.get(modelUri);
+      pendingDecorationUpdates.delete(modelUri);
+      if (disposed || !update || update.model.isDisposed()) {
+        return;
+      }
+
+      if (update.blocks.length === 0) {
+        clearConflictDecorations(monacoNs, update.model);
+      } else {
+        refreshConflictDecorations(monacoNs, update.model, update.blocks);
+      }
+    });
+  };
 
   const provider: MonacoType.languages.CodeLensProvider = {
     onDidChange: changeEmitter.event,
     provideCodeLenses: (model) => {
       const blocks = parseMergeConflicts(model.getValue());
 
-      if (blocks.length === 0) {
-        clearConflictDecorations(monacoNs, model);
-        return { lenses: [], dispose: () => {} };
-      }
-
-      refreshConflictDecorations(monacoNs, model, blocks);
+      // CodeLens providers can run while Monaco is dispatching a model content
+      // change. Mutating decorations here re-enters deltaDecorations before
+      // that dispatch has unwound, so coalesce the visual update in a microtask.
+      scheduleConflictDecorations(model, blocks);
+      if (blocks.length === 0) return { lenses: [], dispose: () => {} };
 
       const modelUri = model.uri.toString();
       const lenses: MonacoType.languages.CodeLens[] = blocks.flatMap((block) => {
@@ -406,6 +438,7 @@ const createSharedRegistration = (
 
   return {
     dispose: () => {
+      disposed = true;
       providerDisposable.dispose();
       changeEmitter.dispose();
       createModelDisposable.dispose();
