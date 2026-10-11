@@ -541,8 +541,9 @@ npm run tauri:build
 Installers will be in `src-tauri/target/release/bundle/`
 
 Pushing a version tag matching `v*` builds the macOS, Windows, and Linux
-installers and uploads them to the matching GitHub Release. The release
-workflow can also be run manually for an existing tag.
+`.deb`/`.rpm` installers and uploads them to the matching GitHub Release.
+AppImage can be selected explicitly when manually running the release workflow
+for an existing tag.
 
 macOS release builds require the `APPLE_CERTIFICATE`,
 `APPLE_CERTIFICATE_PASSWORD`, `KEYCHAIN_PASSWORD`, `APPLE_SIGNING_IDENTITY`,
