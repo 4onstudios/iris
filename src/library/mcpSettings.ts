@@ -282,6 +282,75 @@ export const findDuplicateMcpServerNames = (servers: McpServerConfig[]): string[
   return [...counts].flatMap(([name, count]) => (count > 1 ? [name] : []));
 };
 
+export const mcpServersToJson = (servers: McpServerConfig[]): string => {
+  const duplicateNames = findDuplicateMcpServerNames(servers);
+  if (duplicateNames.length > 0) {
+    throw new Error(
+      `MCP server names must be unique before exporting to JSON. Duplicate name${duplicateNames.length === 1 ? "" : "s"}: ${duplicateNames.join(", ")}.`,
+    );
+  }
+
+  const entries = Object.create(null) as Record<string, Record<string, unknown>>;
+  for (const server of servers) {
+    const key = server.name?.trim() || server.id;
+    entries[key] = server.url
+      ? {
+          url: server.url,
+          transport: server.transport ?? "streamable-http",
+          ...(Object.keys(server.headers || {}).length > 0 ? { headers: server.headers } : {}),
+          ...(server.enabled ? {} : { disabled: true }),
+        }
+      : {
+          command: server.command,
+          args: server.args,
+          ...(Object.keys(server.env).length > 0 ? { env: server.env } : {}),
+          ...(server.enabled ? {} : { disabled: true }),
+        };
+  }
+  return JSON.stringify({ mcpServers: entries }, null, 2);
+};
+
+export const jsonToMcpServers = (
+  json: string,
+  existingServers: McpServerConfig[] = [],
+): McpServerConfig[] => {
+  const parsed = JSON.parse(json);
+  const rawServers = parsed?.mcpServers;
+  if (!rawServers || typeof rawServers !== "object" || Array.isArray(rawServers)) {
+    throw new Error('Expected an object with a top-level "mcpServers" key.');
+  }
+
+  const existingByName = new Map(
+    existingServers.map((server) => [server.name?.trim(), server]),
+  );
+
+  return Object.entries(rawServers as Record<string, unknown>).map(([name, value], index) => {
+    const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+    const existing = existingByName.get(name.trim());
+    const enabled = raw.enabled !== undefined ? raw.enabled : raw.disabled !== true;
+    const sanitized = sanitizeMcpServer(
+      {
+        id: existing?.id,
+        name,
+        command: raw.command,
+        url: raw.url,
+        transport: raw.transport,
+        args: raw.args,
+        env: raw.env,
+        headers: raw.headers,
+        enabled,
+      },
+      index,
+    );
+    if (!sanitized) {
+      throw new Error(
+        `Server "${name}" must define either a command or a valid HTTP(S) URL, but not both.`,
+      );
+    }
+    return sanitized;
+  });
+};
+
 export const toStableMcpFingerprint = (servers: McpServerConfig[]): string => {
   const normalized = servers
     .map((server) => ({

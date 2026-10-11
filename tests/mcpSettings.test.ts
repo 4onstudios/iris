@@ -9,6 +9,8 @@ import {
   getStoredMcpServersForApi,
   getMcpAccessToken,
   setMcpAccessToken,
+  mcpServersToJson,
+  jsonToMcpServers,
   type McpServerConfig,
 } from "../src/library/mcpSettings";
 
@@ -163,6 +165,24 @@ describe("mcp settings sanitization", () => {
     expect(result).toHaveLength(2);
     expect(result[0].transport).toBe("sse");
     expect(result[1].transport).toBe("streamable-http");
+  });
+
+  it("preserves the remote transport through the settings JSON editor round trip", () => {
+    const servers = sanitizeMcpServers([
+      {
+        id: "legacy",
+        name: "legacy",
+        url: "https://example.com/sse",
+        transport: "sse",
+      },
+    ]);
+
+    const exported = mcpServersToJson(servers);
+    const imported = jsonToMcpServers(exported, servers);
+
+    expect(imported).toMatchObject([
+      { id: "legacy", name: "legacy", url: "https://example.com/sse", transport: "sse" },
+    ]);
   });
 
   it("does not persist or inject OAuth credentials into MCP settings", () => {
