@@ -2651,7 +2651,7 @@ const Settings = ({
                     </div>
                     <p className="setting-description">
                       {server.url
-                        ? "The selected agent connects to this remote server over HTTP when a session starts."
+                        ? `The selected agent connects to this remote server over ${server.transport === "sse" ? "legacy SSE" : "Streamable HTTP"} when a session starts.`
                         : "Command and arguments are executed locally via stdio. You can either use Command + Args separately, or paste a full command into Command."}
                     </p>
                   </div>
@@ -2727,6 +2727,40 @@ const Settings = ({
 
                     {server.url ? (
                       <>
+                        <div className="mcp-dialog-field">
+                          <label
+                            className="setting-label"
+                            htmlFor={`mcp-transport-${server.id}`}
+                          >
+                            Remote transport
+                          </label>
+                          <select
+                            id={`mcp-transport-${server.id}`}
+                            className="setting-select-input"
+                            value={server.transport ?? "streamable-http"}
+                            onChange={(e) => {
+                              const transport =
+                                e.target.value === "sse" ? "sse" : "streamable-http";
+                              mcpConnectionControllers.current.get(server.id)?.abort();
+                              mcpConnectionControllers.current.delete(server.id);
+                              updateMcpServer(server.id, { transport });
+                              setMcpInspectById((prev) => ({
+                                ...prev,
+                                [server.id]: {
+                                  status: "idle",
+                                  message: `Transport updated to ${transport === "sse" ? "legacy SSE" : "Streamable HTTP"}. Connect to discover tools.`,
+                                  tools: [],
+                                },
+                              }));
+                            }}
+                          >
+                            <option value="streamable-http">Streamable HTTP (recommended)</option>
+                            <option value="sse">SSE (legacy)</option>
+                          </select>
+                          <p className="setting-description">
+                            Choose SSE only when the server requires the legacy SSE protocol.
+                          </p>
+                        </div>
                         <input
                           className="setting-text-input"
                           type="url"

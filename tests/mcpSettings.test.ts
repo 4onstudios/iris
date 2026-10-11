@@ -149,7 +149,20 @@ describe("mcp settings sanitization", () => {
       enabled: true,
       headers: { Authorization: "Bearer token" },
     });
+
     expect(result[1].enabled).toBe(false);
+  });
+
+  it("persists the remote transport choice and defaults old server settings to Streamable HTTP", () => {
+    const result = sanitizeMcpServers([
+      { name: "legacy", url: "https://example.com/sse", transport: "sse" },
+      { name: "modern", url: "https://example.com/mcp" },
+      { name: "invalid", url: "https://example.com/mcp", transport: "websocket" },
+    ]);
+
+    expect(result).toHaveLength(2);
+    expect(result[0].transport).toBe("sse");
+    expect(result[1].transport).toBe("streamable-http");
   });
 
   it("does not persist or inject OAuth credentials into MCP settings", () => {

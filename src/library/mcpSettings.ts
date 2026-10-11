@@ -1,5 +1,7 @@
 export const MCP_SERVERS_STORAGE_KEY = "settings.mcpServers";
 
+export type McpRemoteTransport = "streamable-http" | "sse";
+
 export const MAX_MCP_SERVERS = 10;
 const MAX_COMMAND_LENGTH = 300;
 const MAX_NAME_LENGTH = 100;
@@ -18,6 +20,7 @@ export type McpServerConfig = {
   name: string;
   command: string;
   url?: string;
+  transport?: McpRemoteTransport;
   args: string[];
   env: Record<string, string>;
   headers?: Record<string, string>;
@@ -193,6 +196,7 @@ const normalizeMcpServerDraft = (
     name,
     command,
     ...(url ? { url } : {}),
+    ...(url ? { transport: raw.transport === "sse" ? "sse" : "streamable-http" } : {}),
     args: sanitizeArgs(raw.args),
     env: sanitizeEnv(raw.env),
     headers: sanitizeHeaders(raw.headers),
@@ -225,6 +229,14 @@ export const sanitizeMcpServer = (
   const command = safeString(raw.command, MAX_COMMAND_LENGTH);
   const url = sanitizeUrl(raw.url);
   if ((!command && !url) || (command && url)) return null;
+  if (
+    url &&
+    raw.transport !== undefined &&
+    raw.transport !== "streamable-http" &&
+    raw.transport !== "sse"
+  ) {
+    return null;
+  }
 
   const rawId = safeString(raw.id, 120);
   const rawName = safeString(raw.name, MAX_NAME_LENGTH);
@@ -237,6 +249,7 @@ export const sanitizeMcpServer = (
     name,
     command,
     ...(url ? { url } : {}),
+    ...(url ? { transport: raw.transport === "sse" ? "sse" : "streamable-http" } : {}),
     args: sanitizeArgs(raw.args),
     env: sanitizeEnv(raw.env),
     headers: sanitizeHeaders(raw.headers),
@@ -276,6 +289,7 @@ export const toStableMcpFingerprint = (servers: McpServerConfig[]): string => {
       name: server.name,
       command: server.command,
       url: server.url || "",
+      transport: server.transport,
       args: [...server.args],
       env: Object.fromEntries(Object.entries(server.env).sort(([a], [b]) => a.localeCompare(b))),
       headers: Object.fromEntries(
