@@ -206,7 +206,9 @@ describe("mcp settings sanitization", () => {
           transport: "sse",
         },
       },
-    }))).toThrow('Server "invalid" must define either a command or a valid HTTP(S) URL, but not both.');
+    }))).toThrow(
+      "Server \"invalid\" has an unsupported or conflicting remote transport. Use type \"http\" or \"sse\", and ensure it agrees with transport if both are provided.",
+    );
   });
 
   it("does not persist or inject OAuth credentials into MCP settings", () => {
@@ -381,6 +383,6 @@ describe("mcp settings sanitization", () => {
     }]);
     expect(getStoredMcpServersForApi()).toEqual([]);
     expect(JSON.stringify({ mcpServers: getStoredMcpServersForApi() }))
-      .toBe('{"mcpServers":[]}');
+      .toBe("{\"mcpServers\":[]}");
   });
 });

@@ -338,7 +338,7 @@ export const jsonToMcpServers = (
   const parsed = JSON.parse(json);
   const rawServers = parsed?.mcpServers;
   if (!rawServers || typeof rawServers !== "object" || Array.isArray(rawServers)) {
-    throw new Error('Expected an object with a top-level "mcpServers" key.');
+    throw new Error("Expected an object with a top-level \"mcpServers\" key.");
   }
 
   const existingByName = new Map(
@@ -349,6 +349,15 @@ export const jsonToMcpServers = (
     const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
     const existing = existingByName.get(name.trim());
     const enabled = raw.enabled !== undefined ? raw.enabled : raw.disabled !== true;
+    if (
+      typeof raw.url === "string" &&
+      raw.url.trim().length > 0 &&
+      getRemoteTransport(raw) === null
+    ) {
+      throw new Error(
+        `Server "${name}" has an unsupported or conflicting remote transport. Use type "http" or "sse", and ensure it agrees with transport if both are provided.`,
+      );
+    }
     const sanitized = sanitizeMcpServer(
       {
         id: existing?.id,
