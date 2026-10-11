@@ -91,6 +91,32 @@ export const normalizeMcpServerCommandLine = (
 const safeString = (value: unknown, maxLength: number): string =>
   typeof value === "string" ? value.trim().slice(0, maxLength) : "";
 
+const getRemoteTransport = (
+  raw: Record<string, unknown>,
+): McpRemoteTransport | null => {
+  const transport = raw.transport === undefined
+    ? undefined
+    : raw.transport === "sse" || raw.transport === "streamable-http"
+      ? raw.transport
+      : null;
+  const type = raw.type === undefined
+    ? undefined
+    : raw.type === "sse"
+      ? "sse"
+      : raw.type === "http"
+        ? "streamable-http"
+        : null;
+
+  if (
+    transport === null ||
+    type === null ||
+    (transport !== undefined && type !== undefined && transport !== type)
+  ) {
+    return null;
+  }
+  return transport ?? type ?? "streamable-http";
+};
+
 const sanitizeArgs = (args: unknown): string[] => {
   if (!Array.isArray(args)) return [];
   return args
@@ -187,6 +213,7 @@ const normalizeMcpServerDraft = (
   const rawName = safeString(raw.name, MAX_NAME_LENGTH);
   const command = safeString(raw.command, MAX_COMMAND_LENGTH);
   const url = safeString(raw.url, MAX_URL_LENGTH);
+  const transport = url ? getRemoteTransport(raw) : undefined;
 
   const name = rawName || command || url || "New MCP Server";
   const id = resolveUniqueId(rawId, rawName, index, seenIds);
@@ -196,7 +223,7 @@ const normalizeMcpServerDraft = (
     name,
     command,
     ...(url ? { url } : {}),
-    ...(url ? { transport: raw.transport === "sse" ? "sse" : "streamable-http" } : {}),
+    ...(url ? { transport: transport ?? "streamable-http" } : {}),
     args: sanitizeArgs(raw.args),
     env: sanitizeEnv(raw.env),
     headers: sanitizeHeaders(raw.headers),
@@ -228,15 +255,9 @@ export const sanitizeMcpServer = (
   const raw = input as Record<string, unknown>;
   const command = safeString(raw.command, MAX_COMMAND_LENGTH);
   const url = sanitizeUrl(raw.url);
+  const transport = url ? getRemoteTransport(raw) : undefined;
   if ((!command && !url) || (command && url)) return null;
-  if (
-    url &&
-    raw.transport !== undefined &&
-    raw.transport !== "streamable-http" &&
-    raw.transport !== "sse"
-  ) {
-    return null;
-  }
+  if (url && transport === null) return null;
 
   const rawId = safeString(raw.id, 120);
   const rawName = safeString(raw.name, MAX_NAME_LENGTH);
@@ -249,7 +270,7 @@ export const sanitizeMcpServer = (
     name,
     command,
     ...(url ? { url } : {}),
-    ...(url ? { transport: raw.transport === "sse" ? "sse" : "streamable-http" } : {}),
+    ...(url ? { transport: transport ?? "streamable-http" } : {}),
     args: sanitizeArgs(raw.args),
     env: sanitizeEnv(raw.env),
     headers: sanitizeHeaders(raw.headers),
@@ -296,7 +317,7 @@ export const mcpServersToJson = (servers: McpServerConfig[]): string => {
     entries[key] = server.url
       ? {
           url: server.url,
-          transport: server.transport ?? "streamable-http",
+          type: server.transport === "sse" ? "sse" : "http",
           ...(Object.keys(server.headers || {}).length > 0 ? { headers: server.headers } : {}),
           ...(server.enabled ? {} : { disabled: true }),
         }
@@ -334,6 +355,7 @@ export const jsonToMcpServers = (
         name,
         command: raw.command,
         url: raw.url,
+        type: raw.type,
         transport: raw.transport,
         args: raw.args,
         env: raw.env,

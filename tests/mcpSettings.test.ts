@@ -180,9 +180,33 @@ describe("mcp settings sanitization", () => {
     const exported = mcpServersToJson(servers);
     const imported = jsonToMcpServers(exported, servers);
 
+    expect(JSON.parse(exported).mcpServers.legacy.type).toBe("sse");
+    expect(JSON.parse(exported).mcpServers.legacy).not.toHaveProperty("transport");
     expect(imported).toMatchObject([
       { id: "legacy", name: "legacy", url: "https://example.com/sse", transport: "sse" },
     ]);
+  });
+
+  it("imports standard MCP type values and rejects conflicting transport declarations", () => {
+    expect(jsonToMcpServers(JSON.stringify({
+      mcpServers: {
+        legacy: { url: "https://example.com/sse", type: "sse" },
+        modern: { url: "https://example.com/mcp", type: "http" },
+      },
+    }))).toMatchObject([
+      { name: "legacy", transport: "sse" },
+      { name: "modern", transport: "streamable-http" },
+    ]);
+
+    expect(() => jsonToMcpServers(JSON.stringify({
+      mcpServers: {
+        invalid: {
+          url: "https://example.com/mcp",
+          type: "http",
+          transport: "sse",
+        },
+      },
+    }))).toThrow('Server "invalid" must define either a command or a valid HTTP(S) URL, but not both.');
   });
 
   it("does not persist or inject OAuth credentials into MCP settings", () => {

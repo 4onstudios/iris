@@ -459,6 +459,88 @@ describe("Settings API key sync UX", () => {
     expect(saved.url).toBe(draft || "https://example.com/mcp");
   });
 
+  it("persists the selected MCP transport, uses it for discovery, and aborts stale discovery", async () => {
+    localStorage.setItem("settings.mcpServers", JSON.stringify([{
+      id: "remote",
+      name: "Remote",
+      command: "",
+      url: "https://example.com/mcp",
+      args: [],
+      env: {},
+      enabled: true,
+    }]));
+
+    const originalFetch = global.fetch;
+    let pendingSignal: AbortSignal | null | undefined;
+    let finishPendingRequest: ((response: Response) => void) | undefined;
+    const inspectServers: Array<Record<string, unknown>> = [];
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/mcp/inspect")) {
+        const body = JSON.parse(String(init?.body));
+        inspectServers.push(body.server);
+        if (inspectServers.length === 1) {
+          pendingSignal = init?.signal;
+          return new Promise<Response>((resolve) => {
+            finishPendingRequest = resolve;
+          });
+        }
+        return Promise.resolve(createMockResponse({ success: true, tools: [] }));
+      }
+      return originalFetch(input, init);
+    });
+
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<Settings isOpen onClose={jest.fn()} />);
+    });
+    await act(async () => {
+      const tab = Array.from(container.querySelectorAll<HTMLButtonElement>(".settings-tab"))
+        .find((element) => element.textContent?.includes("MCP"));
+      if (!tab) throw new Error("Missing MCP tab");
+      tab.click();
+    });
+
+    await act(async () => {
+      const connect = Array.from(container.querySelectorAll("button"))
+        .find((element) => element.textContent === "Connect to Remote");
+      if (!connect) throw new Error("Missing connect button");
+      connect.click();
+    });
+    expect(inspectServers).toHaveLength(1);
+    expect(pendingSignal?.aborted).toBe(false);
+
+    const transport = container.querySelector<HTMLSelectElement>("#mcp-transport-remote");
+    if (!transport) throw new Error("Missing remote transport selector");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")
+        ?.set?.call(transport, "sse");
+      transport.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    expect(pendingSignal?.aborted).toBe(true);
+    expect(JSON.parse(localStorage.getItem("settings.mcpServers") || "[]")[0].transport)
+      .toBe("sse");
+
+    await act(async () => {
+      const connect = Array.from(container.querySelectorAll("button"))
+        .find((element) => element.textContent === "Connect to Remote");
+      if (!connect) throw new Error("Missing connect button after transport change");
+      connect.click();
+    });
+    expect(inspectServers).toHaveLength(2);
+    expect(inspectServers[1].transport).toBe("sse");
+    expect(container.textContent).toContain("Connected. Discovered 0 tools.");
+
+    await act(async () => {
+      finishPendingRequest?.(createMockResponse({
+        success: true,
+        tools: [{ name: "stale_tool" }],
+      }));
+    });
+    expect(container.textContent).not.toContain("stale_tool");
+    expect(container.textContent).toContain("Connected. Discovered 0 tools.");
+  });
+
   it("shows unsynced state and allows inline Sync now", async () => {
     await act(async () => {
       root = createRoot(container);
