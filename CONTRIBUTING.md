@@ -75,7 +75,7 @@ Look for issues labeled **`good-first-issue`** or **`help-wanted`**. These are s
    ```bash
    npm run check:node-version
    ```
-   (AIRIS requires Node 18+)
+   (AIRIS requires Node.js 26.4.0 or newer)
 
 4. **Start development server:**
    ```bash
