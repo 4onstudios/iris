@@ -25,6 +25,25 @@ const createMockResponse = (body: unknown, init: Partial<Response> = {}): Respon
 
 jest.mock("../src/styles/Settings.css", () => ({}), { virtual: true });
 
+jest.mock("@monaco-editor/react", () => ({
+  __esModule: true,
+  default: ({
+    value,
+    onChange,
+  }: {
+    value: string;
+    onChange?: React.Dispatch<React.SetStateAction<string>>;
+  }) => {
+    const React = require("react");
+    return React.createElement("textarea", {
+      "data-testid": "mcp-json-editor",
+      value,
+      onChange: (event: { currentTarget: { value: string } }) =>
+        onChange?.(event.currentTarget.value),
+    });
+  },
+}));
+
 jest.mock("../src/hooks/useSkillsPreferences", () => ({
   SKILLS_STORAGE_KEY: "settings.enabledSkills",
   useSkillsPreferences: () => ({
@@ -539,6 +558,90 @@ describe("Settings API key sync UX", () => {
     });
     expect(container.textContent).not.toContain("stale_tool");
     expect(container.textContent).toContain("Connected. Discovered 0 tools.");
+  });
+
+  it("aborts stale discovery when JSON changes the remote transport", async () => {
+    localStorage.setItem("settings.mcpServers", JSON.stringify([{
+      id: "remote",
+      name: "Remote",
+      command: "",
+      url: "https://example.com/mcp",
+      args: [],
+      env: {},
+      enabled: true,
+    }]));
+
+    const originalFetch = global.fetch;
+    let pendingSignal: AbortSignal | null | undefined;
+    let finishPendingRequest: ((response: Response) => void) | undefined;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/mcp/inspect")) {
+        pendingSignal = init?.signal;
+        return new Promise<Response>((resolve) => {
+          finishPendingRequest = resolve;
+        });
+      }
+      return originalFetch(input, init);
+    });
+
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<Settings isOpen onClose={jest.fn()} />);
+    });
+    await act(async () => {
+      const tab = Array.from(container.querySelectorAll<HTMLButtonElement>(".settings-tab"))
+        .find((element) => element.textContent?.includes("MCP"));
+      if (!tab) throw new Error("Missing MCP tab");
+      tab.click();
+    });
+    await act(async () => {
+      const connect = Array.from(container.querySelectorAll("button"))
+        .find((element) => element.textContent === "Connect to Remote");
+      if (!connect) throw new Error("Missing connect button");
+      connect.click();
+    });
+    expect(pendingSignal?.aborted).toBe(false);
+
+    await act(async () => {
+      const editJson = Array.from(container.querySelectorAll("button"))
+        .find((element) => element.textContent === "Edit as JSON");
+      if (!editJson) throw new Error("Missing Edit as JSON button");
+      editJson.click();
+    });
+    const editor = container.querySelector<HTMLTextAreaElement>("[data-testid=\"mcp-json-editor\"]");
+    if (!editor) throw new Error("Missing MCP JSON editor");
+    const editedConfig = JSON.parse(editor.value);
+    editedConfig.mcpServers.Remote.type = "sse";
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")
+        ?.set?.call(editor, JSON.stringify(editedConfig, null, 2));
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      const save = Array.from(container.querySelectorAll("button"))
+        .find((element) => element.textContent === "Save JSON");
+      if (!save) throw new Error("Missing Save JSON button");
+      save.click();
+    });
+
+    expect(pendingSignal?.aborted).toBe(true);
+    expect(JSON.parse(localStorage.getItem("settings.mcpServers") || "[]")[0].transport)
+      .toBe("sse");
+    expect(container.textContent).toContain(
+      "Transport updated to legacy SSE. Connect to discover tools.",
+    );
+    expect(container.textContent).not.toContain("Connecting...");
+
+    await act(async () => {
+      finishPendingRequest?.(createMockResponse({
+        success: true,
+        tools: [{ name: "stale_json_tool" }],
+      }));
+    });
+    expect(container.textContent).not.toContain("stale_json_tool");
+    expect(container.textContent).toContain(
+      "Transport updated to legacy SSE. Connect to discover tools.",
+    );
   });
 
   it("shows unsynced state and allows inline Sync now", async () => {

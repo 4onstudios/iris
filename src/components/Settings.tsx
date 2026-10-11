@@ -1117,6 +1117,22 @@ const Settings = ({
     persistMcpServers(updated);
   };
 
+  const resetMcpInspectionForTransport = (
+    serverId: string,
+    transport: McpServerConfig["transport"],
+  ) => {
+    mcpConnectionControllers.current.get(serverId)?.abort();
+    mcpConnectionControllers.current.delete(serverId);
+    setMcpInspectById((prev) => ({
+      ...prev,
+      [serverId]: {
+        status: "idle",
+        message: `Transport updated to ${transport === "sse" ? "legacy SSE" : "Streamable HTTP"}. Connect to discover tools.`,
+        tools: [],
+      },
+    }));
+  };
+
   const removeMcpServer = (serverId: string) => {
     mcpConnectionControllers.current.get(serverId)?.abort();
     mcpConnectionControllers.current.delete(serverId);
@@ -1296,6 +1312,26 @@ const Settings = ({
         throw new Error(
           `MCP server names must be unique before saving JSON. Duplicate name${duplicateNames.length === 1 ? "" : "s"}: ${duplicateNames.join(", ")}.`,
         );
+      }
+      const nextServersById = new Map(nextServers.map((server) => [server.id, server]));
+      for (const currentServer of mcpServers) {
+        const nextServer = nextServersById.get(currentServer.id);
+        if (!nextServer) {
+          mcpConnectionControllers.current.get(currentServer.id)?.abort();
+          mcpConnectionControllers.current.delete(currentServer.id);
+          setMcpInspectById((prev) => {
+            const next = { ...prev };
+            delete next[currentServer.id];
+            return next;
+          });
+          continue;
+        }
+
+        const currentTransport = currentServer.transport ?? "streamable-http";
+        const nextTransport = nextServer.transport ?? "streamable-http";
+        if (currentTransport !== nextTransport) {
+          resetMcpInspectionForTransport(currentServer.id, nextTransport);
+        }
       }
       persistMcpServers(nextServers);
       setMcpUrlDrafts({});
@@ -2679,17 +2715,8 @@ const Settings = ({
                             onChange={(e) => {
                               const transport =
                                 e.target.value === "sse" ? "sse" : "streamable-http";
-                              mcpConnectionControllers.current.get(server.id)?.abort();
-                              mcpConnectionControllers.current.delete(server.id);
+                              resetMcpInspectionForTransport(server.id, transport);
                               updateMcpServer(server.id, { transport });
-                              setMcpInspectById((prev) => ({
-                                ...prev,
-                                [server.id]: {
-                                  status: "idle",
-                                  message: `Transport updated to ${transport === "sse" ? "legacy SSE" : "Streamable HTTP"}. Connect to discover tools.`,
-                                  tools: [],
-                                },
-                              }));
                             }}
                           >
                             <option value="streamable-http">Streamable HTTP (recommended)</option>
