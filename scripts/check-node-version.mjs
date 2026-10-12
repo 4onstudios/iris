@@ -1,4 +1,4 @@
-const minimum = [22, 13, 0];
+const minimum = [26, 4, 0];
 const current = process.versions.node.split(".").map(Number);
 const supported = minimum.reduce((comparison, part, index) => {
   if (comparison !== 0) return comparison;

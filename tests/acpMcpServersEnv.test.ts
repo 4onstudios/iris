@@ -373,6 +373,7 @@ describe("ACP Agent MCP Server Resolution", () => {
           name: "remote-mcp",
           command: "",
           url: "https://example.com/mcp",
+          transport: "streamable-http",
           args: [],
           env: {},
           headers,

@@ -9,6 +9,8 @@ import {
   getStoredMcpServersForApi,
   getMcpAccessToken,
   setMcpAccessToken,
+  mcpServersToJson,
+  jsonToMcpServers,
   type McpServerConfig,
 } from "../src/library/mcpSettings";
 
@@ -149,7 +151,64 @@ describe("mcp settings sanitization", () => {
       enabled: true,
       headers: { Authorization: "Bearer token" },
     });
+
     expect(result[1].enabled).toBe(false);
+  });
+
+  it("persists the remote transport choice and defaults old server settings to Streamable HTTP", () => {
+    const result = sanitizeMcpServers([
+      { name: "legacy", url: "https://example.com/sse", transport: "sse" },
+      { name: "modern", url: "https://example.com/mcp" },
+      { name: "invalid", url: "https://example.com/mcp", transport: "websocket" },
+    ]);
+
+    expect(result).toHaveLength(2);
+    expect(result[0].transport).toBe("sse");
+    expect(result[1].transport).toBe("streamable-http");
+  });
+
+  it("preserves the remote transport through the settings JSON editor round trip", () => {
+    const servers = sanitizeMcpServers([
+      {
+        id: "legacy",
+        name: "legacy",
+        url: "https://example.com/sse",
+        transport: "sse",
+      },
+    ]);
+
+    const exported = mcpServersToJson(servers);
+    const imported = jsonToMcpServers(exported, servers);
+
+    expect(JSON.parse(exported).mcpServers.legacy.type).toBe("sse");
+    expect(JSON.parse(exported).mcpServers.legacy).not.toHaveProperty("transport");
+    expect(imported).toMatchObject([
+      { id: "legacy", name: "legacy", url: "https://example.com/sse", transport: "sse" },
+    ]);
+  });
+
+  it("imports standard MCP type values and rejects conflicting transport declarations", () => {
+    expect(jsonToMcpServers(JSON.stringify({
+      mcpServers: {
+        legacy: { url: "https://example.com/sse", type: "sse" },
+        modern: { url: "https://example.com/mcp", type: "http" },
+      },
+    }))).toMatchObject([
+      { name: "legacy", transport: "sse" },
+      { name: "modern", transport: "streamable-http" },
+    ]);
+
+    expect(() => jsonToMcpServers(JSON.stringify({
+      mcpServers: {
+        invalid: {
+          url: "https://example.com/mcp",
+          type: "http",
+          transport: "sse",
+        },
+      },
+    }))).toThrow(
+      "Server \"invalid\" has an unsupported or conflicting remote transport. Use type \"http\" or \"sse\", and ensure it agrees with transport if both are provided.",
+    );
   });
 
   it("does not persist or inject OAuth credentials into MCP settings", () => {
@@ -324,6 +383,6 @@ describe("mcp settings sanitization", () => {
     }]);
     expect(getStoredMcpServersForApi()).toEqual([]);
     expect(JSON.stringify({ mcpServers: getStoredMcpServersForApi() }))
-      .toBe('{"mcpServers":[]}');
+      .toBe("{\"mcpServers\":[]}");
   });
 });
