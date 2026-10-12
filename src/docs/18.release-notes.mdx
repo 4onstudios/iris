@@ -2,8 +2,20 @@ import { CalloutBox } from "../components/DocsComponents";
 
 export const meta = {
   title: "Release notes",
-  description: "A concise record of notable product updates in AIRIS 0.22.0.",
+  description: "A concise record of notable product updates in AIRIS 0.36.8.",
 };
+
+## AIRIS 0.36.8
+
+Released October 9, 2026
+
+This release improves merge-conflict editing in the code editor.
+
+### More reliable merge-conflict controls
+
+Merge-conflict CodeLens actions and highlights now update after Monaco finishes processing an edit. This avoids reentrant decoration updates while the editor is handling a content change, and skips pending updates when an editor model has been disposed.
+
+[View AIRIS v0.36.8 on GitHub](https://github.com/4onstudios/iris/releases/tag/v0.36.8).
 
 ## AIRIS 0.22.0
 

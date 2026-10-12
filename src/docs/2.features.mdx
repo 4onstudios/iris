@@ -20,6 +20,8 @@ The agent operates in a plan-then-execute loop. It never applies changes specula
   { label: "Changes are applied", detail: "Only accepted hunks are written to disk. The agent verifies the result and reports back." },
 ]} />
 
+![AIRIS agent conversation showing workspace context and tool progress](/docs/workspace_through.png)
+
 ### Multi-step tasks
 
 <div className="docs-h3-content">
@@ -47,6 +49,8 @@ LSP data improves context selection and reduces hallucinations about your codeba
 <div className="docs-h3-content">
 
 Every file write goes through a diff view. You can accept, reject, or edit individual hunks. Nothing is applied without your explicit action. You can also switch to auto-approve for low-risk tasks in the chat panel settings.
+
+![AIRIS side-by-side diff view for reviewing a proposed change](/docs/diffview.png)
 
 </div>
 

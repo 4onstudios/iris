@@ -58,7 +58,7 @@ import { searchDocs, type SearchDocument } from "../docs/searchIndex";
 import "../styles/Docs.css";
 
 const GET_STARTED_IMG = "/images/theModel.png";
-const DOCS_VERSION = "0.23.2";
+const DOCS_VERSION = "0.36.8";
 const DOC_SOURCE_FILES: Record<string, string> = {
   overview: "0.overview.mdx", "getting-started": "1.getting-started.mdx", features: "2.features.mdx",
   troubleshooting: "3.troubleshooting.mdx", tutorial: "4.tutorial.mdx", "intro-videos": "5.intro-videos.mdx",
@@ -166,6 +166,8 @@ function h3(text: string): TocEntry { return { id: toId(text), text, level: 3 };
 
 const PAGE_HEADINGS: Record<string, TocEntry[]> = {
   "release-notes": [
+    h2("AIRIS 0.36.8"),
+    h3("More reliable merge-conflict controls"),
     h2("AIRIS 0.22.0"),
     h3("Workspace switching on macOS"),
     h3("Clearer agent progress"),
