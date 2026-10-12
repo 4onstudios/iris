@@ -805,7 +805,7 @@ function DocsPageTools({ activeSection }: { activeSection: string }) {
       <div className="docs-page-meta">
         <span>AIRIS {DOCS_VERSION}</span>
         <span>·</span>
-        <span>Last reviewed Aug 9, 2026</span>
+        <span>Last reviewed Oct 9, 2026</span>
       </div>
       <div className="docs-page-tools-actions">
         <a href={sourceUrl} target="_blank" rel="noopener noreferrer">Edit this page</a>
