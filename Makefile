@@ -9,8 +9,28 @@ dev:
 	npm start & npm run local
 
 desktop:
-	@lsof -ti:3000 -ti:8080 | xargs kill -9 2>/dev/null || true
-	@sleep 1
+	@set -e; \
+	node_version="$$(tr -d '[:space:]' < .nvmrc)"; \
+	NVM_DIR="$${NVM_DIR:-$$HOME/.nvm}"; \
+	if [ -s "$$NVM_DIR/nvm.sh" ]; then \
+		. "$$NVM_DIR/nvm.sh"; \
+		nvm install "$$node_version"; \
+		nvm use "$$node_version"; \
+	elif command -v asdf >/dev/null 2>&1; then \
+		if ! ASDF_NODEJS_VERSION="$$node_version" asdf exec node --version >/dev/null 2>&1; then \
+			asdf install nodejs "$$node_version"; \
+		fi; \
+		node_dir="$$(asdf where nodejs "$$node_version")/bin"; \
+		export PATH="$$node_dir:$$PATH"; \
+	else \
+		echo "Install nvm or asdf to select the Node.js version pinned in .nvmrc." >&2; \
+		echo "With asdf: asdf install nodejs $$node_version" >&2; \
+		echo "With nvm: nvm install $$node_version" >&2; \
+		exit 1; \
+	fi; \
+	echo "Using Node.js $$(node --version) at $$(command -v node)"; \
+	lsof -ti:3000 -ti:8080 | xargs kill -9 2>/dev/null || true; \
+	sleep 1; \
 	npm run tauri:dev:setup
 
 agent-service:
