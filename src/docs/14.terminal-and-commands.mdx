@@ -1,0 +1,30 @@
+import { CalloutBox, StepList } from "../components/DocsComponents";
+
+export const meta = {
+  title: "Terminal and commands",
+  description: "Use the AIRIS terminal in a desktop workspace and understand command approvals.",
+};
+
+## Open the terminal
+
+In a desktop workspace, open or close the terminal with `⌘ + \`` on macOS or `Ctrl + \`` on Windows and Linux. The terminal starts in the active workspace folder.
+
+## Command approvals
+
+AIRIS can propose commands as part of a task. Treat every command as you would in your own shell: inspect what it does, confirm the working directory, and approve only commands you understand.
+
+<StepList steps={[
+  { label: "Read the command", detail: "Check the executable, arguments, and any redirected paths." },
+  { label: "Check its scope", detail: "Confirm it operates inside the intended workspace and is not destructive." },
+  { label: "Review output", detail: "Use command output to validate the result before moving to the next step." },
+]} />
+
+![AIRIS desktop and web side by side](/docs/terminal.png)
+
+<CalloutBox tone="warning">
+Avoid broad auto-approval rules for commands that install packages, alter Git history, remove files, or access production credentials. Keep automatic approval limited to commands you would safely run without re-reading.
+</CalloutBox>
+
+## Terminal troubleshooting
+
+The terminal needs an open desktop workspace. If it cannot start, confirm that a valid project folder is selected and that the desktop app has permission to access it. The browser version does not provide the local terminal.

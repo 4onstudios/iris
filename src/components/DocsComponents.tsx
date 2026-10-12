@@ -8,7 +8,6 @@ import {
   ShieldCheckIcon,
 } from "./icons/FeatureIcons";
 
-/* ── DocVideo ────────────────────────────────────────────────────────────── */
 export function DocVideo({ src, poster }: { src: string; poster?: string }) {
   return (
     <div className="docs-video-wrap">
@@ -17,7 +16,6 @@ export function DocVideo({ src, poster }: { src: string; poster?: string }) {
   );
 }
 
-/* ── DocKeyTable ─────────────────────────────────────────────────────────── */
 type KeyRow = { key: string; provider: string; description?: string };
 
 export function DocKeyTable({ rows }: { rows: KeyRow[] }) {
@@ -60,12 +58,12 @@ type IconComponent = React.ComponentType<{ width?: number; height?: number; colo
 type FeatureItem = { Icon: IconComponent; title: string; body: string };
 
 export const DOCS_FEATURE_ITEMS: FeatureItem[] = [
-  { Icon: WorkflowIcon,     title: "Agentic workflows",      body: "Plan-then-execute loop with diff review and explicit approval before any file is touched." },
-  { Icon: Code2Icon,        title: "LSP integration",        body: "Go-to-definition, find references, symbol lookup, and diagnostics from your workspace language server." },
-  { Icon: RouteIcon,        title: "Knowledge graph",        body: "Indexes functions, classes, imports, and relationships to select only relevant context per request." },
-  { Icon: TrendingDownIcon, title: "Token optimization",     body: "LRU cache and smart context selection cut token usage by 70–90% compared to sending full files." },
-  { Icon: ActivityIcon,     title: "Observability dashboard",body: "Real-time metrics, event stream, agent activity timeline, and exportable logs — all in one panel." },
-  { Icon: ShieldCheckIcon,  title: "Privacy-first BYOK",     body: "Your keys, your provider, your billing. No code or keys ever touch AIRIS servers." },
+  { Icon: WorkflowIcon, title: "Agentic workflows", body: "Plan-then-execute loop with diff review and explicit approval before any file is touched." },
+  { Icon: Code2Icon, title: "LSP integration", body: "Go-to-definition, find references, symbol lookup, and diagnostics from your workspace language server." },
+  { Icon: RouteIcon, title: "Knowledge graph", body: "Indexes functions, classes, imports, and relationships to select only relevant context per request." },
+  { Icon: TrendingDownIcon, title: "Token optimization", body: "LRU cache and smart context selection cut token usage by 70–90% compared to sending full files." },
+  { Icon: ActivityIcon, title: "Observability dashboard", body: "Real-time metrics, event stream, agent activity timeline, and exportable logs — all in one panel." },
+  { Icon: ShieldCheckIcon, title: "Privacy-first BYOK", body: "Your keys, your provider, your billing. No code or keys ever touch AIRIS servers." },
 ];
 
 export function FeatureGrid({ items = DOCS_FEATURE_ITEMS }: { items?: FeatureItem[] }) {
@@ -84,7 +82,6 @@ export function FeatureGrid({ items = DOCS_FEATURE_ITEMS }: { items?: FeatureIte
   );
 }
 
-/* ── StepList ────────────────────────────────────────────────────────────── */
 type Step = { label: string; detail?: string };
 
 export function StepList({ steps }: { steps: Step[] }) {
@@ -103,7 +100,6 @@ export function StepList({ steps }: { steps: Step[] }) {
   );
 }
 
-/* ── DashboardTabs ───────────────────────────────────────────────────────── */
 type DashPanel = { label: string; shortcut?: string; description: string; bullets: string[] };
 
 export function DashboardTabs({ panels }: { panels: DashPanel[] }) {
@@ -135,7 +131,6 @@ export function DashboardTabs({ panels }: { panels: DashPanel[] }) {
   );
 }
 
-/* ── PlatformCompare ─────────────────────────────────────────────────────── */
 type CompareRow = { feature: string; web: string; desktop: string };
 
 export function PlatformCompare({ rows }: { rows: CompareRow[] }) {
@@ -167,7 +162,6 @@ export function PlatformCompare({ rows }: { rows: CompareRow[] }) {
   );
 }
 
-/* ── IssueAccordion ──────────────────────────────────────────────────────── */
 type IssueFix = { text: string; code?: string };
 type Issue = { symptom: string; fixes: IssueFix[] };
 type IssueGroup = { label: string; issues: Issue[] };
@@ -211,7 +205,6 @@ export function IssueAccordion({ groups }: { groups: IssueGroup[] }) {
   );
 }
 
-/* ── TutorialStep ────────────────────────────────────────────────────────── */
 type TutorialStepProps = {
   num: number;
   title: string;
@@ -230,7 +223,6 @@ export function TutorialStep({ num, title, children }: TutorialStepProps) {
   );
 }
 
-/* ── PlatformTabs ────────────────────────────────────────────────────────── */
 type PlatformTab = { label: string; children: React.ReactNode };
 
 export function PlatformTabs({ tabs }: { tabs: PlatformTab[] }) {
@@ -251,7 +243,6 @@ export function PlatformTabs({ tabs }: { tabs: PlatformTab[] }) {
   );
 }
 
-/* ── PromptExample ───────────────────────────────────────────────────────── */
 type PromptVariant = { label: string; tone: "good" | "bad"; prompt: string; note?: string };
 
 export function PromptExample({ variants }: { variants: PromptVariant[] }) {
@@ -272,7 +263,6 @@ export function PromptExample({ variants }: { variants: PromptVariant[] }) {
   );
 }
 
-/* ── CalloutBox ──────────────────────────────────────────────────────────── */
 type CalloutTone = "tip" | "warning" | "info";
 
 export function CalloutBox({ tone = "tip", children }: { tone?: CalloutTone; children: React.ReactNode }) {
@@ -285,7 +275,6 @@ export function CalloutBox({ tone = "tip", children }: { tone?: CalloutTone; chi
   );
 }
 
-/* ── SlashCommandTable ───────────────────────────────────────────────────── */
 type SlashCmd = { cmd: string; description: string; example?: string };
 
 export function SlashCommandTable({ commands }: { commands: SlashCmd[] }) {
@@ -311,7 +300,6 @@ export function SlashCommandTable({ commands }: { commands: SlashCmd[] }) {
   );
 }
 
-/* ── ShortcutPage ────────────────────────────────────────────────────────── */
 type Shortcut = { mac: string; win: string; action: string };
 type ShortcutGroup = { label: string; shortcuts: Shortcut[] };
 

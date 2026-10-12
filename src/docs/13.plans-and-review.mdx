@@ -1,0 +1,41 @@
+import { StepList, CalloutBox } from "../components/DocsComponents";
+
+export const meta = {
+  title: "Plans, approvals, and review",
+  description: "Understand AIRIS's plan → review → approve workflow before changes reach your project.",
+};
+
+## The review loop
+
+<StepList steps={[
+  { label: "Describe the outcome", detail: "State what should change and any constraints that matter." },
+  { label: "Review the plan", detail: "AIRIS lists its intended steps and the files it expects to inspect or change." },
+  { label: "Approve or redirect", detail: "Approve only when the approach is right. Ask a follow-up when a step needs clarification." },
+  { label: "Inspect the diff", detail: "Review the proposed file changes before they are applied." },
+  { label: "Accept or undo", detail: "Accept the changes you want, or discard the proposal and refine the task." },
+]} />
+
+<DocImagePlaceholder
+  filename="plans-review-plan.png"
+  alt="AIRIS agent plan before approval"
+  description="Show an agent plan that lists the intended files and changes before any edit has been applied."
+  annotations={["Highlight the plan summary", "Highlight the approve or redirect action"]}
+/>
+
+## Writing better plans
+
+Give AIRIS the outcome, constraints, and acceptance criteria. For example, name the files or behavior you care about, specify whether tests should be added, and ask for a plan first when the change is substantial.
+
+## Reviewing a diff
+
+Use the diff view to compare the proposal with the current file. **Accept all changes** applies the proposal; **Undo all changes** discards it. For a large change, review each logical section before accepting.
+
+![AIRIS desktop and web side by side](/docs/diff.png)
+
+<CalloutBox tone="warning">
+Do not approve a plan solely because its summary sounds right. Check the files and the resulting diff—especially around authentication, destructive operations, generated files, and configuration.
+</CalloutBox>
+
+## When the plan is wrong
+
+Keep the conversation going. Tell AIRIS what it misunderstood, add the missing constraint, and ask it to revise the plan. Rejecting an unclear approach early is faster than repairing an incorrect change later.

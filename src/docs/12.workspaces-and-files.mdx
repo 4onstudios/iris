@@ -1,0 +1,41 @@
+import { PlatformCompare, StepList, CalloutBox } from "../components/DocsComponents";
+
+export const meta = {
+  title: "Workspaces and file access",
+  description: "Open a project safely, understand workspace boundaries, and manage folder permissions.",
+};
+
+## Open a workspace
+
+<StepList steps={[
+  { label: "Choose the project folder", detail: "Open the repository or project directory you intend to work on." },
+  { label: "Grant access", detail: "In web mode, approve the browser permission prompt. Desktop mode uses the folder you select." },
+  { label: "Let AIRIS inspect the workspace", detail: "AIRIS builds workspace context so it can locate relevant files and symbols." },
+  { label: "Confirm the active folder", detail: "Before asking AIRIS to edit, verify the file explorer shows the expected project." },
+]} />
+
+## Workspace boundaries
+
+AIRIS treats the folder you open as its workspace boundary. Files outside that folder cannot be opened through workspace tools. This prevents an agent task in one project from accidentally reaching into another project on your machine.
+
+<PlatformCompare rows={[
+  { feature: "Permission", web: "Granted per folder by the browser", desktop: "Granted when you choose a folder" },
+  { feature: "Switch projects", web: "Open another folder and grant access", desktop: "Open another folder or workspace window" },
+  { feature: "File outside workspace", web: "Not available to workspace tools", desktop: "Not available to workspace tools" },
+]} />
+
+## Large projects
+
+Start with a focused request when opening a large repository. AIRIS selects relevant context rather than sending an entire project to your provider, but a narrow task gives it a better starting point and makes review easier.
+
+<CalloutBox tone="tip">
+If the browser no longer shows your project, open the folder again and re-grant permission. Browser folder access can be revoked by browser settings or by clearing site data.
+</CalloutBox>
+
+## Re-indexing and external changes
+
+When you switch workspaces, AIRIS refreshes its workspace context. If another editor or Git operation changes files while you are reviewing a plan, inspect the resulting diff carefully before accepting it.
+
+## Recent workspaces on macOS
+
+In the macOS desktop app, recent workspaces are available from the AIRIS Dock menu. Select a recent project to reopen it quickly; AIRIS will refresh the workspace context after it opens. Confirm the active folder in the file explorer before running a task, particularly when several projects have similar names.

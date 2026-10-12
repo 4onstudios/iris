@@ -1,0 +1,31 @@
+import { CalloutBox, StepList } from "../components/DocsComponents";
+
+export const meta = {
+  title: "Extensions and integrations",
+  description: "Browse available AIRIS extensions and verify local integration requirements.",
+};
+
+## Browse extensions
+
+Open the Extensions panel to browse the integrations available in your AIRIS installation. Use search to filter by name, publisher, description, or installation status.
+
+<StepList steps={[
+  { label: "Find an extension", detail: "Search by its name or use the installed and not-installed filters." },
+  { label: "Open its details", detail: "Review its publisher, description, and linked documentation before enabling it." },
+  { label: "Check installation", detail: "For integrations that require local software, use Check Install to verify the prerequisite is available." },
+]} />
+
+<DocImagePlaceholder
+  filename="extensions-browser.png"
+  alt="AIRIS extensions browser"
+  description="Show the extension list, search control, and one extension detail card from a safe demo installation."
+  annotations={["Highlight search and installation status", "Do not imply an extension is endorsed unless it is"]}
+/>
+
+## Installation status
+
+An extension can be listed even when its companion software is not installed. **Check Install** verifies the local requirement where AIRIS supports that check; it does not install third-party software or grant it access to your workspace.
+
+<CalloutBox tone="warning">
+Only enable integrations you trust. Read the integration's documentation and confirm its permissions, network behavior, and local prerequisites before connecting it to a project.
+</CalloutBox>
