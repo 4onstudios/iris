@@ -1,21 +1,88 @@
-import { DashboardTabs, CalloutBox } from "../components/DocsComponents";
+import { DashboardTabs, CalloutBox, StepList } from "../components/DocsComponents";
 
 export const meta = {
   title: "Settings reference",
-  description: "Find AIRIS provider, model, privacy, editor, and terminal settings.",
+  description: "Every setting in AIRIS — IDE config, agent behaviour, skills, API keys, and MCP servers.",
 };
 
 Open Settings with `⌘,` on macOS or `Ctrl+,` on Windows and Linux. Settings are saved automatically and persist across sessions on the device where you configure them.
 
+## IDE Config
+
+Controls the editor and workbench appearance.
+
+![AIRIS Settings showing the IDE Config controls](/docs/settings-ide-config.png)
+
 <DashboardTabs panels={[
-  { label: "Providers", description: "Connect hosted providers, OpenRouter, Hugging Face, or a local OpenAI-compatible runtime.", bullets: ["API keys and local runtime URLs", "Optional OpenRouter endpoint override", "Provider-specific model access"] },
-  { label: "Models", description: "Choose the model AIRIS uses for an agent task.", bullets: ["Select a provider-backed model", "Use the exact model slug required by routed providers", "Confirm the selected provider has a matching credential"] },
-  { label: "Privacy", description: "Control analytics and review how AIRIS handles local data.", bullets: ["Disable anonymous product analytics", "Keep provider credentials on the local device", "Review the privacy and security guide"] },
-  { label: "Editor & review", description: "Adjust the editing experience and diff presentation.", bullets: ["Composer indentation preferences", "Collapsed unchanged diff regions", "Moved-block indicators in diffs"] },
-  { label: "Terminal", description: "Configure how AIRIS handles proposed terminal commands.", bullets: ["Review terminal approval settings", "Keep auto-approval rules narrow", "Use a workspace-specific terminal session"] },
+  { label: "Color Theme", description: "Choose the workbench color theme, similar to VS Code's color theme picker.", bullets: ["Light, dark, or system-synced themes", "Takes effect immediately without a restart"] },
+  { label: "Auto Save", description: "Automatically save open files after a short delay.", bullets: ["Toggle auto-save on or off", "Set the delay in milliseconds (500–10 000)", "Delay field is disabled when auto-save is off"] },
+  { label: "Zoom", description: "Adjust the overall app zoom level and editor mouse-wheel zoom.", bullets: ["Window Zoom Level: 0 = 100%, 1 = 120%, −1 = 83%", "Editor Mouse Wheel Zoom: Cmd+wheel (macOS) or Ctrl+wheel (Windows/Linux) zooms editor text only"] },
+  { label: "Diff view", description: "Control how proposed changes are presented in the diff editor.", bullets: ["Collapse Unchanged Regions: hides unmodified lines by default in read-only diffs", "Show Moved Code Blocks: highlights relocated code when Monaco supports it"] },
 ]} />
 
-![AIRIS desktop and web side by side](/docs/privacy.png)
+## AI Agent
+
+Controls agent behaviour, memory, and the composer.
+
+![AIRIS Settings showing AI Agent controls](/docs/settings-ai-agent.png)
+
+<DashboardTabs panels={[
+  { label: "Tool calls", description: "Max Tool Calls sets the upper limit on how many tool calls the agent can make before it must produce an answer.", bullets: ["Range: 1–100", "Lower values keep tasks shorter and more predictable", "Higher values allow deeper multi-step work"] },
+  { label: "Memory", description: "Compress Long Chats summarises older turns when context fills up, so the agent can keep working without the full raw transcript.", bullets: ["Recommended for long coding sessions and tool-heavy chats", "Observational Model: a low-cost model used for compression (set separately)", "Observational Scope: compress per resource or per thread", "Token budgets for each compression stage are configurable"] },
+  { label: "Composer", description: "Adjust how the chat composer handles indentation.", bullets: ["Composer Insert Spaces: use spaces instead of a real tab character", "Composer Tab Size: number of spaces per Tab press (1–8)", "Tab Size is disabled when Insert Spaces is off"] },
+  { label: "Terminal", description: "Control terminal link behaviour and slash commands.", bullets: ["Enable Slash Commands: allow /command input in the composer to run as terminal commands", "Terminal Links — Allow Outside Workspace: lets Cmd/Ctrl+click open files outside the active workspace folder"] },
+  { label: "Agent ID", description: "Preferred Agent ID sets which runtime agent handles non-ACP chat. Falls back to the built-in Iris runtime when the preferred ID is unavailable.", bullets: ["Leave blank to always use the default Iris runtime", "Set to an external agent ID when using a custom runtime manifest"] },
+]} />
+
+## Skills
+
+Skills are discrete capabilities the agent can use during a task. All skills are enabled by default.
+
+<StepList steps={[
+  { label: "Open Settings → Skills", detail: "The panel shows every available skill with its name and a short description of what it does." },
+  { label: "Toggle individual skills", detail: "Use the toggle next to a skill to enable or disable it. The enabled count updates immediately." },
+  { label: "Enable All / Disable All", detail: "Use the bulk buttons at the top to reset all skills at once." },
+]} />
+
+Disabled skills are excluded from every agent task until you re-enable them. If the agent stops using a capability you expect — such as running terminal commands or reading a specific file type — check that the relevant skill is still enabled.
+
+<CalloutBox tone="tip">
+Disabling skills you don't need can reduce unnecessary tool calls and keep agent responses more focused.
+</CalloutBox>
+
+## API Keys (desktop only)
+
+API keys are stored locally on your device and synced to the bundled backend. They are never sent to AIRIS servers.
+
+<DashboardTabs panels={[
+  { label: "OpenAI", description: "OPENAI_API_KEY — required for OpenAI models. Also used by Codex ACP if no separate Codex API Key is set.", bullets: ["Paste your key and click Save", "Status shows Active once the backend confirms it", "Shows Not synced if saved locally but not yet pushed to the backend — click Sync now"] },
+  { label: "Anthropic", description: "ANTHROPIC_API_KEY — required for Claude models.", bullets: ["Paste your key and click Save", "Status shows Active once confirmed"] },
+  { label: "Google", description: "GOOGLE_GENERATIVE_AI_API_KEY — required for Gemini models.", bullets: ["Paste your key and click Save"] },
+  { label: "OpenRouter", description: "OPENROUTER_API_KEY — routes requests to any model using openrouter/<provider>/<model> slugs.", bullets: ["Paste your key and click Save", "Use the full slug in the model picker"] },
+  { label: "Codex", description: "CODEX_API_KEY — optional override used only by Codex ACP. If blank, the OpenAI key is used instead.", bullets: ["Stored locally and passed only to Codex ACP", "Shows Codex-only status badge when set", "Removing it causes Codex to fall back to the OpenAI key"] },
+  { label: "Local model", description: "OLLAMA_BASE_URL and an optional Local Model API Key for OpenAI-compatible local runtimes.", bullets: ["Default base URL: http://127.0.0.1:11434/v1", "Default key value: ollama (leave blank if your runtime needs no key)"] },
+]} />
+
+<CalloutBox tone="warning">
+Keys are provider-specific. An Anthropic key cannot authenticate an OpenAI model. If a model stops responding, confirm the key, provider, and model slug all match.
+</CalloutBox>
+
+## MCP Servers (desktop only)
+
+MCP servers extend the agent with custom tools that run as local processes. Configure them in **Settings → MCP**.
+
+<StepList steps={[
+  { label: "Add a server", detail: "Fill in Name, Command, and Args. Add optional environment variables as KEY=VALUE pairs." },
+  { label: "Discover Tools", detail: "Click Discover Tools to connect and list the tools the server exposes. A Connected badge confirms success." },
+  { label: "Toggle on or off", detail: "Use the enabled checkbox to include or exclude a server without deleting its config." },
+  { label: "Edit as JSON", detail: "Switch to JSON view to paste a config in the standard mcpServers format (same shape as Claude Desktop). Save JSON replaces the current list." },
+]} />
+
+Limits: max 10 servers, command length 300 characters, 40 args per server, 60 environment variables per server.
+
+<CalloutBox tone="info">
+MCP servers are only available in the desktop app. The browser version does not support local process execution.
+</CalloutBox>
 
 <CalloutBox tone="tip">
 If a provider setting changes, save it before retrying the model. A model error usually means the key, endpoint, or model slug does not match the selected provider.

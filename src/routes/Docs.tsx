@@ -220,10 +220,19 @@ const PAGE_HEADINGS: Record<string, TocEntry[]> = {
     h2("Command approvals"),
     h2("Terminal troubleshooting"),
   ],
-  "settings-reference": [],
+  "settings-reference": [
+    h2("IDE Config"),
+    h2("AI Agent"),
+    h2("Skills"),
+    h2("API Keys (desktop only)"),
+    h2("MCP Servers (desktop only)"),
+  ],
   "extensions": [
-    h2("Browse extensions"),
-    h2("Installation status"),
+    h2("Extensions panel"),
+    h2("Bundled modules"),
+    h2("External extensions"),
+    h2("Filter tokens"),
+    h2("Accounts"),
   ],
   "faq": [
     h2("Does AIRIS upload my whole codebase?"),
