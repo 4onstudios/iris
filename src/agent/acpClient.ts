@@ -380,7 +380,9 @@ const sessionUpdateHandlers = new Map<string, (notification: AcpSessionUpdate) =
 let isClosingClients = false;
 let closingClients: Promise<void> | null = null;
 
-const getMcpServersFingerprint = (mcpServers?: Array<Record<string, unknown>>): string => {
+export const getMcpServersFingerprint = (
+  mcpServers?: Array<Record<string, unknown>>,
+): string => {
   if (!mcpServers || mcpServers.length === 0) {
     return "no-mcp";
   }
@@ -406,7 +408,7 @@ const getMcpServersFingerprint = (mcpServers?: Array<Record<string, unknown>>): 
               .map(([name, value]) => `${name}:${hashSecret(value)}`)
               .join(";")
           : "";
-      return `${s.id || ""}|${s.name || ""}|${s.command || ""}|${s.url || ""}|${argsFp}|${envFp}|${headersFp}|${s.enabled !== false ? "1" : "0"}`;
+      return `${s.id || ""}|${s.name || ""}|${s.command || ""}|${s.url || ""}|${s.transport || "streamable-http"}|${argsFp}|${envFp}|${headersFp}|${s.enabled !== false ? "1" : "0"}`;
     })
     .sort()
     .join(",");
@@ -544,7 +546,7 @@ export const toAcpMcpServers = (
         .filter((entry): entry is [string, string] => typeof entry[1] === "string")
         .map(([headerName, value]) => ({ name: headerName, value }));
       result.push({
-        type: "http",
+        type: server.transport === "sse" ? "sse" : "http",
         name,
         url: server.url,
         headers,

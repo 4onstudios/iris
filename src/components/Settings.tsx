@@ -40,6 +40,8 @@ import {
   findDuplicateMcpServerNames,
   getMcpAccessToken,
   setMcpAccessToken,
+  mcpServersToJson,
+  jsonToMcpServers,
   type McpServerConfig,
 } from "../library/mcpSettings";
 import { defineMonacoThemes, getThemeName } from "../library/monacoTheme";
@@ -1115,6 +1117,22 @@ const Settings = ({
     persistMcpServers(updated);
   };
 
+  const resetMcpInspectionForTransport = (
+    serverId: string,
+    transport: McpServerConfig["transport"],
+  ) => {
+    mcpConnectionControllers.current.get(serverId)?.abort();
+    mcpConnectionControllers.current.delete(serverId);
+    setMcpInspectById((prev) => ({
+      ...prev,
+      [serverId]: {
+        status: "idle",
+        message: `Transport updated to ${transport === "sse" ? "legacy SSE" : "Streamable HTTP"}. Connect to discover tools.`,
+        tools: [],
+      },
+    }));
+  };
+
   const removeMcpServer = (serverId: string) => {
     mcpConnectionControllers.current.get(serverId)?.abort();
     mcpConnectionControllers.current.delete(serverId);
@@ -1258,70 +1276,6 @@ const Settings = ({
     });
   };
 
-  // Converts internal server list to the standard MCP configuration JSON shape,
-  // used for both the "Edit as JSON" editor and Developer → Edit Config.
-  const mcpServersToJson = (servers: McpServerConfig[]): string => {
-    const duplicateNames = findDuplicateMcpServerNames(servers);
-    if (duplicateNames.length > 0) {
-      throw new Error(
-        `MCP server names must be unique before exporting to JSON. Duplicate name${duplicateNames.length === 1 ? "" : "s"}: ${duplicateNames.join(", ")}.`,
-      );
-    }
-
-    const entries = Object.create(null) as Record<string, Record<string, unknown>>;
-    for (const server of servers) {
-      const key = server.name?.trim() || server.id;
-      entries[key] = server.url
-        ? {
-            url: server.url,
-            ...(Object.keys(server.headers || {}).length > 0 ? { headers: server.headers } : {}),
-            ...(server.enabled ? {} : { disabled: true }),
-          }
-        : {
-            command: server.command,
-            args: server.args,
-            ...(Object.keys(server.env).length > 0 ? { env: server.env } : {}),
-            ...(server.enabled ? {} : { disabled: true }),
-          };
-    }
-    return JSON.stringify({ mcpServers: entries }, null, 2);
-  };
-
-  const jsonToMcpServers = (json: string): McpServerConfig[] => {
-    const parsed = JSON.parse(json);
-    const rawServers = parsed?.mcpServers;
-    if (!rawServers || typeof rawServers !== "object" || Array.isArray(rawServers)) {
-      throw new Error("Expected an object with a top-level \"mcpServers\" key.");
-    }
-
-    const existingByName = new Map(mcpServers.map((server) => [server.name?.trim(), server]));
-
-    return Object.entries(rawServers as Record<string, unknown>).map(([name, value], index) => {
-      const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
-      const existing = existingByName.get(name.trim());
-      const enabled = raw.enabled !== undefined ? raw.enabled : raw.disabled !== true;
-      const sanitized = sanitizeMcpServer(
-        {
-          id: existing?.id,
-          name,
-          command: raw.command,
-          url: raw.url,
-          args: raw.args,
-          env: raw.env,
-          headers: raw.headers,
-          enabled,
-        },
-        index,
-      );
-      if (!sanitized) {
-        throw new Error(
-          `Server "${name}" must define either a command or a valid HTTP(S) URL, but not both.`,
-        );
-      }
-      return sanitized;
-    });
-  };
-
   const clearMcpJsonFormatTimer = useCallback(() => {
     if (mcpJsonFormatTimerRef.current) {
       clearTimeout(mcpJsonFormatTimerRef.current);
@@ -1347,7 +1301,7 @@ const Settings = ({
   const applyMcpJsonDraft = () => {
     try {
       clearMcpJsonFormatTimer();
-      const nextServers = jsonToMcpServers(mcpJsonDraft);
+      const nextServers = jsonToMcpServers(mcpJsonDraft, mcpServers);
       if (nextServers.length > MAX_MCP_SERVERS) {
         throw new Error(
           `Too many MCP servers (${nextServers.length}). A maximum of ${MAX_MCP_SERVERS} servers is supported; remove some entries before saving.`,
@@ -1358,6 +1312,26 @@ const Settings = ({
         throw new Error(
           `MCP server names must be unique before saving JSON. Duplicate name${duplicateNames.length === 1 ? "" : "s"}: ${duplicateNames.join(", ")}.`,
         );
+      }
+      const nextServersById = new Map(nextServers.map((server) => [server.id, server]));
+      for (const currentServer of mcpServers) {
+        const nextServer = nextServersById.get(currentServer.id);
+        if (!nextServer) {
+          mcpConnectionControllers.current.get(currentServer.id)?.abort();
+          mcpConnectionControllers.current.delete(currentServer.id);
+          setMcpInspectById((prev) => {
+            const next = { ...prev };
+            delete next[currentServer.id];
+            return next;
+          });
+          continue;
+        }
+
+        const currentTransport = currentServer.transport ?? "streamable-http";
+        const nextTransport = nextServer.transport ?? "streamable-http";
+        if (currentTransport !== nextTransport) {
+          resetMcpInspectionForTransport(currentServer.id, nextTransport);
+        }
       }
       persistMcpServers(nextServers);
       setMcpUrlDrafts({});
@@ -2651,7 +2625,7 @@ const Settings = ({
                     </div>
                     <p className="setting-description">
                       {server.url
-                        ? "The selected agent connects to this remote server over HTTP when a session starts."
+                        ? `The selected agent connects to this remote server over ${server.transport === "sse" ? "legacy SSE" : "Streamable HTTP"} when a session starts.`
                         : "Command and arguments are executed locally via stdio. You can either use Command + Args separately, or paste a full command into Command."}
                     </p>
                   </div>
@@ -2727,6 +2701,31 @@ const Settings = ({
 
                     {server.url ? (
                       <>
+                        <div className="mcp-dialog-field">
+                          <label
+                            className="setting-label"
+                            htmlFor={`mcp-transport-${server.id}`}
+                          >
+                            Remote transport
+                          </label>
+                          <select
+                            id={`mcp-transport-${server.id}`}
+                            className="setting-select-input"
+                            value={server.transport ?? "streamable-http"}
+                            onChange={(e) => {
+                              const transport =
+                                e.target.value === "sse" ? "sse" : "streamable-http";
+                              resetMcpInspectionForTransport(server.id, transport);
+                              updateMcpServer(server.id, { transport });
+                            }}
+                          >
+                            <option value="streamable-http">Streamable HTTP (recommended)</option>
+                            <option value="sse">SSE (legacy)</option>
+                          </select>
+                          <p className="setting-description">
+                            Choose SSE only when the server requires the legacy SSE protocol.
+                          </p>
+                        </div>
                         <input
                           className="setting-text-input"
                           type="url"

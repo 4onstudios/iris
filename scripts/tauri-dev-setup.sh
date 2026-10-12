@@ -10,7 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # spawns (including Tauri's beforeDevCommand). Resolve a Node that satisfies
 # the repo's minimum engine version and put it first on PATH before anything
 # else runs.
-required_version="22.13.0"
+required_version="26.4.0"
 
 resolve_node_dir() {
   local dir version

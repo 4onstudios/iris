@@ -23,6 +23,7 @@ import {
   formatAcpError,
   isBypassApprovalMode,
   isPathInsideWorkspace,
+  getMcpServersFingerprint,
   toAcpMcpServers,
 } from "../src/agent/acpClient";
 import { IrisClient } from "@4onstudios/iris-agent";
@@ -81,6 +82,45 @@ describe("ACP MCP server transports", () => {
         headers: [{ name: "Authorization", value: "Bearer token" }],
       },
     ]);
+  });
+
+  it("converts legacy SSE MCP config to ACP SSE transport", () => {
+    expect(toAcpMcpServers([
+      {
+        id: "legacy",
+        name: "legacy-sse",
+        command: "",
+        url: "https://example.com/sse",
+        transport: "sse",
+        args: [],
+        env: {},
+        headers: { Authorization: "Bearer token" },
+        enabled: true,
+      },
+    ])).toEqual([
+      {
+        type: "sse",
+        name: "legacy-sse",
+        url: "https://example.com/sse",
+        headers: [{ name: "Authorization", value: "Bearer token" }],
+      },
+    ]);
+  });
+
+  it("includes the remote transport in the ACP client fingerprint", () => {
+    const server = {
+      id: "remote",
+      name: "remote",
+      command: "",
+      url: "https://example.com/mcp",
+      args: [],
+      env: {},
+      enabled: true,
+    };
+
+    expect(getMcpServersFingerprint([{ ...server, transport: "sse" }])).not.toBe(
+      getMcpServersFingerprint([{ ...server, transport: "streamable-http" }]),
+    );
   });
 });
 
