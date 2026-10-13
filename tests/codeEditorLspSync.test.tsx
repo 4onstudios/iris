@@ -340,6 +340,40 @@ describe("CodeEditor LSP sync", () => {
     );
   });
 
+  it("defers inline blame decoration clearing until after model content dispatch", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        <CodeEditor
+          {...baseProps}
+          currentFile={{
+            path: "src/example.ts",
+            name: "example.ts",
+          }}
+        />,
+        container,
+      );
+    });
+
+    const decorationCallsBeforeEdit = mockEditor.deltaDecorations.mock.calls.length;
+    let decorationCallsDuringEdit = -1;
+
+    act(() => {
+      changeListeners.forEach((listener) => listener());
+      decorationCallsDuringEdit = mockEditor.deltaDecorations.mock.calls.length;
+    });
+
+    expect(decorationCallsDuringEdit).toBe(decorationCallsBeforeEdit);
+
+    await act(async () => {
+      jest.runAllTicks();
+      await Promise.resolve();
+    });
+
+    expect(mockEditor.deltaDecorations.mock.calls.length).toBeGreaterThan(
+      decorationCallsBeforeEdit,
+    );
+  });
+
   it("uses the Monaco definition provider for LSP go to definition", async () => {
     await act(async () => {
       ReactDOM.render(
