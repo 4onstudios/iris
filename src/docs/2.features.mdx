@@ -1,4 +1,4 @@
-import { FeatureGrid, StepList, DashboardTabs, PlatformCompare } from "../components/DocsComponents";
+import { FeatureGrid, StepList, DashboardTabs, PlatformCompare, WorkflowDiagram } from "../components/DocsComponents";
 
 export const meta = {
   title: "Features",
@@ -10,6 +10,8 @@ export const meta = {
 ## Agent workflow
 
 The agent operates in a plan-then-execute loop. It never applies changes speculatively.
+
+<WorkflowDiagram />
 
 <StepList steps={[
   { label: "Describe your task", detail: "Type a prompt in the chat panel. Be specific about the goal, not the implementation." },

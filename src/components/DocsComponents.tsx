@@ -82,6 +82,56 @@ export function FeatureGrid({ items = DOCS_FEATURE_ITEMS }: { items?: FeatureIte
   );
 }
 
+const workflowSteps = [
+  ["1", "Describe", "State the outcome"],
+  ["2", "Inspect", "Read relevant code"],
+  ["3", "Plan", "Review the approach"],
+  ["4", "Approve", "Confirm the change"],
+  ["5", "Verify", "Inspect the result"],
+] as const;
+
+export function WorkflowDiagram() {
+  return (
+    <figure className="docs-workflow-diagram" aria-labelledby="workflow-diagram-caption">
+      <div className="docs-workflow-diagram-flow">
+        {workflowSteps.map(([number, title, detail], index) => (
+          <React.Fragment key={number}>
+            <div className="docs-workflow-diagram-step">
+              <span className="docs-workflow-diagram-number">{number}</span>
+              <strong>{title}</strong>
+              <span>{detail}</span>
+            </div>
+            {index < workflowSteps.length - 1 && <span className="docs-workflow-diagram-arrow" aria-hidden="true">→</span>}
+          </React.Fragment>
+        ))}
+      </div>
+      <figcaption id="workflow-diagram-caption">The AIRIS workflow keeps you in control at every decision point.</figcaption>
+    </figure>
+  );
+}
+
+export function PrivacyBoundaryDiagram() {
+  return (
+    <figure className="docs-privacy-diagram" aria-labelledby="privacy-diagram-caption">
+      <div className="docs-privacy-zone docs-privacy-zone-local">
+        <span className="docs-privacy-zone-label">Your device</span>
+        <strong>Workspace, keys, graph, and chat history</strong>
+        <span>Stored locally in your browser or desktop app.</span>
+      </div>
+      <div className="docs-privacy-diagram-connection" aria-hidden="true">
+        <span>Selected task context</span>
+        <i>→</i>
+      </div>
+      <div className="docs-privacy-zone docs-privacy-zone-provider">
+        <span className="docs-privacy-zone-label">Your model provider</span>
+        <strong>OpenAI, Anthropic, Google, or local runtime</strong>
+        <span>Receives only the request you send for that task.</span>
+      </div>
+      <figcaption id="privacy-diagram-caption">AIRIS has no intermediary server: requests go directly from your device to the provider you choose.</figcaption>
+    </figure>
+  );
+}
+
 type Step = { label: string; detail?: string };
 
 export function StepList({ steps }: { steps: Step[] }) {

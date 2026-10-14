@@ -693,12 +693,21 @@ function DocsSidebar({
   return (
     <aside className={`docs-sidebar${isOpen ? " docs-sidebar-open" : ""}`}>
       <div className="docs-sidebar-top">
-        <Link className="docs-brand" to="/">AIRIS</Link>
+        <div className="docs-brand-lockup">
+          <Link className="docs-brand" to="/">AIRIS</Link>
+          <span className="docs-brand-caption">Documentation</span>
+        </div>
         <div className="docs-sidebar-top-actions">
-          <button className="btn-theme-toggle" onClick={onToggleTheme} title={`Theme: ${themeMode}`}>
+          <button
+            type="button"
+            className="btn-theme-toggle"
+            onClick={onToggleTheme}
+            title={`Theme: ${themeMode}`}
+            aria-label={`Change theme. Current theme: ${themeMode}`}
+          >
             <ThemeIcon width={16} height={16} />
           </button>
-          <button className="docs-sidebar-close" onClick={onClose} aria-label="Close navigation">✕</button>
+          <button type="button" className="docs-sidebar-close" onClick={onClose} aria-label="Close navigation">✕</button>
         </div>
       </div>
       <nav className="docs-nav" aria-label="Docs sections">
@@ -706,8 +715,13 @@ function DocsSidebar({
           const isExpanded = expandedGroups[group.label] ?? true;
           return (
             <div key={group.label} className="docs-nav-group">
-              <button type="button" className="docs-nav-group-toggle" onClick={() => onToggleGroup(group.label)}>
-                <span className="docs-nav-group-chevron">{isExpanded ? "▾" : "▸"}</span>
+              <button
+                type="button"
+                className="docs-nav-group-toggle"
+                onClick={() => onToggleGroup(group.label)}
+                aria-expanded={isExpanded}
+              >
+                <span className={`docs-nav-group-chevron${isExpanded ? " is-expanded" : ""}`} aria-hidden="true" />
                 <span>{group.label}</span>
               </button>
               {isExpanded && (
@@ -717,6 +731,7 @@ function DocsSidebar({
                       key={item.id}
                       to={`/docs/${item.id}`}
                       className={`docs-nav-item${activeSection === item.id ? " active" : ""}`}
+                      aria-current={activeSection === item.id ? "page" : undefined}
                     >
                       {item.label}
                     </Link>
@@ -727,6 +742,10 @@ function DocsSidebar({
           );
         })}
       </nav>
+      <div className="docs-sidebar-footer">
+        <span>AIRIS Documentation</span>
+        <span className="docs-sidebar-version">v{DOCS_VERSION}</span>
+      </div>
     </aside>
   );
 }
