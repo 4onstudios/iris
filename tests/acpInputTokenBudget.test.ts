@@ -18,7 +18,8 @@ jest.mock(
 
 import { AcpClient } from "../src/agent/acpClient";
 import { IrisClient } from "@4onstudios/iris-agent";
-import { INPUT_TOKEN_LIMIT_ENV_VAR } from "../src/agent/modelInputBudget";
+
+const INPUT_TOKEN_LIMIT_ENV_VAR = "IRIS_AGENT_INPUT_TOKEN_LIMIT";
 
 const spawnEnvFor = async (
   options: Parameters<typeof AcpClient.spawn>[0],
@@ -48,25 +49,32 @@ describe("ACP spawn input token budget", () => {
     }
   });
 
-  it("caps the agent history budget below the selected model's context window", async () => {
+  it.each([
+    "openrouter/openai/gpt-5.3-codex",
+    "gemini-3.5-flash",
+    "local/custom-model",
+  ])("lets iris-agent resolve input and output budgets for %s", async (modelId) => {
     const env = await spawnEnvFor({
       agentId: "iris",
       workspace: process.cwd(),
-      modelId: "openrouter/openai/gpt-5.3-codex",
+      modelId,
       onSessionUpdate: jest.fn(),
     });
 
-    expect(env[INPUT_TOKEN_LIMIT_ENV_VAR]).toBe("300000");
+    expect(env[INPUT_TOKEN_LIMIT_ENV_VAR]).toBeUndefined();
+    expect(env.IRIS_ACP_MODEL_ID).toBe(modelId);
+    expect(env.AIRIS_ACP_MODEL_ID).toBe(modelId);
+    expect(process.env[INPUT_TOKEN_LIMIT_ENV_VAR]).toBeUndefined();
   });
 
-  it("still applies a budget when no model is selected", async () => {
+  it("lets the runtime resolve its default model's budget when no model is selected", async () => {
     const env = await spawnEnvFor({
       agentId: "iris",
       workspace: process.cwd(),
       onSessionUpdate: jest.fn(),
     });
 
-    expect(Number(env[INPUT_TOKEN_LIMIT_ENV_VAR])).toBeGreaterThan(0);
+    expect(env[INPUT_TOKEN_LIMIT_ENV_VAR]).toBeUndefined();
   });
 
   it("honors an explicit environment override", async () => {
@@ -80,6 +88,25 @@ describe("ACP spawn input token budget", () => {
     });
 
     expect(env[INPUT_TOKEN_LIMIT_ENV_VAR]).toBe("120000");
+  });
+
+  it("does not pin a previous model's computed budget when spawning another model", async () => {
+    const firstEnv = await spawnEnvFor({
+      agentId: "iris",
+      workspace: process.cwd(),
+      modelId: "openrouter/openai/gpt-5.3-codex",
+      onSessionUpdate: jest.fn(),
+    });
+    const secondEnv = await spawnEnvFor({
+      agentId: "iris",
+      workspace: process.cwd(),
+      modelId: "openrouter/deepseek/deepseek-v4-flash",
+      onSessionUpdate: jest.fn(),
+    });
+
+    expect(firstEnv[INPUT_TOKEN_LIMIT_ENV_VAR]).toBeUndefined();
+    expect(secondEnv[INPUT_TOKEN_LIMIT_ENV_VAR]).toBeUndefined();
+    expect(secondEnv.IRIS_ACP_MODEL_ID).toBe("openrouter/deepseek/deepseek-v4-flash");
   });
 
   it("leaves agent-managed runtimes untouched", async () => {
