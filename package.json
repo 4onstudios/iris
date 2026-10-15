@@ -7,7 +7,7 @@
     "node": ">=26.4.0"
   },
   "dependencies": {
-    "@4onstudios/iris-agent": "^0.4.2",
+    "@4onstudios/iris-agent": "^0.5.0",
     "@4onstudios/iris-extensions": "^0.1.1",
     "@agentclientprotocol/codex-acp": "^2.1.1",
     "@assistant-ui/react": "^0.15.25",

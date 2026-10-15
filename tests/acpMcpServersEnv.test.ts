@@ -46,6 +46,35 @@ describe("ACP Agent MCP Server Resolution", () => {
     process.argv = originalArgv;
   });
 
+  it("leaves model token budgets to iris-agent when starting the local ACP runtime", async () => {
+    delete process.env.IRIS_AGENT_INPUT_TOKEN_LIMIT;
+
+    await runIrisAcpAgent({
+      modelId: "openrouter/openai/gpt-5.3-codex",
+      workspacePath: "/tmp/test-workspace",
+      mcpServers: [],
+    });
+
+    expect(process.env.IRIS_AGENT_INPUT_TOKEN_LIMIT).toBeUndefined();
+    expect(createCodingAgent).toHaveBeenCalledWith(
+      "openrouter/openai/gpt-5.3-codex",
+      "/tmp/test-workspace",
+      { mcpServers: [] },
+    );
+  });
+
+  it("preserves an explicit token budget when starting the local ACP runtime", async () => {
+    process.env.IRIS_AGENT_INPUT_TOKEN_LIMIT = "120000";
+
+    await runIrisAcpAgent({
+      modelId: "openrouter/openai/gpt-5.3-codex",
+      workspacePath: "/tmp/test-workspace",
+      mcpServers: [],
+    });
+
+    expect(process.env.IRIS_AGENT_INPUT_TOKEN_LIMIT).toBe("120000");
+  });
+
   it("loads MCP servers from IRIS_MCP_SERVERS env var when options.mcpServers is omitted", async () => {
     const mcpServersConfig = [
       {

@@ -12,7 +12,6 @@ import {
 import { loadDesktopStoredApiKeys, reconcileHydratedDesktopApiKeys, sanitizeApiKeys } from "./acpRuntime";
 import { isPathInsideWorkspace } from "./acpWorkspacePath";
 export { isPathInsideWorkspace } from "./acpWorkspacePath";
-import { applyAgentInputTokenBudget } from "./modelInputBudget";
 import {
   buildAcpFileChangeArgs,
   buildAcpFileChangeResults,
@@ -958,13 +957,6 @@ export class AcpClient {
         mergedEnv.AIRIS_ACP_MODEL_ID = trimmedModelId;
         mergedEnv.IRIS_ACP_MODEL_ID = trimmedModelId;
       }
-      // Cap the runtime's history budget below the model's context window so
-      // long sessions get trimmed instead of failing with provider
-      // "input exceeds the context window" errors mid-conversation.
-      applyAgentInputTokenBudget(
-        trimmedModelId || mergedEnv.IRIS_ACP_MODEL_ID || "",
-        mergedEnv,
-      );
     }
 
     if (mcpServers !== undefined) {
