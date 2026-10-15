@@ -44,6 +44,21 @@ being silently treated as completed. Provider-managed ACP commands retain their
 provider's execution policy; stream heartbeats keep quiet ACP turns connected
 without reporting artificial command completion.
 
+### Agent token budgets
+
+Iris delegates input and output token budgeting to `iris-agent`. For OpenRouter
+models, the runtime discovers provider context and completion limits, reserves
+output headroom, and trims conversation history to the effective input allowance.
+The model selector's context-window labels are display metadata, not runtime
+token limits. Iris does not inject an automatic `IRIS_AGENT_INPUT_TOKEN_LIMIT`,
+which would bypass model discovery and reduce the runtime's output allowance.
+
+An explicitly configured `IRIS_AGENT_INPUT_TOKEN_LIMIT` still passes through
+unchanged as an operator override. In `iris-agent` 0.5.0, this override bypasses
+provider discovery and caps output (including reasoning) at 8,192 tokens; leave
+it unset for model-aware budgeting. Restart the app/agent service and start a new
+chat after changing runtime environment settings.
+
 ## Why AIRIS?
 
 - 💰 **70-90% potential cost savings** - Intelligent token optimization through semantic caching and knowledge graphs

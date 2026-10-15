@@ -1646,6 +1646,20 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     inlineBlameDecorationsRef.current = editor.deltaDecorations(inlineBlameDecorationsRef.current, []);
   }, []);
 
+  const scheduleInlineBlameClear = useCallback(() => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    if (!editor || !model) {
+      return;
+    }
+
+    queueMicrotask(() => {
+      if (editorRef.current === editor && editor.getModel() === model) {
+        clearInlineBlame();
+      }
+    });
+  }, [clearInlineBlame]);
+
   const updateInlineBlame = useCallback((lineNumber?: number) => {
     const editor = editorRef.current;
     const model = editor?.getModel();
@@ -2960,12 +2974,11 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       if (!suppressChangeRef.current && filePath) {
         // Local edits invalidate cached blame for this file so the inline
         // annotation reflects "uncommitted changes" once typing settles.
-        // Advance the request id and clear decorations immediately so any
-        // in-flight blameLine promise from before the edit can't resolve
-        // and briefly flash stale (committed) blame before the debounced
-        // lookup below completes.
+        // Advance the request id before deferring the clear until Monaco has
+        // finished dispatching this content event; otherwise deltaDecorations
+        // re-enters Monaco's decoration-change dispatch.
         inlineBlameRequestRef.current += 1;
-        clearInlineBlame();
+        scheduleInlineBlameClear();
         gitBlameProvider.invalidate(filePath);
         scheduleInlineBlame(editor.getPosition()?.lineNumber);
       }
