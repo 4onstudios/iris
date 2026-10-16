@@ -238,10 +238,7 @@ describe("finalResultProcessor", () => {
           autoFixFailureCount: "2",
           reflectionAttemptCount: 3,
           gitSafety: { enabled: true },
-          maxStepsReached: 1,
-          stepsUsed: 4,
         },
-        25,
       ),
     ).toEqual({
       aiResponse: "done",
@@ -253,9 +250,6 @@ describe("finalResultProcessor", () => {
       autoFixFailureCount: 0,
       reflectionAttemptCount: 3,
       gitSafety: { enabled: true },
-      maxStepsReached: true,
-      stepsUsed: 4,
-      maxStepsLimit: 25,
     });
   });
 
@@ -266,7 +260,6 @@ describe("finalResultProcessor", () => {
           response: "done",
           thoughtSteps: ["**Inspecting tests****Analyzing mocks****Planning the fix**"],
         },
-        25,
       ).normalizedThoughtSteps,
     ).toEqual(["Inspecting tests", "Analyzing mocks", "Planning the fix"]);
   });
@@ -280,7 +273,7 @@ describe("finalResultProcessor", () => {
       "Answer complete",
     ],
   ])("strips %s raw tool-call XML from final responses", (_case, response, expected) => {
-    expect(normalizeAgentResponsePayload({ response }, 25).aiResponse).toBe(expected);
+    expect(normalizeAgentResponsePayload({ response }).aiResponse).toBe(expected);
   });
 
   it("strips provider tool transcripts from custom-agent final responses", () => {
@@ -294,7 +287,7 @@ describe("finalResultProcessor", () => {
       "Investigation complete.",
     ].join("\n");
 
-    expect(normalizeAgentResponsePayload({ response }, 25).aiResponse).toBe(
+    expect(normalizeAgentResponsePayload({ response }).aiResponse).toBe(
       "Checking the project.\nInvestigation complete.",
     );
   });
@@ -303,6 +296,6 @@ describe("finalResultProcessor", () => {
     const response =
       "contextual range reading****Inspecting tests****Analyzing mocks****Planning the fix**\nDone.";
 
-    expect(normalizeAgentResponsePayload({ response }, 25).aiResponse).toBe("Done.");
+    expect(normalizeAgentResponsePayload({ response }).aiResponse).toBe("Done.");
   });
 });

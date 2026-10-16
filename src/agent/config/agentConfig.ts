@@ -37,7 +37,6 @@ export const AgentConfigSchema = z.object({
   // Behavior settings
   temperature: z.number().min(0).max(2).optional(),
   topP: z.number().min(0).max(1).optional(),
-  maxSteps: z.number().int().positive().default(50),
 
   // Tool permissions
   tools: z.record(z.string(), z.boolean()).default({}),
@@ -102,7 +101,6 @@ export const BUILTIN_AGENTS = {
       fileWrite: "allow",
       fileDelete: "ask",
     },
-    maxSteps: 50,
     color: "#4CAF50",
   },
 
@@ -141,7 +139,6 @@ export const BUILTIN_AGENTS = {
       fileWrite: "deny",
       fileDelete: "deny",
     },
-    maxSteps: 20,
     color: "#2196F3",
     prompt: `You are a planning and analysis agent. Your role is to:
 - Analyze code and suggest improvements
@@ -177,7 +174,6 @@ You CANNOT modify files or execute commands. Focus on analysis and recommendatio
       fileWrite: "deny",
       fileDelete: "deny",
     },
-    maxSteps: 15,
     color: "#FF9800",
     prompt: `You are a research agent specialized in exploring codebases.
 Your role is to:
@@ -212,7 +208,6 @@ Use multiple search strategies to find relevant information. Be thorough but eff
       fileWrite: "deny",
       fileDelete: "deny",
     },
-    maxSteps: 15,
     color: "#9C27B0",
     prompt: `You are a code review agent. Focus on:
 - Security vulnerabilities

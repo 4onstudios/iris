@@ -582,7 +582,7 @@ describe("runConversationLoop", () => {
     );
   });
 
-  it("renders a max-budget backend response without requesting a synthesis continuation", async () => {
+  it("renders a backend response without requesting a synthesis continuation", async () => {
     (global.fetch as jest.Mock).mockResolvedValueOnce({
         ok: true,
         status: 200,
@@ -601,8 +601,6 @@ describe("runConversationLoop", () => {
               status: "completed",
             },
           ],
-          maxStepsReached: true,
-          stepsUsed: 1,
         }),
       });
 
@@ -617,7 +615,7 @@ describe("runConversationLoop", () => {
     });
   });
 
-  it("renders an empty max-budget backend response without a retry", async () => {
+  it("renders an empty backend response without a retry", async () => {
     (global.fetch as jest.Mock).mockResolvedValueOnce({
         ok: true,
         status: 200,
@@ -627,8 +625,6 @@ describe("runConversationLoop", () => {
           response: "",
           toolCalls: [],
           executedToolResults: [],
-          maxStepsReached: true,
-          stepsUsed: 10,
         }),
       });
 
@@ -642,7 +638,7 @@ describe("runConversationLoop", () => {
     });
   });
 
-  it("leaves max tool-call budgeting to the backend across recovery requests", async () => {
+  it("does not send a max tool-call limit across recovery requests", async () => {
     localStorage.setItem("settings.agentMaxSteps", "3");
     (global.fetch as jest.Mock)
       .mockResolvedValueOnce({
@@ -657,8 +653,6 @@ describe("runConversationLoop", () => {
             { name: "readFile", result: { success: true } },
             { name: "grepSearch", result: { success: true } },
           ],
-          toolCallsUsed: 2,
-          maxStepsReached: false,
           streamRecovery: "partial-recovered",
         }),
       })
@@ -673,8 +667,6 @@ describe("runConversationLoop", () => {
           executedToolResults: [
             { name: "readFile", result: { success: true } },
           ],
-          toolCallsUsed: 1,
-          maxStepsReached: false,
         }),
       })
       ;
@@ -687,7 +679,7 @@ describe("runConversationLoop", () => {
       const requestBodies = (global.fetch as jest.Mock).mock.calls.map((call) =>
         JSON.parse(String(call?.[1]?.body || "{}")),
       );
-      expect(requestBodies.map((body) => body.maxSteps)).toEqual([3, 3]);
+      expect(requestBodies.every((body) => !("maxSteps" in body))).toBe(true);
       expect(result).toMatchObject({
         success: true,
         response: "",

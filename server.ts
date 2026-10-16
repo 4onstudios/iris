@@ -888,11 +888,6 @@ app.post(
       typeof req.body?.modelId === "string" && req.body.modelId.trim()
         ? req.body.modelId.trim()
         : undefined;
-    const maxSteps =
-      typeof req.body?.maxSteps === "number" && Number.isFinite(req.body.maxSteps)
-        ? Math.max(1, Math.floor(req.body.maxSteps))
-        : undefined;
-
     if (!message.trim()) {
       return res.status(400).json({ success: false, error: "Missing chat message" });
     }
@@ -1007,7 +1002,6 @@ app.post(
         terminalAutoApproveRules,
         chatSessionKey,
         prompt: enrichedPrompt,
-        maxSteps,
         abortSignal: abortController.signal,
         onEvent: (event) => {
           if (event.type === "text_delta" || event.type === "thought_delta") {

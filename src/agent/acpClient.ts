@@ -1208,7 +1208,6 @@ export class AcpClient {
     terminalAutoApproveRules,
     chatSessionKey,
     prompt,
-    maxSteps,
     abortSignal,
     onEvent,
   }: {
@@ -1221,7 +1220,6 @@ export class AcpClient {
     terminalAutoApproveRules?: Array<Record<string, unknown>>;
     chatSessionKey: string;
     prompt: string;
-    maxSteps?: number;
     abortSignal?: AbortSignal;
     onEvent: (event: AcpTurnEvent) => void;
   }): Promise<AcpTurnResult> {
@@ -1287,10 +1285,7 @@ export class AcpClient {
     abortSignal?.addEventListener("abort", handleAbort, { once: true });
 
     try {
-      const promptResponse = await managed.client.prompt(
-        prompt,
-        typeof maxSteps === "number" ? { maxSteps } : undefined,
-      );
+      const promptResponse = await managed.client.prompt(prompt);
       const stopReason =
         promptResponse && typeof promptResponse === "object" &&
         typeof (promptResponse as Record<string, unknown>).stopReason === "string"

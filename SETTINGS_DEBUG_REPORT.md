@@ -10,7 +10,6 @@ When you change settings in the Settings modal, **they ARE being saved to localS
 1. **Settings.tsx** defines these settings:
    - `autoSave` - Auto-save files
    - `autoSaveDelay` - Delay before auto-save
-   - `agentMaxSteps` - Max steps for agent
    - `enableSlashCommands` - Enable slash commands
    - `composerTabSize` - Tab size in composer editor
    - `composerInsertSpaces` - Use spaces instead of tabs

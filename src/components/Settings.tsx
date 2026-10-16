@@ -96,7 +96,6 @@ type AppSettings = {
   autoSave: boolean;
   autoSaveDelay: number;
   editorMouseWheelZoom: boolean;
-  agentMaxSteps: number;
   preferredAgentId: string;
   enableSlashCommands: boolean;
   useMastraObservationalMemory: boolean;
@@ -136,7 +135,6 @@ const SETTINGS_KEYS = {
   AUTO_SAVE: "settings.autoSave",
   AUTO_SAVE_DELAY: "settings.autoSaveDelay",
   EDITOR_MOUSE_WHEEL_ZOOM: "settings.editorMouseWheelZoom",
-  AGENT_MAX_STEPS: "settings.agentMaxSteps",
   PREFERRED_AGENT_ID: "settings.preferredAgentId",
   ENABLE_SLASH_COMMANDS: "settings.enableSlashCommands",
   USE_MASTRA_OBSERVATIONAL_MEMORY: "settings.useMastraObservationalMemory",
@@ -412,7 +410,6 @@ const DEFAULT_SETTINGS = {
   autoSave: false,
   autoSaveDelay: 2000, // 2 seconds
   editorMouseWheelZoom: false,
-  agentMaxSteps: 50,
   preferredAgentId: "iris",
   enableSlashCommands: true,
   useMastraObservationalMemory: false,
@@ -440,7 +437,6 @@ const loadSettings = () => {
     const editorMouseWheelZoom = localStorage.getItem(
       SETTINGS_KEYS.EDITOR_MOUSE_WHEEL_ZOOM,
     );
-    const agentMaxSteps = localStorage.getItem(SETTINGS_KEYS.AGENT_MAX_STEPS);
     const preferredAgentId = localStorage.getItem(SETTINGS_KEYS.PREFERRED_AGENT_ID);
     const enableSlashCommands = localStorage.getItem(
       SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
@@ -495,8 +491,6 @@ const loadSettings = () => {
         editorMouseWheelZoom !== null
           ? JSON.parse(editorMouseWheelZoom)
           : DEFAULT_SETTINGS.editorMouseWheelZoom,
-      agentMaxSteps:
-        parseStoredInteger(agentMaxSteps, DEFAULT_SETTINGS.agentMaxSteps),
       preferredAgentId:
         preferredAgentId !== null
           ? preferredAgentId
@@ -588,10 +582,6 @@ const saveSettings = (settings: AppSettings) => {
     localStorage.setItem(
       SETTINGS_KEYS.EDITOR_MOUSE_WHEEL_ZOOM,
       JSON.stringify(settings.editorMouseWheelZoom),
-    );
-    localStorage.setItem(
-      SETTINGS_KEYS.AGENT_MAX_STEPS,
-      settings.agentMaxSteps.toString(),
     );
     localStorage.setItem(
       SETTINGS_KEYS.PREFERRED_AGENT_ID,
@@ -1659,7 +1649,6 @@ const Settings = ({
         SETTINGS_KEYS.AUTO_SAVE,
         SETTINGS_KEYS.AUTO_SAVE_DELAY,
         SETTINGS_KEYS.EDITOR_MOUSE_WHEEL_ZOOM,
-        SETTINGS_KEYS.AGENT_MAX_STEPS,
         SETTINGS_KEYS.PREFERRED_AGENT_ID,
         SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
         SETTINGS_KEYS.USE_MASTRA_OBSERVATIONAL_MEMORY,
@@ -1814,17 +1803,6 @@ const Settings = ({
       },
     ],
     agent: [
-      {
-        id: "agentMaxSteps",
-        label: "Max Tool Calls",
-        description:
-          "Maximum number of tool calls the agent can make before producing an answer",
-        type: "number",
-        value: settings.agentMaxSteps,
-        min: 1,
-        max: 100,
-        step: 1,
-      },
       {
         id: "preferredAgentId",
         label: "Preferred Agent ID",

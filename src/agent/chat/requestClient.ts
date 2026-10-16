@@ -131,7 +131,6 @@ export const requestChatCompletion = async ({
 
   const apiUrl = resolveApiUrl("/api/agent/chat");
 
-  let maxSteps = 50;
   let enableSlashCommands = true;
   let preferredAgentId = "iris";
   let useMastraObservationalMemory = false;
@@ -143,14 +142,6 @@ export const requestChatCompletion = async ({
   let observationalActivateAfterIdleSeconds = 0;
   let observationalActivateOnProviderChange = true;
   try {
-    const savedMaxSteps = localStorage.getItem("settings.agentMaxSteps");
-    if (savedMaxSteps) {
-      const parsed = Number.parseInt(savedMaxSteps, 10);
-      if (Number.isFinite(parsed)) {
-        maxSteps = parsed;
-      }
-    }
-
     const savedEnableSlashCommands = localStorage.getItem(
       "settings.enableSlashCommands",
     );
@@ -233,7 +224,7 @@ export const requestChatCompletion = async ({
       );
     }
   } catch (err) {
-    console.warn("Could not load agentMaxSteps setting:", err);
+    console.warn("Could not load agent settings:", err);
   }
 
     const savedApprovalMode = localStorage.getItem("settings.approvalMode");
@@ -255,7 +246,6 @@ export const requestChatCompletion = async ({
         isTauri: isTauri(),
         contextSummary: contextSummary ?? null,
         terminalContext: terminalContext ?? null,
-        maxSteps,
         enableSlashCommands,
         agentId: preferredAgentId,
         preferredAgentId,
