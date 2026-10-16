@@ -31,10 +31,15 @@ type ModelSelectorProps = {
 };
 
 const TOP_PROGRAMMING_OPENROUTER_IDS = new Set<string>([
-  "openrouter/openai/gpt-5.3-codex",
-  "openrouter/deepseek/deepseek-v4-flash",
-  "openrouter/moonshotai/kimi-k3",
+  "openrouter/stepfun/step-5-preview",
+  "openrouter/deepseek/deepseek-v4.1-flash",
+  "openrouter/xiaomi/mimo-v2.6-flash",
+  "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+  "openrouter/z-ai/glm-5.3-flash",
 ]);
+const OPENROUTER_PROGRAMMING_RANKINGS_URL =
+  "https://openrouter.ai/api/frontend/v1/rankings/programming-language?tag=Python";
+const OPENROUTER_MODEL_ENDPOINTS_URL = "https://openrouter.ai/api/v1/models";
 
 const resolveModelOrigin = (model: ModelOption): "openrouter" | "direct" => {
   if (model.origin) return model.origin;
@@ -47,6 +52,42 @@ const ORIGIN_LABELS: Record<"openrouter" | "direct", string> = {
 };
 
 const AVAILABLE_MODELS: ModelOption[] = [
+  // Top five models in OpenRouter's programming rankings, in leaderboard order.
+  {
+    id: "openrouter/stepfun/step-5-preview",
+    name: "Step 5 Preview (via OpenRouter)",
+    description: "Agentic coding model with tool-calling support",
+    provider: "OpenRouter",
+    tier: 3,
+    contextWindow: "1M",
+    supportsVision: true,
+  },
+  {
+    id: "openrouter/deepseek/deepseek-v4.1-flash",
+    name: "DeepSeek V4.1 Flash (via OpenRouter)",
+    description: "Fast coding model with tool-calling support",
+    provider: "OpenRouter",
+    tier: 3,
+    contextWindow: "1M",
+    supportsVision: true,
+  },
+  {
+    id: "openrouter/xiaomi/mimo-v2.6-flash",
+    name: "MiMo V2.6 Flash (via OpenRouter)",
+    description: "Fast coding model with tool-calling support",
+    provider: "OpenRouter",
+    tier: 3,
+    contextWindow: "1.05M",
+    supportsVision: true,
+  },
+  {
+    id: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+    name: "Nemotron 3 Ultra (free, via OpenRouter)",
+    description: "Open frontier reasoning model with tool-calling support",
+    provider: "OpenRouter",
+    tier: 3,
+    contextWindow: "1M",
+  },
   // OpenRouter Codex models with verified tool-calling support, ordered by cost.
   {
     id: "openrouter/openai/gpt-5.3-codex",
@@ -85,10 +126,10 @@ const AVAILABLE_MODELS: ModelOption[] = [
   {
     id: "openrouter/z-ai/glm-5.3-flash",
     name: "GLM-5.3 Flash (via OpenRouter)",
-    description: "Fast Z.ai model with reasoning and tool-calling support",
+    description: "Fast coding model with reasoning and tool-calling support",
     provider: "OpenRouter",
     tier: 2,
-    contextWindow: "128K",
+    contextWindow: "1M",
     supportsVision: true,
   },
 
@@ -194,8 +235,151 @@ const MODELS_WITH_ORIGIN: ModelOption[] = AVAILABLE_MODELS.map((model) => ({
   origin: resolveModelOrigin(model),
 }));
 
+const MODEL_METADATA_BY_ID = new Map(
+  MODELS_WITH_ORIGIN.map((model) => [model.id, model]),
+);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const fetchOpenRouterJson = async (
+  url: string,
+  signal: AbortSignal,
+): Promise<unknown> => {
+  const response = await fetch(url, { signal, cache: "no-store" });
+  if (!response.ok) {
+    throw new Error(`OpenRouter request failed with status ${response.status}`);
+  }
+  return response.json();
+};
+
+const getLiveTopProgrammingModels = async (
+  signal: AbortSignal,
+): Promise<ModelOption[]> => {
+  const rankings = await fetchOpenRouterJson(
+    OPENROUTER_PROGRAMMING_RANKINGS_URL,
+    signal,
+  );
+  if (!isRecord(rankings) || !Array.isArray(rankings.data)) {
+    throw new Error("OpenRouter returned an invalid programming rankings response");
+  }
+
+  const points = rankings.data.filter(
+    (point): point is { x: string; ys: Record<string, unknown> } =>
+      isRecord(point) &&
+      typeof point.x === "string" &&
+      isRecord(point.ys),
+  );
+  const latestPoint = points.reduce<typeof points[number] | null>(
+    (latest, point) => (!latest || point.x > latest.x ? point : latest),
+    null,
+  );
+  if (!latestPoint) {
+    throw new Error("OpenRouter returned no programming ranking data");
+  }
+
+  const rankedModelIds = Object.entries(latestPoint.ys)
+    .filter(
+      (entry): entry is [string, number] =>
+        entry[0] !== "Others" &&
+        typeof entry[1] === "number" &&
+        Number.isFinite(entry[1]),
+    )
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10)
+    .map(([modelId]) => modelId);
+  if (rankedModelIds.length < 5) {
+    throw new Error("OpenRouter returned fewer than five ranked programming models");
+  }
+
+  const modelResults = await Promise.all(
+    rankedModelIds.map(async (rankedModelId): Promise<ModelOption | null> => {
+      try {
+        const modelPath = rankedModelId
+          .split("/")
+          .map((part) => encodeURIComponent(part))
+          .join("/");
+        const response = await fetchOpenRouterJson(
+          `${OPENROUTER_MODEL_ENDPOINTS_URL}/${modelPath}/endpoints`,
+          signal,
+        );
+        if (!isRecord(response) || !isRecord(response.data)) {
+          throw new Error(`OpenRouter returned invalid metadata for ${rankedModelId}`);
+        }
+
+        const model = response.data;
+        const endpoints = Array.isArray(model.endpoints) ? model.endpoints : [];
+        const supportsTools = endpoints.some(
+          (endpoint) =>
+            isRecord(endpoint) &&
+            Array.isArray(endpoint.supported_parameters) &&
+            endpoint.supported_parameters.includes("tools"),
+        );
+        if (!supportsTools) {
+          throw new Error(`${rankedModelId} no longer supports tool calls`);
+        }
+
+        const modelId = typeof model.id === "string" ? model.id : rankedModelId;
+        const modelName =
+          typeof model.name === "string"
+            ? model.name.replace(/^[^:]+:\s*/, "")
+            : modelId.split("/").at(-1) ?? modelId;
+        const contextLength = endpoints.reduce((largest, endpoint) => {
+          if (
+            isRecord(endpoint) &&
+            typeof endpoint.context_length === "number" &&
+            Number.isFinite(endpoint.context_length)
+          ) {
+            return Math.max(largest, endpoint.context_length);
+          }
+          return largest;
+        }, 0);
+        const contextWindow =
+          contextLength >= 1_000_000
+            ? `${(contextLength / 1_000_000).toFixed(2).replace(/\.?0+$/, "")}M`
+            : contextLength > 0
+              ? `${Math.round(contextLength / 1_000)}K`
+              : "Unknown";
+        const architecture = isRecord(model.architecture) ? model.architecture : {};
+        const inputModalities = Array.isArray(architecture.input_modalities)
+          ? architecture.input_modalities
+          : [];
+
+        return {
+          id: `openrouter/${modelId}`,
+          name: `${modelName} (via OpenRouter)`,
+          description: "Top-ranked Python programming model on OpenRouter",
+          provider: "OpenRouter",
+          origin: "openrouter",
+          tier: 3,
+          contextWindow,
+          supportsVision: inputModalities.includes("image"),
+        };
+      } catch (error) {
+        if (signal.aborted) throw error;
+        console.warn(`Skipping OpenRouter programming model ${rankedModelId}:`, error);
+        return null;
+      }
+    }),
+  );
+  const topToolCapableModels = modelResults
+    .filter((model): model is ModelOption => model !== null)
+    .slice(0, 5);
+  if (topToolCapableModels.length < 5) {
+    throw new Error("OpenRouter returned fewer than five tool-capable programming models");
+  }
+  return topToolCapableModels;
+};
+
 export const getAvailableModels = (): AvailableModelOption[] =>
-  MODELS_WITH_ORIGIN.map((model) => ({
+  Array.from(
+    new Map(
+      [...MODELS_WITH_ORIGIN, ...MODEL_METADATA_BY_ID.values()].map((model) => [
+        model.id,
+        model,
+      ]),
+    ).values(),
+  ).map((model) => ({
     id: model.id,
     name: model.name,
     provider: model.provider,
@@ -204,11 +388,11 @@ export const getAvailableModels = (): AvailableModelOption[] =>
   }));
 
 export const getModelContextWindow = (modelId: string): string => {
-  return MODELS_WITH_ORIGIN.find((m) => m.id === modelId)?.contextWindow || "Unknown";
+  return MODEL_METADATA_BY_ID.get(modelId)?.contextWindow || "Unknown";
 };
 
 export const getModelSupportsVision = (modelId: string): boolean => {
-  return MODELS_WITH_ORIGIN.find((m) => m.id === modelId)?.supportsVision === true;
+  return MODEL_METADATA_BY_ID.get(modelId)?.supportsVision === true;
 };
 
 const ModelSelector = ({
@@ -226,6 +410,8 @@ const ModelSelector = ({
 
   const [isOpen, setIsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [liveTopProgrammingModels, setLiveTopProgrammingModels] =
+    useState<ModelOption[] | null>(null);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [dropdownPosition, setDropdownPosition] = useState<DropdownPosition | null>(null);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
@@ -243,27 +429,43 @@ const ModelSelector = ({
   const searchStatusId = `${selectorIdRef.current}-search-status`;
   const shouldRenderDropdownInPortal = process.env.NODE_ENV !== "test";
 
+  const featuredProgrammingModels =
+    liveTopProgrammingModels ??
+    MODELS_WITH_ORIGIN.filter((model) =>
+      TOP_PROGRAMMING_OPENROUTER_IDS.has(model.id),
+    );
+  const featuredProgrammingIds = useMemo(
+    () => new Set(featuredProgrammingModels.map((model) => model.id)),
+    [featuredProgrammingModels],
+  );
+  const availableModels = useMemo(() => {
+    const modelsById = new Map<string, ModelOption>();
+    [...MODELS_WITH_ORIGIN, ...featuredProgrammingModels].forEach((model) => {
+      modelsById.set(model.id, model);
+    });
+    return Array.from(modelsById.values());
+  }, [featuredProgrammingModels]);
   const currentModel =
-    MODELS_WITH_ORIGIN.find((m) => m.id === selectedModel) || MODELS_WITH_ORIGIN[0];
+    availableModels.find((model) => model.id === selectedModel) || availableModels[0];
 
   const filteredModels = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    if (!query) return MODELS_WITH_ORIGIN;
-    return MODELS_WITH_ORIGIN.filter((m) =>
+    if (!query) return availableModels;
+    return availableModels.filter((m) =>
       [m.name, m.description, m.provider, m.id]
         .join(" ")
         .toLowerCase()
         .includes(query),
     );
-  }, [searchQuery]);
+  }, [availableModels, searchQuery]);
 
   const anthropicModels = filteredModels.filter((m) => m.provider === "Anthropic");
   const otherModels = filteredModels.filter((m) => m.provider !== "Anthropic");
-  const topProgrammingModels = otherModels.filter((m) =>
-    TOP_PROGRAMMING_OPENROUTER_IDS.has(m.id),
+  const topProgrammingModels = featuredProgrammingModels.filter((model) =>
+    filteredModels.some((filteredModel) => filteredModel.id === model.id),
   );
   const remainingOtherModels = otherModels.filter(
-    (m) => !TOP_PROGRAMMING_OPENROUTER_IDS.has(m.id),
+    (model) => !featuredProgrammingIds.has(model.id),
   );
   const orderedModels = useMemo(
     () => [...topProgrammingModels, ...remainingOtherModels, ...anthropicModels],
@@ -331,6 +533,25 @@ const ModelSelector = ({
       return () => window.clearTimeout(id);
     }
   }, [isOpen, updateDropdownPosition]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const controller = new AbortController();
+    getLiveTopProgrammingModels(controller.signal)
+      .then((models) => {
+        if (controller.signal.aborted) return;
+        models.forEach((model) => MODEL_METADATA_BY_ID.set(model.id, model));
+        setLiveTopProgrammingModels(models);
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          console.warn("Failed to refresh OpenRouter programming rankings:", error);
+        }
+      });
+
+    return () => controller.abort();
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
