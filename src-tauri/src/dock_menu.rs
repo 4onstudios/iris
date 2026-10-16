@@ -31,7 +31,9 @@ mod macos {
     use objc2::runtime::{AnyClass, AnyObject, ProtocolObject, Sel};
     use objc2::{msg_send, sel};
     use objc2::{MainThreadMarker, MainThreadOnly};
-    use objc2_app_kit::{NSApplication, NSApplicationDelegate, NSDocumentController, NSMenu, NSMenuItem};
+    use objc2_app_kit::{
+        NSApplication, NSApplicationDelegate, NSDocumentController, NSMenu, NSMenuItem,
+    };
     use objc2_foundation::{ns_string, NSString};
     use std::collections::VecDeque;
     use std::mem;
@@ -191,7 +193,9 @@ mod macos {
                 )
             };
             if !bool::from(added) {
-                eprintln!("[dock-menu] Failed to add applicationDockMenu: selector to app delegate class");
+                eprintln!(
+                    "[dock-menu] Failed to add applicationDockMenu: selector to app delegate class"
+                );
             }
         }
 
@@ -209,7 +213,9 @@ mod macos {
                 )
             };
             if !bool::from(added) {
-                eprintln!("[dock-menu] Failed to add openWorkspace: selector to app delegate class");
+                eprintln!(
+                    "[dock-menu] Failed to add openWorkspace: selector to app delegate class"
+                );
             }
         }
     }
@@ -317,7 +323,7 @@ pub fn note_recent_workspace(
     }
 
     #[cfg(target_os = "macos")]
-    let name = path_buf
+    let _name = path_buf
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or(trimmed_path)
@@ -344,7 +350,7 @@ pub fn note_recent_workspace(
         controller.noteNewRecentDocumentURL(&url);
 
         // Also update the custom dock tile menu.
-        macos::note_workspace_opened(&name, trimmed_path);
+        // macos::note_workspace_opened(&name, trimmed_path);
 
         println!("[dock-menu] Registered recent workspace successfully");
     }
@@ -381,7 +387,10 @@ fn workspace_url(workspace_path: &str, base_url: Option<&Url>) -> Result<Url, St
         return Ok(url);
     }
 
-    let url_str = format!("https://tauri.localhost/playground?workspacePath={}", encoded);
+    let url_str = format!(
+        "https://tauri.localhost/playground?workspacePath={}",
+        encoded
+    );
     Url::parse(&url_str).map_err(|e| format!("Failed to parse workspace URL: {}", e))
 }
 
@@ -633,9 +642,7 @@ fn open_new_workspace_window<R: Runtime>(
 fn extract_workspace_path_from_url(url: &Url) -> Option<String> {
     url.query_pairs()
         .find(|(key, _)| key == "workspacePath")
-        .map(|(_, value): (std::borrow::Cow<'_, str>, std::borrow::Cow<'_, str>)| {
-            value.to_string()
-        })
+        .map(|(_, value): (std::borrow::Cow<'_, str>, std::borrow::Cow<'_, str>)| value.to_string())
 }
 
 /// Percent-encode a query component using RFC 3986 unreserved characters.

@@ -1,0 +1,52 @@
+import { CalloutBox } from "../components/DocsComponents";
+
+export const meta = {
+  title: "Release notes",
+  description: "A concise record of notable product updates in AIRIS 0.36.8.",
+};
+
+## AIRIS 0.36.8
+
+Released October 9, 2026
+
+This release improves merge-conflict editing in the code editor.
+
+### More reliable merge-conflict controls
+
+Merge-conflict CodeLens actions and highlights now update after Monaco finishes processing an edit. This avoids reentrant decoration updates while the editor is handling a content change, and skips pending updates when an editor model has been disposed.
+
+[View AIRIS v0.36.8 on GitHub](https://github.com/4onstudios/iris/releases/tag/v0.36.8).
+
+## AIRIS 0.22.0
+
+Released July 30, 2026
+
+AIRIS 0.22.0 improves everyday coding workflows across desktop workspaces, agent conversations, and source-control visibility.
+
+### Workspace switching on macOS
+
+The macOS desktop app now adds recent workspaces to the Dock menu. You can reopen a recent project directly from the AIRIS Dock icon, making it faster to move between active repositories.
+
+### Clearer agent progress
+
+The conversation experience now presents streamed responses and tool activity more clearly. While AIRIS is working, you can follow the response as it arrives and review the related tool timeline in the same conversation.
+
+### Better composer and context handling
+
+Composer actions and context-file handling have been refined to make multi-step tasks more predictable, especially when a request includes files or image content.
+
+### More accurate source-control counts
+
+The sidebar change count now includes staged files as well as unstaged changes, so the repository status better matches what is ready to commit.
+
+### Flexible workspace layouts
+
+Desktop workspace layout controls make it easier to arrange the editor, chat, and supporting panels around the task at hand.
+
+## Upgrade guidance
+
+Desktop users can install the latest AIRIS build over their existing installation. After updating, reopen the workspace you were using and confirm your provider connection in **Settings → API Keys** before starting a task.
+
+<CalloutBox tone="tip">
+For the complete configuration reference, see **Settings reference**. For changes involving code or commands, continue to review each proposed action before approving it.
+</CalloutBox>

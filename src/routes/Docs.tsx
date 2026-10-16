@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState, type ComponentType } from "react";
+import React, { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { MDXProvider } from "@mdx-js/react";
 import { Sun, Moon, Auto } from "../components/icons";
@@ -44,10 +44,31 @@ import HowToUseAgentsDoc from "../docs/6.how-to-use-agents.mdx";
 import KeyboardShortcutsDoc from "../docs/7.keyboard-shortcuts.mdx";
 import PrivacySecurityDoc from "../docs/8.privacy-security.mdx";
 import AboutAirisDoc from "../docs/9.about-airis.mdx";
+import InstallationDoc from "../docs/10.installation.mdx";
+import ProvidersModelsDoc from "../docs/11.providers-and-models.mdx";
+import WorkspacesFilesDoc from "../docs/12.workspaces-and-files.mdx";
+import PlansReviewDoc from "../docs/13.plans-and-review.mdx";
+import TerminalCommandsDoc from "../docs/14.terminal-and-commands.mdx";
+import SettingsReferenceDoc from "../docs/15.settings-reference.mdx";
+import ExtensionsDoc from "../docs/16.extensions.mdx";
+import FaqDoc from "../docs/17.faq.mdx";
+import ReleaseNotesDoc from "../docs/18.release-notes.mdx";
+import { searchDocs, type SearchDocument } from "../docs/searchIndex";
 
 import "../styles/Docs.css";
 
 const GET_STARTED_IMG = "/images/theModel.png";
+const DOCS_VERSION = "0.36.8";
+const DOC_SOURCE_FILES: Record<string, string> = {
+  overview: "0.overview.mdx", "getting-started": "1.getting-started.mdx", features: "2.features.mdx",
+  troubleshooting: "3.troubleshooting.mdx", tutorial: "4.tutorial.mdx", "intro-videos": "5.intro-videos.mdx",
+  "how-to-use-agents": "6.how-to-use-agents.mdx", "keyboard-shortcuts": "7.keyboard-shortcuts.mdx",
+  "privacy-security": "8.privacy-security.mdx", "about-airis": "9.about-airis.mdx", installation: "10.installation.mdx",
+  "providers-and-models": "11.providers-and-models.mdx", "workspaces-and-files": "12.workspaces-and-files.mdx",
+  "plans-and-review": "13.plans-and-review.mdx", "terminal-and-commands": "14.terminal-and-commands.mdx",
+  "settings-reference": "15.settings-reference.mdx", extensions: "16.extensions.mdx", faq: "17.faq.mdx",
+  "release-notes": "18.release-notes.mdx",
+};
 
 type DocMeta = { title: string; description: string };
 
@@ -90,11 +111,18 @@ const docsCards: DocsCard[] = [
 ];
 
 const docsGroups: DocsNavGroup[] = [
-  { label: "OVERVIEW", items: [{ id: "overview", label: "Overview" }] },
+  {
+    label: "OVERVIEW",
+    items: [
+      { id: "overview", label: "Overview" },
+      { id: "release-notes", label: "Release notes" },
+    ],
+  },
   {
     label: "GET STARTED",
     items: [
       { id: "about-airis", label: "About Airis" },
+      { id: "installation", label: "Install AIRIS" },
       { id: "getting-started", label: "Getting started" },
       { id: "tutorial", label: "Tutorial" },
       { id: "intro-videos", label: "Intro videos" },
@@ -104,6 +132,9 @@ const docsGroups: DocsNavGroup[] = [
     label: "AGENTS",
     items: [
       { id: "how-to-use-agents", label: "How to use agents" },
+      { id: "plans-and-review", label: "Plans and review" },
+      { id: "workspaces-and-files", label: "Workspaces and files" },
+      { id: "terminal-and-commands", label: "Terminal and commands" },
       { id: "troubleshooting", label: "Troubleshooting" },
     ],
   },
@@ -111,8 +142,12 @@ const docsGroups: DocsNavGroup[] = [
     label: "REFERENCE",
     items: [
       { id: "features", label: "Features" },
+      { id: "providers-and-models", label: "Providers and models" },
+      { id: "settings-reference", label: "Settings reference" },
+      { id: "extensions", label: "Extensions and integrations" },
       { id: "keyboard-shortcuts", label: "Keyboard shortcuts" },
       { id: "privacy-security", label: "Privacy and security" },
+      { id: "faq", label: "FAQ" },
     ],
   },
 ];
@@ -130,6 +165,17 @@ function h2(text: string): TocEntry { return { id: toId(text), text, level: 2 };
 function h3(text: string): TocEntry { return { id: toId(text), text, level: 3 }; }
 
 const PAGE_HEADINGS: Record<string, TocEntry[]> = {
+  "release-notes": [
+    h2("AIRIS 0.36.8"),
+    h3("More reliable merge-conflict controls"),
+    h2("AIRIS 0.22.0"),
+    h3("Workspace switching on macOS"),
+    h3("Clearer agent progress"),
+    h3("Better composer and context handling"),
+    h3("More accurate source-control counts"),
+    h3("Flexible workspace layouts"),
+    h2("Upgrade guidance"),
+  ],
   "about-airis": [
     h2("What AIRIS is for"),
     h2("How the workflow works"),
@@ -145,6 +191,58 @@ const PAGE_HEADINGS: Record<string, TocEntry[]> = {
     h2("Run your first task"),
     h2("Tips for getting the most out of AIRIS"),
     h2("Next steps"),
+  ],
+  "installation": [
+    h2("Choose a platform"),
+    h2("Install the desktop app"),
+    h2("Browser requirements"),
+    h2("Update AIRIS"),
+  ],
+  "providers-and-models": [
+    h2("Add and test a provider"),
+    h2("OpenRouter and Hugging Face model names"),
+    h2("Local runtimes"),
+    h2("Cost and rate limits"),
+  ],
+  "workspaces-and-files": [
+    h2("Open a workspace"),
+    h2("Workspace boundaries"),
+    h2("Large projects"),
+    h2("Re-indexing and external changes"),
+    h2("Recent workspaces on macOS"),
+  ],
+  "plans-and-review": [
+    h2("The review loop"),
+    h2("Writing better plans"),
+    h2("Reviewing a diff"),
+    h2("When the plan is wrong"),
+  ],
+  "terminal-and-commands": [
+    h2("Open the terminal"),
+    h2("Command approvals"),
+    h2("Terminal troubleshooting"),
+  ],
+  "settings-reference": [
+    h2("IDE Config"),
+    h2("AI Agent"),
+    h2("Skills"),
+    h2("API Keys (desktop only)"),
+    h2("MCP Servers (desktop only)"),
+  ],
+  "extensions": [
+    h2("Extensions panel"),
+    h2("Bundled modules"),
+    h2("External extensions"),
+    h2("Filter tokens"),
+    h2("Accounts"),
+  ],
+  "faq": [
+    h2("Does AIRIS upload my whole codebase?"),
+    h2("Where are my API keys stored?"),
+    h2("Can I use a local model?"),
+    h2("Why does AIRIS need folder permission?"),
+    h2("Does AIRIS work offline?"),
+    h2("Which model should I choose?"),
   ],
   "tutorial": [
     h2("What you will build"),
@@ -185,7 +283,7 @@ const PAGE_HEADINGS: Record<string, TocEntry[]> = {
   ],
   "keyboard-shortcuts": [],
   "privacy-security": [
-    h2("What never leaves your machine"),
+    h2("What stays on your machine"),
     h2("What does leave your machine"),
     h2("API key storage"),
     h2("Analytics"),
@@ -194,6 +292,100 @@ const PAGE_HEADINGS: Record<string, TocEntry[]> = {
     h2("Open source"),
   ],
 };
+
+function DocsSearch({
+  open,
+  onClose,
+  documents,
+  onNavigate,
+}: {
+  open: boolean;
+  onClose: () => void;
+  documents: SearchDocument[];
+  onNavigate: (id: string) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const results = useMemo(() => searchDocs(query, documents).slice(0, 8), [query, documents]);
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    setActiveIndex(0);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, [open]);
+
+  useEffect(() => {
+    setActiveIndex((current) => Math.min(current, Math.max(results.length - 1, 0)));
+  }, [results.length]);
+
+  if (!open) return null;
+
+  function choose(id: string) {
+    onNavigate(id);
+    onClose();
+  }
+
+  function onKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Escape") {
+      onClose();
+    } else if (event.key === "ArrowDown" && results.length) {
+      event.preventDefault();
+      setActiveIndex((current) => (current + 1) % results.length);
+    } else if (event.key === "ArrowUp" && results.length) {
+      event.preventDefault();
+      setActiveIndex((current) => (current - 1 + results.length) % results.length);
+    } else if (event.key === "Enter" && results[activeIndex]) {
+      event.preventDefault();
+      choose(results[activeIndex].id);
+    }
+  }
+
+  return (
+    <div className="docs-search-backdrop" role="presentation" onMouseDown={onClose}>
+      <section
+        className="docs-search-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Search AIRIS documentation"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <div className="docs-search-input-wrap">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="11" cy="11" r="6" /><path d="m16 16 4 4" /></svg>
+          <input
+            ref={inputRef}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={onKeyDown}
+            placeholder="Search documentation…"
+            aria-label="Search documentation"
+          />
+          <kbd>Esc</kbd>
+        </div>
+        <div className="docs-search-results" role="listbox" aria-label="Search results">
+          {!query && <p className="docs-search-empty">Search pages, summaries, and section headings.</p>}
+          {query && !results.length && <p className="docs-search-empty">No documentation found for “{query}”.</p>}
+          {results.map((result, index) => (
+            <button
+              key={result.id}
+              type="button"
+              role="option"
+              aria-selected={index === activeIndex}
+              className={`docs-search-result${index === activeIndex ? " active" : ""}`}
+              onMouseEnter={() => setActiveIndex(index)}
+              onClick={() => choose(result.id)}
+            >
+              <span className="docs-search-result-title">{result.title}</span>
+              <span className="docs-search-result-description">{result.description}</span>
+            </button>
+          ))}
+        </div>
+        <footer className="docs-search-help"><span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span><span><kbd>↵</kbd> Open</span><span><kbd>Esc</kbd> Close</span></footer>
+      </section>
+    </div>
+  );
+}
 
 function getDocMeta(doc: ComponentType, fallback: DocMeta): DocMeta {
   return (doc as ComponentType & { meta?: DocMeta }).meta ?? fallback;
@@ -207,10 +399,22 @@ const docsSections: DocsSection[] = [
     meta: getDocMeta(OverViewDoc, { title: "AIRIS Documentation", description: "Learn what AIRIS is and how to get started." }),
   },
   {
+    id: "release-notes",
+    label: "Release notes",
+    component: ReleaseNotesDoc,
+    meta: getDocMeta(ReleaseNotesDoc, { title: "Release notes", description: "A concise record of notable AIRIS product updates." }),
+  },
+  {
     id: "about-airis",
     label: "About Airis",
     component: AboutAirisDoc,
     meta: getDocMeta(AboutAirisDoc, { title: "About Airis", description: "Set up AIRIS and begin your first workflow." }),
+  },
+  {
+    id: "installation",
+    label: "Install AIRIS",
+    component: InstallationDoc,
+    meta: getDocMeta(InstallationDoc, { title: "Install AIRIS", description: "Choose the web or desktop version of AIRIS and prepare your first workspace." }),
   },
   {
     id: "getting-started",
@@ -243,6 +447,42 @@ const docsSections: DocsSection[] = [
     meta: getDocMeta(FeaturesDoc, { title: "Features", description: "Explore the core capabilities of AIRIS." }),
   },
   {
+    id: "providers-and-models",
+    label: "Providers and models",
+    component: ProvidersModelsDoc,
+    meta: getDocMeta(ProvidersModelsDoc, { title: "Providers and models", description: "Connect a hosted provider, OpenRouter, Hugging Face, or an OpenAI-compatible local runtime." }),
+  },
+  {
+    id: "workspaces-and-files",
+    label: "Workspaces and files",
+    component: WorkspacesFilesDoc,
+    meta: getDocMeta(WorkspacesFilesDoc, { title: "Workspaces and file access", description: "Open a project safely and manage folder permissions." }),
+  },
+  {
+    id: "plans-and-review",
+    label: "Plans and review",
+    component: PlansReviewDoc,
+    meta: getDocMeta(PlansReviewDoc, { title: "Plans, approvals, and review", description: "Understand AIRIS's review workflow before changes reach your project." }),
+  },
+  {
+    id: "terminal-and-commands",
+    label: "Terminal and commands",
+    component: TerminalCommandsDoc,
+    meta: getDocMeta(TerminalCommandsDoc, { title: "Terminal and commands", description: "Use the AIRIS terminal in a desktop workspace and understand command approvals." }),
+  },
+  {
+    id: "settings-reference",
+    label: "Settings reference",
+    component: SettingsReferenceDoc,
+    meta: getDocMeta(SettingsReferenceDoc, { title: "Settings reference", description: "Find AIRIS provider, model, privacy, editor, and terminal settings." }),
+  },
+  {
+    id: "extensions",
+    label: "Extensions and integrations",
+    component: ExtensionsDoc,
+    meta: getDocMeta(ExtensionsDoc, { title: "Extensions and integrations", description: "Browse available AIRIS extensions and verify local integration requirements." }),
+  },
+  {
     id: "keyboard-shortcuts",
     label: "Keyboard shortcuts",
     component: KeyboardShortcutsDoc,
@@ -259,6 +499,12 @@ const docsSections: DocsSection[] = [
     label: "Troubleshooting",
     component: TroubleshootingDoc,
     meta: getDocMeta(TroubleshootingDoc, { title: "Troubleshooting", description: "Resolve common issues and get guidance." }),
+  },
+  {
+    id: "faq",
+    label: "FAQ",
+    component: FaqDoc,
+    meta: getDocMeta(FaqDoc, { title: "FAQ", description: "Quick answers to common questions about AIRIS, provider keys, data, and workspaces." }),
   },
 ];
 
@@ -447,12 +693,21 @@ function DocsSidebar({
   return (
     <aside className={`docs-sidebar${isOpen ? " docs-sidebar-open" : ""}`}>
       <div className="docs-sidebar-top">
-        <Link className="docs-brand" to="/">AIRIS</Link>
+        <div className="docs-brand-lockup">
+          <Link className="docs-brand" to="/">AIRIS</Link>
+          <span className="docs-brand-caption">Documentation</span>
+        </div>
         <div className="docs-sidebar-top-actions">
-          <button className="btn-theme-toggle" onClick={onToggleTheme} title={`Theme: ${themeMode}`}>
+          <button
+            type="button"
+            className="btn-theme-toggle"
+            onClick={onToggleTheme}
+            title={`Theme: ${themeMode}`}
+            aria-label={`Change theme. Current theme: ${themeMode}`}
+          >
             <ThemeIcon width={16} height={16} />
           </button>
-          <button className="docs-sidebar-close" onClick={onClose} aria-label="Close navigation">✕</button>
+          <button type="button" className="docs-sidebar-close" onClick={onClose} aria-label="Close navigation">✕</button>
         </div>
       </div>
       <nav className="docs-nav" aria-label="Docs sections">
@@ -460,8 +715,13 @@ function DocsSidebar({
           const isExpanded = expandedGroups[group.label] ?? true;
           return (
             <div key={group.label} className="docs-nav-group">
-              <button type="button" className="docs-nav-group-toggle" onClick={() => onToggleGroup(group.label)}>
-                <span className="docs-nav-group-chevron">{isExpanded ? "▾" : "▸"}</span>
+              <button
+                type="button"
+                className="docs-nav-group-toggle"
+                onClick={() => onToggleGroup(group.label)}
+                aria-expanded={isExpanded}
+              >
+                <span className={`docs-nav-group-chevron${isExpanded ? " is-expanded" : ""}`} aria-hidden="true" />
                 <span>{group.label}</span>
               </button>
               {isExpanded && (
@@ -471,6 +731,7 @@ function DocsSidebar({
                       key={item.id}
                       to={`/docs/${item.id}`}
                       className={`docs-nav-item${activeSection === item.id ? " active" : ""}`}
+                      aria-current={activeSection === item.id ? "page" : undefined}
                     >
                       {item.label}
                     </Link>
@@ -481,6 +742,10 @@ function DocsSidebar({
           );
         })}
       </nav>
+      <div className="docs-sidebar-footer">
+        <span>AIRIS Documentation</span>
+        <span className="docs-sidebar-version">v{DOCS_VERSION}</span>
+      </div>
     </aside>
   );
 }
@@ -549,6 +814,32 @@ function DocsFooter() {
   );
 }
 
+function DocsPageTools({ activeSection }: { activeSection: string }) {
+  const [vote, setVote] = useState<"yes" | "no" | null>(null);
+  const sourceUrl = `https://github.com/osimuka/iris/edit/main/src/docs/${DOC_SOURCE_FILES[activeSection]}`;
+  const reportUrl = `https://github.com/osimuka/iris/issues/new?title=${encodeURIComponent(`Docs: ${activeSection}`)}&labels=documentation`;
+
+  return (
+    <section className="docs-page-tools" aria-label="Documentation page tools">
+      <div className="docs-page-meta">
+        <span>AIRIS {DOCS_VERSION}</span>
+        <span>·</span>
+        <span>Last reviewed Oct 9, 2026</span>
+      </div>
+      <div className="docs-page-tools-actions">
+        <a href={sourceUrl} target="_blank" rel="noopener noreferrer">Edit this page</a>
+        <a href={reportUrl} target="_blank" rel="noopener noreferrer">Report a docs issue</a>
+      </div>
+      <div className="docs-feedback">
+        <span>Was this page helpful?</span>
+        <button type="button" className={vote === "yes" ? "active" : ""} onClick={() => setVote("yes")}>Yes</button>
+        <button type="button" className={vote === "no" ? "active" : ""} onClick={() => setVote("no")}>No</button>
+        {vote && <span className="docs-feedback-thanks">Thanks for the feedback.</span>}
+      </div>
+    </section>
+  );
+}
+
 /* ── Pagination ──────────────────────────────────────────────────────────── */
 function DocsPagination({ activeSection }: { activeSection: string }) {
   const currentIndex = NAV_ORDER.indexOf(activeSection);
@@ -586,6 +877,7 @@ export default function Docs() {
   const navigate = useNavigate();
   const { theme, mode, cycle } = useDocsTheme();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
 
 
   const activeSection = useMemo(() => {
@@ -606,11 +898,34 @@ export default function Docs() {
     [activeSection],
   );
   const ActiveComponent = activeDoc.component as ComponentType<{ components?: typeof mdxComponents }>;
+  const searchDocuments = useMemo<SearchDocument[]>(
+    () => docsSections.map((doc) => ({
+      id: doc.id,
+      title: doc.meta.title,
+      description: doc.meta.description,
+      headings: (PAGE_HEADINGS[doc.id] ?? []).map((heading) => heading.text),
+    })),
+    [],
+  );
 
   // The document is the scroll container for Docs routes.
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, [activeSection]);
+
+  // This is deliberately scoped to Docs, so it does not affect the editor's
+  // own keyboard shortcuts. Cmd+K is standard for command-palette search.
+  useEffect(() => {
+    function onGlobalKeyDown(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSearchOpen(true);
+      }
+      if (event.key === "Escape") setSearchOpen(false);
+    }
+    window.addEventListener("keydown", onGlobalKeyDown);
+    return () => window.removeEventListener("keydown", onGlobalKeyDown);
+  }, []);
 
   function navigateTo(id: string) { navigate(`/docs/${id}`); }
   function toggleGroup(label: string) {
@@ -650,7 +965,13 @@ export default function Docs() {
 
       <main className="docs-content">
         <header className="docs-header">
-          <p className="docs-eyebrow">Documentation</p>
+          <div className="docs-header-topline">
+            <p className="docs-eyebrow">Documentation</p>
+            <button type="button" className="docs-search-trigger" onClick={() => setSearchOpen(true)}>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="11" cy="11" r="6" /><path d="m16 16 4 4" /></svg>
+              Search docs <kbd>{navigator.platform.includes("Mac") ? "⌘K" : "Ctrl K"}</kbd>
+            </button>
+          </div>
           <h1>{activeDoc.meta.title}</h1>
           <p>{activeDoc.meta.description}</p>
         </header>
@@ -668,6 +989,7 @@ export default function Docs() {
             </MDXProvider>
 
             <DocsPagination activeSection={activeSection} />
+            <DocsPageTools activeSection={activeSection} />
           </div>
 
           <TableOfContents activeSection={activeSection} />
@@ -675,6 +997,7 @@ export default function Docs() {
 
         <DocsFooter />
       </main>
+      <DocsSearch open={searchOpen} onClose={() => setSearchOpen(false)} documents={searchDocuments} onNavigate={navigateTo} />
     </div>
   );
 }

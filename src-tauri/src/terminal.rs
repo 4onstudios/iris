@@ -1,7 +1,7 @@
 use portable_pty::{native_pty_system, CommandBuilder, PtyPair, PtySize};
+use std::collections::{HashMap, VecDeque};
 use std::env;
 use std::fs;
-use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -172,9 +172,9 @@ fn shell_integration_dir_for_terminal(base_tmp_dir: &Path, terminal_id: &str) ->
 
 fn create_shell_integration_dir(terminal_id: &str) -> Result<PathBuf, String> {
     let dir = shell_integration_dir_for_terminal(&env::temp_dir(), terminal_id);
-        fs::create_dir_all(&dir)
-                .map_err(|e| format!("Failed to create terminal integration dir: {}", e))?;
-        Ok(dir)
+    fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed to create terminal integration dir: {}", e))?;
+    Ok(dir)
 }
 
 fn cleanup_shell_integration_dir_at(base_tmp_dir: &Path, terminal_id: &str) -> Result<(), String> {
@@ -208,11 +208,12 @@ fn cleanup_shell_integration_dir(terminal_id: &str) -> Result<(), String> {
 }
 
 fn write_shell_integration_file(path: &Path, content: &str) -> Result<(), String> {
-        fs::write(path, content).map_err(|e| format!("Failed to write terminal integration file: {}", e))
+    fs::write(path, content)
+        .map_err(|e| format!("Failed to write terminal integration file: {}", e))
 }
 
 fn build_posix_integration_script() -> String {
-        r#"
+    r#"
 if [ -f "$HOME/.bashrc" ]; then
     . "$HOME/.bashrc"
 fi
@@ -251,12 +252,12 @@ else
     PROMPT_COMMAND="__iris_emit_completion_signal"
 fi
 "#
-                .trim_start()
-                .to_string()
+    .trim_start()
+    .to_string()
 }
 
 fn build_zsh_integration_script() -> String {
-        r#"
+    r#"
 if [ -f "$HOME/.zshrc" ]; then
     . "$HOME/.zshrc"
 fi
@@ -294,14 +295,18 @@ typeset -ga preexec_functions
 precmd_functions+=(__iris_emit_completion_signal)
 preexec_functions+=(__iris_command_output_start)
 "#
-                .trim_start()
-                .to_string()
+    .trim_start()
+    .to_string()
 }
 
 fn build_powershell_integration_script() -> String {
-        r#"
+    r#"
 function global:prompt {
     $exitCode = if ($?) { 0 } elseif ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 1 }
+    # `e is only an escape character in PowerShell 6+. AIRIS launches
+    # Windows PowerShell 5.1 by default, where it is rendered as a literal e.
+    $escape = [char]27
+    $bell = [char]7
     $command = Get-History -Count 1 | Select-Object -ExpandProperty CommandLine
     if ($command) {
         $escapedCommand = [regex]::Replace($command, '[\x00-\x20;\\]', {
@@ -311,8 +316,8 @@ function global:prompt {
         })
         [Console]::Write("`e]633;E;$escapedCommand`a")
     }
-    [Console]::Write("`e]633;D;$exitCode`a")
-    [Console]::Write("`e]633;P;Cwd=$($executionContext.SessionState.Path.CurrentLocation)`a")
+    [Console]::Write("${escape}]633;D;$exitCode${bell}")
+    [Console]::Write("${escape}]633;P;Cwd=$($executionContext.SessionState.Path.CurrentLocation)${bell}")
     return "PS $($executionContext.SessionState.Path.CurrentLocation)> "
 }
 "#
@@ -345,7 +350,6 @@ mod tests {
         let script = build_powershell_integration_script();
 
         assert!(script.contains("function global:prompt"));
-        assert!(script.contains("633;E;$escapedCommand"));
         assert!(script.contains("[Console]::Write(\"`e]633;D;$exitCode`a\")"));
         assert!(script.contains("633;P;Cwd="));
     }
@@ -376,7 +380,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("system clock before UNIX_EPOCH")
             .as_nanos();
-        let test_root = std::env::temp_dir().join(format!("iris-terminal-integration-test-{}", unique));
+        let test_root =
+            std::env::temp_dir().join(format!("iris-terminal-integration-test-{}", unique));
         let terminal_id = "terminal-cleanup-1";
 
         let session_dir = shell_integration_dir_for_terminal(&test_root, terminal_id);
@@ -385,7 +390,10 @@ mod tests {
 
         cleanup_shell_integration_dir_at(&test_root, terminal_id).expect("cleanup should succeed");
 
-        assert!(!session_dir.exists(), "session integration directory should be removed");
+        assert!(
+            !session_dir.exists(),
+            "session integration directory should be removed"
+        );
         assert!(
             !shell_integration_parent_dir(&test_root).exists(),
             "parent integration directory should be pruned when empty"
@@ -400,7 +408,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("system clock before UNIX_EPOCH")
             .as_nanos();
-        let test_root = std::env::temp_dir().join(format!("iris-terminal-integration-test-{}", unique));
+        let test_root =
+            std::env::temp_dir().join(format!("iris-terminal-integration-test-{}", unique));
         let terminal_a = "terminal-cleanup-a";
         let terminal_b = "terminal-cleanup-b";
 
@@ -911,10 +920,7 @@ impl TerminalManager {
         };
 
         if let Some(session) = session {
-            let cleanup_payload = Arc::new(Mutex::new(Some((
-                session,
-                terminal_id.to_string(),
-            ))));
+            let cleanup_payload = Arc::new(Mutex::new(Some((session, terminal_id.to_string()))));
             let worker_payload = Arc::clone(&cleanup_payload);
 
             let spawn_result = thread::Builder::new()

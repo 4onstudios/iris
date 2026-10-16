@@ -9,10 +9,7 @@ use std::path::PathBuf;
 use std::process::Child;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{
-    path::BaseDirectory,
-    Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuilder,
-};
+use tauri::{path::BaseDirectory, Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 use uuid::Uuid;
@@ -28,12 +25,12 @@ mod search;
 mod terminal;
 mod window_size;
 
+#[cfg(target_os = "macos")]
+use dock_menu::handle_opened_url;
 use dock_menu::{
     apply_initial_workspace_to_main_window, initial_workspace_from_cli, note_recent_workspace,
     register_workspace_window, start_dock_menu_handler, unregister_workspace_window,
 };
-#[cfg(target_os = "macos")]
-use dock_menu::handle_opened_url;
 use terminal::TerminalManager;
 
 // Target triple is resolved by Tauri at build time; no longer needed here
@@ -205,9 +202,7 @@ fn unregister_workspace_window_for_current_webview(window: tauri::WebviewWindow)
     unregister_workspace_window(window.label());
 }
 
-pub(crate) fn create_empty_workspace_window(
-    app: &tauri::AppHandle,
-) -> Result<bool, String> {
+pub(crate) fn create_empty_workspace_window(app: &tauri::AppHandle) -> Result<bool, String> {
     println!("[workspace-launch] create_empty_workspace_window");
     create_workspace_window(app, None)
 }
@@ -226,12 +221,7 @@ fn create_workspace_window(
     );
 
     let window_url = workspace_path
-        .map(|path| {
-            format!(
-                "/playground?workspacePath={}",
-                encode_query_component(path)
-            )
-        })
+        .map(|path| format!("/playground?workspacePath={}", encode_query_component(path)))
         .unwrap_or_else(|| "/playground?emptyWorkspace=true".to_string());
     let title = workspace_path
         .map(workspace_window_title)
@@ -716,7 +706,8 @@ fn main() {
                 }
             }
 
-            // ── Handle Dock / Finder open requests on macOS ────────
+            // ── Handle Dock / Finder open requests on macOS/iOS/Android ─
+            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = &event {
                 println!("[dock-menu] Received Opened event with {} URL(s)", urls.len());

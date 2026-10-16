@@ -1,0 +1,63 @@
+import { CalloutBox, StepList, PlatformCompare } from "../components/DocsComponents";
+
+export const meta = {
+  title: "Extensions and integrations",
+  description: "Browse bundled modules and external extensions, check installation status, and manage your account.",
+};
+
+## Extensions panel
+
+Open the Extensions panel from the sidebar (the puzzle-piece icon) to see everything available in your AIRIS installation. The panel has two sections: **bundled modules** that ship with AIRIS, and **external extensions** that may require companion software.
+
+![AIRIS Extensions panel showing bundled modules and external extensions](/docs/extensions-panel.png)
+
+<StepList steps={[
+  { label: "Search and filter", detail: "Type in the search box to filter by name, publisher, description, or status. Use the @installed and @not-installed tokens to narrow the list quickly." },
+  { label: "Open details", detail: "Click Open Details on any external extension to read its publisher, description, and linked documentation before enabling it." },
+  { label: "Check installation", detail: "For extensions that require local software, click Check Install. AIRIS verifies whether the prerequisite is present — it does not install third-party software for you." },
+  { label: "Run bundled commands", detail: "Bundled modules may expose action buttons directly in the list. Click the button to run that module's command without leaving the panel." },
+]} />
+
+## Bundled modules
+
+Bundled modules are built into AIRIS and are always installed. They appear at the top of the Extensions panel with an Installed status badge. Some expose commands you can run directly from the panel.
+
+## External extensions
+
+External extensions are listed below bundled modules. Each shows its name, publisher, description, and current status.
+
+<PlatformCompare rows={[
+  { feature: "Status badge", web: "Installed or Not Installed", desktop: "Installed or Not Installed" },
+  { feature: "Check Install", web: "Not available", desktop: "Verifies local prerequisite is present" },
+  { feature: "Open Details", web: "Available", desktop: "Available" },
+  { feature: "Docs link", web: "Available", desktop: "Available" },
+]} />
+
+An extension can appear in the list even when its companion software is not installed. **Check Install** tells you whether the local requirement is met — it does not grant the extension access to your workspace automatically.
+
+<CalloutBox tone="warning">
+Only enable integrations you trust. Review the extension's documentation, confirm its permissions and network behaviour, and verify any local prerequisites before connecting it to a project.
+</CalloutBox>
+
+## Filter tokens
+
+Type directly in the search box or click a token button to filter the list:
+
+- `@installed` — show only extensions with Installed status
+- `@not-installed` — show only extensions that are not yet installed
+
+Tokens can be combined with a text query, for example `@installed git` shows installed extensions whose name or description contains "git".
+
+## Accounts
+
+The Accounts panel in the sidebar manages your AIRIS sign-in state.
+
+<StepList steps={[
+  { label: "Sign up", detail: "Click Sign up to create an AIRIS account. You will be redirected to complete registration and then returned to the app." },
+  { label: "Log in", detail: "Click Log in if you already have an account. You will be redirected to authenticate and then returned to the app." },
+  { label: "Log out", detail: "When signed in, the panel shows a Logout button. Click it to end your session." },
+]} />
+
+<CalloutBox tone="info">
+Provider API keys are stored locally on your device and are separate from your AIRIS account. Logging out does not remove your saved API keys or workspace settings.
+</CalloutBox>

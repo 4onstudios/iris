@@ -1,0 +1,28 @@
+export const meta = {
+  title: "FAQ",
+  description: "Quick answers to common questions about AIRIS, provider keys, data, and workspaces.",
+};
+
+## Does AIRIS upload my whole codebase?
+
+No. AIRIS selects relevant workspace context for each task. The selected snippets and the current conversation are sent directly to the model provider you choose—not to AIRIS servers.
+
+## Where are my API keys stored?
+
+Keys remain on your device: browser storage in web mode and local desktop storage in the desktop app. AIRIS does not receive or proxy them.
+
+## Can I use a local model?
+
+Yes. Configure an OpenAI-compatible local runtime endpoint in Settings. See **Providers and models** for the base URL and key fields.
+
+## Why does AIRIS need folder permission?
+
+AIRIS needs permission to read the project context and to propose or apply approved changes within the folder you selected. The workspace boundary limits access to that folder.
+
+## Does AIRIS work offline?
+
+The desktop app can access local project files and its terminal locally, but model requests still need the network unless you configure a local model runtime.
+
+## Which model should I choose?
+
+Choose a model available to a provider account you control and start with a small task. Consider cost, speed, and quality for your project; AIRIS does not restrict your choice to a single provider.
