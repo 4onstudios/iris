@@ -27,7 +27,6 @@ Controls agent behaviour, memory, and the composer.
 ![AIRIS Settings showing AI Agent controls](/docs/settings-ai-agent.png)
 
 <DashboardTabs panels={[
-  { label: "Tool calls", description: "Max Tool Calls sets the upper limit on how many tool calls the agent can make before it must produce an answer.", bullets: ["Range: 1–100", "Lower values keep tasks shorter and more predictable", "Higher values allow deeper multi-step work"] },
   { label: "Memory", description: "Compress Long Chats summarises older turns when context fills up, so the agent can keep working without the full raw transcript.", bullets: ["Recommended for long coding sessions and tool-heavy chats", "Observational Model: a low-cost model used for compression (set separately)", "Observational Scope: compress per resource or per thread", "Token budgets for each compression stage are configurable"] },
   { label: "Composer", description: "Adjust how the chat composer handles indentation.", bullets: ["Composer Insert Spaces: use spaces instead of a real tab character", "Composer Tab Size: number of spaces per Tab press (1–8)", "Tab Size is disabled when Insert Spaces is off"] },
   { label: "Terminal", description: "Control terminal link behaviour and slash commands.", bullets: ["Enable Slash Commands: allow /command input in the composer to run as terminal commands", "Terminal Links — Allow Outside Workspace: lets Cmd/Ctrl+click open files outside the active workspace folder"] },
