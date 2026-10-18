@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 
-jest.mock("xterm", () => ({
+jest.mock("@xterm/xterm", () => ({
   Terminal: jest.fn(),
 }));
 
@@ -10,11 +10,11 @@ jest.mock("../src/terminal/Xterm.css", () => ({}), { virtual: true });
 jest.mock("../src/terminal/TerminalPanel.css", () => ({}), { virtual: true });
 jest.mock("../src/terminal/TerminalSecurity.css", () => ({}), { virtual: true });
 
-jest.mock("xterm-addon-fit", () => ({
+jest.mock("@xterm/addon-fit", () => ({
   FitAddon: jest.fn(),
 }));
 
-jest.mock("xterm-addon-web-links", () => ({
+jest.mock("@xterm/addon-web-links", () => ({
   WebLinksAddon: jest.fn(),
 }));
 
