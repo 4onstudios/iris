@@ -37,6 +37,7 @@ jest.mock("../src/containers/chat/streamOrchestrator", () => ({
 import { runConversationLoop } from "../src/containers/chat/conversationRunner";
 import { knowledgeGraph } from "../src/library/knowledgeGraph";
 import { eventBus, Events } from "../src/library/eventBus";
+import { CompletionTracker } from "../src/agent/utils/contextStore";
 
 describe("runConversationLoop", () => {
   const abortSignal = new AbortController().signal;
@@ -134,6 +135,26 @@ describe("runConversationLoop", () => {
       completionReason: "loop_limit",
     });
     expect(String(result.response)).toContain("Too many iterations");
+  });
+
+  it("does not send another request after reaching the iteration limit", async () => {
+    const { params } = createParams();
+    const tracker = new CompletionTracker(1);
+    tracker.incrementIteration();
+    params.completionTracker = createCompletionTracker({
+      incrementIteration: jest.fn(() => tracker.incrementIteration()),
+      shouldForceCompletion: jest.fn(() => tracker.shouldForceCompletion()),
+      generateReport: jest.fn(() => tracker.generateReport()),
+    });
+
+    const result = await runConversationLoop(params as any);
+
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      success: true,
+      forcedCompletion: true,
+      completionReason: "max_iterations_reached",
+    });
   });
 
   it("auto-executes pending confirmations in bypass mode", async () => {

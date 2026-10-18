@@ -1127,6 +1127,43 @@ describe("AcpClient command approval permissions", () => {
     expect(result.toolCalls?.[0].name).toBe("readFile");
   });
 
+  it("cancels and rejects an ACP prompt that exceeds its fixed deadline", async () => {
+    jest.useFakeTimers();
+    const cancel = jest.fn(async () => undefined);
+    const close = jest.fn(async () => undefined);
+    const prompt = jest.fn(() => new Promise<never>(() => undefined));
+    (IrisClient.spawn as jest.Mock).mockResolvedValue({
+      client: {
+        openSession: jest.fn(async () => "timeout-session"),
+        prompt,
+        cancel,
+        close,
+      },
+      process: { pid: 9999 },
+    });
+
+    try {
+      const pendingPrompt = AcpClient.prompt({
+        agentId: "iris",
+        workspace: process.cwd(),
+        chatSessionKey: "timeout-chat-session",
+        prompt: "this prompt will never settle",
+        onEvent: () => undefined,
+      });
+
+      await jest.advanceTimersByTimeAsync(10 * 60 * 1_000);
+
+      await expect(pendingPrompt).rejects.toThrow(
+        "ACP prompt exceeded the 10-minute timeout.",
+      );
+      expect(prompt).toHaveBeenCalledTimes(1);
+      expect(cancel).toHaveBeenCalledTimes(1);
+      await jest.runOnlyPendingTimersAsync();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("normalizes Codex file edits, creates, and deletes into Iris mutation results", async () => {
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "iris-codex-edit-"));
     const updatedPath = path.join(workspace, "src", "app.ts");

@@ -191,6 +191,8 @@ type ManagedAcpClient = {
 
 /** How long a graceful ACP `close()` may take before we kill the child outright. */
 const ACP_CLOSE_TIMEOUT_MS = 2_000;
+/** Bound a single ACP turn even when its prompt promise never settles. */
+const ACP_PROMPT_TIMEOUT_MS = 10 * 60 * 1_000;
 /** Grace period between SIGTERM and SIGKILL for an ACP child that ignores the former. */
 const ACP_KILL_GRACE_MS = 2_000;
 
@@ -1276,16 +1278,33 @@ export class AcpClient {
       throw new Error("Turn cancelled");
     }
 
+    let rejectInterruption: ((reason: Error) => void) | undefined;
+    const interruption = new Promise<never>((_, reject) => {
+      rejectInterruption = reject;
+    });
     const handleAbort = () => {
       managed.client.cancel().catch((err) => {
         console.warn("Failed to cancel ACP prompt on abort:", err);
       });
+      rejectInterruption?.(new Error("Turn cancelled"));
     };
 
     abortSignal?.addEventListener("abort", handleAbort, { once: true });
+    const promptTimeout = setTimeout(() => {
+      const error = new Error(
+        `ACP prompt exceeded the ${ACP_PROMPT_TIMEOUT_MS / 60_000}-minute timeout.`,
+      );
+      managed.client.cancel().catch((cancelError) => {
+        console.warn("Failed to cancel timed-out ACP prompt:", cancelError);
+      });
+      rejectInterruption?.(error);
+    }, ACP_PROMPT_TIMEOUT_MS);
 
     try {
-      const promptResponse = await managed.client.prompt(prompt);
+      const promptResponse = await Promise.race([
+        managed.client.prompt(prompt),
+        interruption,
+      ]);
       const stopReason =
         promptResponse && typeof promptResponse === "object" &&
         typeof (promptResponse as Record<string, unknown>).stopReason === "string"
@@ -1311,6 +1330,7 @@ export class AcpClient {
       }
       throw formatAcpError(error);
     } finally {
+      clearTimeout(promptTimeout);
       abortSignal?.removeEventListener("abort", handleAbort);
     }
   }

@@ -485,11 +485,6 @@ export async function runConversationLoop<T extends AnyRecord>({
   let replayAfterSequenceCursor = 0;
 
   while (continueLoop) {
-    const iterationStatus = completionTracker.incrementIteration();
-    console.log(
-      `\n🔄 Iteration ${iterationStatus.current}/${iterationStatus.max} (${iterationStatus.remaining} remaining)`,
-    );
-
     const forceCheck = completionTracker.shouldForceCompletion();
     if (forceCheck.shouldForce) {
       console.warn(`⚠️ Force completion: ${forceCheck.reason}`);
@@ -510,6 +505,11 @@ export async function runConversationLoop<T extends AnyRecord>({
         completionReport: report,
       };
     }
+
+    const iterationStatus = completionTracker.incrementIteration();
+    console.log(
+      `\n🔄 Iteration ${iterationStatus.current}/${iterationStatus.max} (${iterationStatus.remaining} remaining)`,
+    );
 
     console.log("📤 Sending request to /api/agent/chat");
 
