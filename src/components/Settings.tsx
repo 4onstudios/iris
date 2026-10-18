@@ -154,6 +154,7 @@ const SETTINGS_KEYS = {
   DIFF_COLLAPSE_UNCHANGED_REGIONS: "settings.diffCollapseUnchangedRegions",
   DIFF_SHOW_MOVED_BLOCKS: "settings.diffShowMovedBlocks",
 };
+const LEGACY_AGENT_MAX_STEPS_STORAGE_KEY = "settings.agentMaxSteps";
 
 // API key definitions
 const API_KEY_PROVIDERS: ProviderConfigField[] = [
@@ -432,6 +433,7 @@ const DEFAULT_SETTINGS = {
 // Settings storage
 const loadSettings = () => {
   try {
+    localStorage.removeItem(LEGACY_AGENT_MAX_STEPS_STORAGE_KEY);
     const autoSave = localStorage.getItem(SETTINGS_KEYS.AUTO_SAVE);
     const autoSaveDelay = localStorage.getItem(SETTINGS_KEYS.AUTO_SAVE_DELAY);
     const editorMouseWheelZoom = localStorage.getItem(

@@ -187,6 +187,7 @@ type ManagedAcpClient = {
   acpSessionId: string;
   client: IrisClient;
   process: ChildProcessByStdio<Writable, Readable, null>;
+  onSessionUpdate?: (notification: AcpSessionUpdate) => void;
 };
 
 /** How long a graceful ACP `close()` may take before we kill the child outright. */
@@ -377,7 +378,6 @@ export const buildEnrichedPrompt = (params: {
 
 const managedClients = new Map<string, ManagedAcpClient>();
 const pendingSpawns = new Map<string, Promise<ManagedAcpClient>>();
-const sessionUpdateHandlers = new Map<string, (notification: AcpSessionUpdate) => void>();
 let isClosingClients = false;
 let closingClients: Promise<void> | null = null;
 
@@ -1124,9 +1124,9 @@ export class AcpClient {
     }
     const modelId = config.modelSelection === "client" ? options.modelId : undefined;
     const key = makeClientKey({ ...options, modelId });
-    sessionUpdateHandlers.set(key, options.onSessionUpdate);
     const existing = managedClients.get(key);
     if (existing) {
+      existing.onSessionUpdate = options.onSessionUpdate;
       return existing;
     }
 
@@ -1134,6 +1134,7 @@ export class AcpClient {
     if (!inFlight) {
       inFlight = (async () => {
         try {
+          let managed: ManagedAcpClient | undefined;
           const spawned = await AcpClient.spawn({
             agentId: options.agentId,
             workspace: options.workspace,
@@ -1143,7 +1144,7 @@ export class AcpClient {
             approvalMode: options.approvalMode,
             terminalAutoApproveRules: options.terminalAutoApproveRules,
             onSessionUpdate: (notification) => {
-              sessionUpdateHandlers.get(key)?.(notification);
+              managed?.onSessionUpdate?.(notification);
             },
           });
           let acpSessionId: string;
@@ -1171,13 +1172,14 @@ export class AcpClient {
             }
             throw error;
           }
-          const managed: ManagedAcpClient = {
+          managed = {
             agentId: options.agentId,
             workspace: options.workspace,
             chatSessionKey: options.chatSessionKey,
             acpSessionId,
             client: spawned.client,
             process: spawned.process,
+            onSessionUpdate: options.onSessionUpdate,
           };
           managedClients.set(key, managed);
           const childProcess = spawned.process as Partial<ChildProcessByStdio<Writable, Readable, null>>;
@@ -1189,15 +1191,14 @@ export class AcpClient {
           return managed;
         } finally {
           pendingSpawns.delete(key);
-          if (!managedClients.has(key)) {
-            sessionUpdateHandlers.delete(key);
-          }
         }
       })();
       pendingSpawns.set(key, inFlight);
     }
 
-    return inFlight;
+    const managed = await inFlight;
+    managed.onSessionUpdate = options.onSessionUpdate;
+    return managed;
   }
 
   static async prompt({
@@ -1341,7 +1342,7 @@ export class AcpClient {
       return;
     }
     managedClients.delete(key);
-    sessionUpdateHandlers.delete(key);
+    managed.onSessionUpdate = undefined;
     void shutdownManagedClient(managed).catch((error: unknown) => {
       console.warn("Failed to close discarded ACP client:", error);
     });
@@ -1356,7 +1357,9 @@ export class AcpClient {
       try {
         const clients = Array.from(managedClients.values());
         managedClients.clear();
-        sessionUpdateHandlers.clear();
+        for (const client of clients) {
+          client.onSessionUpdate = undefined;
+        }
         await Promise.allSettled([
           ...clients.map((entry) => shutdownManagedClient(entry)),
           ...pendingSpawns.values(),

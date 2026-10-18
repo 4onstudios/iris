@@ -207,6 +207,17 @@ describe("Settings API key sync UX", () => {
     jest.clearAllMocks();
   });
 
+  it("removes the legacy max tool-call setting from local storage", async () => {
+    localStorage.setItem("settings.agentMaxSteps", "50");
+
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<Settings isOpen onClose={jest.fn()} />);
+    });
+
+    expect(localStorage.getItem("settings.agentMaxSteps")).toBeNull();
+  });
+
   it("cancels OAuth polling and allows reconnecting without a stale result", async () => {
     localStorage.setItem("settings.mcpServers", JSON.stringify([{
       id: "miro", name: "Miro", command: "", url: "https://mcp.miro.com/",

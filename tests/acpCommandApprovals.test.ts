@@ -1166,6 +1166,8 @@ describe("AcpClient command approval permissions", () => {
 
   it("discards an ACP client when abort interrupts an unsettled prompt", async () => {
     const cancel = jest.fn(async () => undefined);
+    let firstOnSessionUpdate: ((notification: any) => void) | undefined;
+    let secondOnSessionUpdate: ((notification: any) => void) | undefined;
     let markPromptStarted: (() => void) | undefined;
     const promptStarted = new Promise<void>((resolve) => {
       markPromptStarted = resolve;
@@ -1174,25 +1176,47 @@ describe("AcpClient command approval permissions", () => {
       markPromptStarted?.();
       return new Promise<never>(() => undefined);
     });
-    const secondPrompt = jest.fn(async () => ({ stopReason: "end_turn" }));
+    const secondPrompt = jest.fn(async () => {
+      firstOnSessionUpdate?.({
+        sessionId: "aborted-session",
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "stale event" },
+        },
+      });
+      secondOnSessionUpdate?.({
+        sessionId: "replacement-session",
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "fresh event" },
+        },
+      });
+      return { stopReason: "end_turn" };
+    });
     (IrisClient.spawn as jest.Mock)
-      .mockResolvedValueOnce({
-        client: {
-          openSession: jest.fn(async () => "aborted-session"),
-          prompt: firstPrompt,
-          cancel,
-          close: jest.fn(async () => undefined),
-        },
-        process: { pid: 9999 },
+      .mockImplementationOnce(async (options: any) => {
+        firstOnSessionUpdate = options.onSessionUpdate;
+        return {
+          client: {
+            openSession: jest.fn(async () => "aborted-session"),
+            prompt: firstPrompt,
+            cancel,
+            close: jest.fn(async () => undefined),
+          },
+          process: { pid: 9999 },
+        };
       })
-      .mockResolvedValueOnce({
-        client: {
-          openSession: jest.fn(async () => "replacement-session"),
-          prompt: secondPrompt,
-          cancel: jest.fn(async () => undefined),
-          close: jest.fn(async () => undefined),
-        },
-        process: { pid: 9998 },
+      .mockImplementationOnce(async (options: any) => {
+        secondOnSessionUpdate = options.onSessionUpdate;
+        return {
+          client: {
+            openSession: jest.fn(async () => "replacement-session"),
+            prompt: secondPrompt,
+            cancel: jest.fn(async () => undefined),
+            close: jest.fn(async () => undefined),
+          },
+          process: { pid: 9998 },
+        };
       });
 
     const controller = new AbortController();
@@ -1216,7 +1240,10 @@ describe("AcpClient command approval permissions", () => {
 
     await expect(
       AcpClient.prompt({ ...request, prompt: "a fresh turn" }),
-    ).resolves.toMatchObject({ sessionId: "replacement-session" });
+    ).resolves.toMatchObject({
+      sessionId: "replacement-session",
+      response: "fresh event",
+    });
     expect(IrisClient.spawn).toHaveBeenCalledTimes(2);
     expect(firstPrompt).toHaveBeenCalledTimes(1);
     expect(secondPrompt).toHaveBeenCalledTimes(1);
