@@ -1275,6 +1275,7 @@ export class AcpClient {
 
     if (abortSignal?.aborted) {
       await managed.client.cancel().catch(() => {});
+      AcpClient.discardManagedClient(clientKey, managed);
       throw new Error("Turn cancelled");
     }
 
@@ -1325,9 +1326,9 @@ export class AcpClient {
     } catch (error) {
       if (!abortSignal?.aborted) {
         console.error(`ACP prompt failed for agent '${agentId}':`, error);
-        // A failed turn can leave the agent session unusable; start fresh next time.
-        AcpClient.discardManagedClient(clientKey, managed);
       }
+      // Failed or aborted turns can leave the session active or unusable.
+      AcpClient.discardManagedClient(clientKey, managed);
       throw formatAcpError(error);
     } finally {
       clearTimeout(promptTimeout);

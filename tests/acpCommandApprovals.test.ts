@@ -1164,6 +1164,64 @@ describe("AcpClient command approval permissions", () => {
     }
   });
 
+  it("discards an ACP client when abort interrupts an unsettled prompt", async () => {
+    const cancel = jest.fn(async () => undefined);
+    let markPromptStarted: (() => void) | undefined;
+    const promptStarted = new Promise<void>((resolve) => {
+      markPromptStarted = resolve;
+    });
+    const firstPrompt = jest.fn(() => {
+      markPromptStarted?.();
+      return new Promise<never>(() => undefined);
+    });
+    const secondPrompt = jest.fn(async () => ({ stopReason: "end_turn" }));
+    (IrisClient.spawn as jest.Mock)
+      .mockResolvedValueOnce({
+        client: {
+          openSession: jest.fn(async () => "aborted-session"),
+          prompt: firstPrompt,
+          cancel,
+          close: jest.fn(async () => undefined),
+        },
+        process: { pid: 9999 },
+      })
+      .mockResolvedValueOnce({
+        client: {
+          openSession: jest.fn(async () => "replacement-session"),
+          prompt: secondPrompt,
+          cancel: jest.fn(async () => undefined),
+          close: jest.fn(async () => undefined),
+        },
+        process: { pid: 9998 },
+      });
+
+    const controller = new AbortController();
+    const request = {
+      agentId: "iris",
+      workspace: process.cwd(),
+      chatSessionKey: "aborted-chat-session",
+      prompt: "this prompt will never settle",
+      onEvent: () => undefined,
+    };
+
+    const pendingPrompt = AcpClient.prompt({
+      ...request,
+      abortSignal: controller.signal,
+    });
+    await promptStarted;
+    controller.abort();
+
+    await expect(pendingPrompt).rejects.toThrow("Turn cancelled");
+    expect(cancel).toHaveBeenCalledTimes(1);
+
+    await expect(
+      AcpClient.prompt({ ...request, prompt: "a fresh turn" }),
+    ).resolves.toMatchObject({ sessionId: "replacement-session" });
+    expect(IrisClient.spawn).toHaveBeenCalledTimes(2);
+    expect(firstPrompt).toHaveBeenCalledTimes(1);
+    expect(secondPrompt).toHaveBeenCalledTimes(1);
+  });
+
   it("normalizes Codex file edits, creates, and deletes into Iris mutation results", async () => {
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "iris-codex-edit-"));
     const updatedPath = path.join(workspace, "src", "app.ts");
