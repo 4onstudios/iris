@@ -425,9 +425,11 @@ const withPromptLock = async <T>(
       signal?.removeEventListener("abort", handleAbort);
     }
     release();
-    if (promptLocks.get(key) === queued) {
-      promptLocks.delete(key);
-    }
+    void queued.then(() => {
+      if (promptLocks.get(key) === queued) {
+        promptLocks.delete(key);
+      }
+    });
   }
 };
 

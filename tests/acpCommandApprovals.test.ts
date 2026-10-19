@@ -1270,19 +1270,30 @@ describe("AcpClient command approval permissions", () => {
     const promptStarted = new Promise<void>((resolve) => {
       markPromptStarted = resolve;
     });
-    const prompt = jest.fn(() => {
+    const firstPromptCall = jest.fn(() => {
       markPromptStarted?.();
       return new Promise<never>(() => undefined);
     });
-    (IrisClient.spawn as jest.Mock).mockResolvedValue({
-      client: {
-        openSession: jest.fn(async () => "locked-session"),
-        prompt,
-        cancel: jest.fn(async () => undefined),
-        close: jest.fn(async () => undefined),
-      },
-      process: { pid: 9999 },
-    });
+    const thirdPromptCall = jest.fn(async () => ({ stopReason: "end_turn" }));
+    (IrisClient.spawn as jest.Mock)
+      .mockImplementationOnce(async () => ({
+        client: {
+          openSession: jest.fn(async () => "locked-session"),
+          prompt: firstPromptCall,
+          cancel: jest.fn(async () => undefined),
+          close: jest.fn(async () => undefined),
+        },
+        process: { pid: 9999 },
+      }))
+      .mockImplementationOnce(async () => ({
+        client: {
+          openSession: jest.fn(async () => "third-session"),
+          prompt: thirdPromptCall,
+          cancel: jest.fn(async () => undefined),
+          close: jest.fn(async () => undefined),
+        },
+        process: { pid: 9998 },
+      }));
 
     const request = {
       agentId: "iris",
@@ -1304,10 +1315,21 @@ describe("AcpClient command approval permissions", () => {
 
     queuedController.abort();
     await expect(queuedPrompt).rejects.toThrow("Turn cancelled");
-    expect(prompt).toHaveBeenCalledTimes(1);
+    const thirdPrompt = AcpClient.prompt({
+      ...request,
+      prompt: "third turn",
+    });
+    await Promise.resolve();
+    expect(firstPromptCall).toHaveBeenCalledTimes(1);
+    expect(thirdPromptCall).not.toHaveBeenCalled();
+    expect(IrisClient.spawn).toHaveBeenCalledTimes(1);
 
     firstController.abort();
     await expect(firstPrompt).rejects.toThrow("Turn cancelled");
+    await expect(thirdPrompt).resolves.toMatchObject({
+      sessionId: "third-session",
+    });
+    expect(thirdPromptCall).toHaveBeenCalledTimes(1);
   });
 
   it("discards an ACP client when abort interrupts an unsettled prompt", async () => {
