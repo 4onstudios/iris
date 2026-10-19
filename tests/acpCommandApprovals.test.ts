@@ -1164,6 +1164,152 @@ describe("AcpClient command approval permissions", () => {
     }
   });
 
+  it("aborts ACP client setup and does not reuse a late session handshake", async () => {
+    const controller = new AbortController();
+    const firstClose = jest.fn(async () => undefined);
+    let releaseFirstHandshake: ((sessionId: string) => void) | undefined;
+    let markHandshakeStarted: (() => void) | undefined;
+    const handshakeStarted = new Promise<void>((resolve) => {
+      markHandshakeStarted = resolve;
+    });
+    (IrisClient.spawn as jest.Mock)
+      .mockImplementationOnce(async () => ({
+        client: {
+          openSession: jest.fn(() => {
+            markHandshakeStarted?.();
+            return new Promise<string>((resolve) => {
+              releaseFirstHandshake = resolve;
+            });
+          }),
+          close: firstClose,
+        },
+        process: { pid: 9999 },
+      }))
+      .mockImplementationOnce(async () => ({
+        client: {
+          openSession: jest.fn(async () => "replacement-session"),
+          prompt: jest.fn(async () => ({ stopReason: "end_turn" })),
+          cancel: jest.fn(async () => undefined),
+          close: jest.fn(async () => undefined),
+        },
+        process: { pid: 9998 },
+      }));
+
+    const request = {
+      agentId: "iris",
+      workspace: process.cwd(),
+      chatSessionKey: "aborted-setup-chat-session",
+      prompt: "setup may hang",
+      onEvent: () => undefined,
+    };
+    const pendingPrompt = AcpClient.prompt({
+      ...request,
+      abortSignal: controller.signal,
+    });
+
+    await handshakeStarted;
+    controller.abort();
+    await expect(pendingPrompt).rejects.toThrow("Turn cancelled");
+    expect(firstClose).toHaveBeenCalledTimes(1);
+
+    releaseFirstHandshake?.("late-session");
+    await expect(AcpClient.prompt({
+      ...request,
+      prompt: "use a fresh client",
+    })).resolves.toMatchObject({ sessionId: "replacement-session" });
+    expect(IrisClient.spawn).toHaveBeenCalledTimes(2);
+    expect(firstClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("applies the fixed deadline while ACP session setup is pending", async () => {
+    jest.useFakeTimers();
+    const close = jest.fn(async () => undefined);
+    let markHandshakeStarted: (() => void) | undefined;
+    const handshakeStarted = new Promise<void>((resolve) => {
+      markHandshakeStarted = resolve;
+    });
+    const openSession = jest.fn(() => {
+      markHandshakeStarted?.();
+      return new Promise<string>(() => undefined);
+    });
+    (IrisClient.spawn as jest.Mock).mockResolvedValue({
+      client: {
+        openSession,
+        prompt: jest.fn(),
+        close,
+      },
+      process: { pid: 9999 },
+    });
+
+    try {
+      const pendingPrompt = AcpClient.prompt({
+        agentId: "iris",
+        workspace: process.cwd(),
+        chatSessionKey: "timeout-setup-chat-session",
+        prompt: "setup will never settle",
+        onEvent: () => undefined,
+      });
+      const expectedRejection = expect(pendingPrompt).rejects.toThrow(
+        "ACP prompt exceeded the 10-minute timeout.",
+      );
+
+      await handshakeStarted;
+      await jest.advanceTimersByTimeAsync(10 * 60 * 1_000);
+      await expectedRejection;
+      expect(openSession).toHaveBeenCalledTimes(1);
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("rejects a queued ACP prompt immediately when its signal aborts", async () => {
+    const firstController = new AbortController();
+    const queuedController = new AbortController();
+    let markPromptStarted: (() => void) | undefined;
+    const promptStarted = new Promise<void>((resolve) => {
+      markPromptStarted = resolve;
+    });
+    const prompt = jest.fn(() => {
+      markPromptStarted?.();
+      return new Promise<never>(() => undefined);
+    });
+    (IrisClient.spawn as jest.Mock).mockResolvedValue({
+      client: {
+        openSession: jest.fn(async () => "locked-session"),
+        prompt,
+        cancel: jest.fn(async () => undefined),
+        close: jest.fn(async () => undefined),
+      },
+      process: { pid: 9999 },
+    });
+
+    const request = {
+      agentId: "iris",
+      workspace: process.cwd(),
+      chatSessionKey: "queued-abort-chat-session",
+      prompt: "first turn",
+      onEvent: () => undefined,
+    };
+    const firstPrompt = AcpClient.prompt({
+      ...request,
+      abortSignal: firstController.signal,
+    });
+    await promptStarted;
+    const queuedPrompt = AcpClient.prompt({
+      ...request,
+      prompt: "queued turn",
+      abortSignal: queuedController.signal,
+    });
+
+    queuedController.abort();
+    await expect(queuedPrompt).rejects.toThrow("Turn cancelled");
+    expect(prompt).toHaveBeenCalledTimes(1);
+
+    firstController.abort();
+    await expect(firstPrompt).rejects.toThrow("Turn cancelled");
+  });
+
   it("discards an ACP client when abort interrupts an unsettled prompt", async () => {
     const cancel = jest.fn(async () => undefined);
     let firstOnSessionUpdate: ((notification: any) => void) | undefined;
