@@ -378,8 +378,29 @@ export const buildEnrichedPrompt = (params: {
 
 const managedClients = new Map<string, ManagedAcpClient>();
 const pendingSpawns = new Map<string, Promise<ManagedAcpClient>>();
+const promptLocks = new Map<string, Promise<void>>();
 let isClosingClients = false;
 let closingClients: Promise<void> | null = null;
+
+const withPromptLock = async <T>(key: string, run: () => Promise<T>): Promise<T> => {
+  const previous = promptLocks.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const queued = previous.then(() => current);
+  promptLocks.set(key, queued);
+  await previous;
+
+  try {
+    return await run();
+  } finally {
+    release();
+    if (promptLocks.get(key) === queued) {
+      promptLocks.delete(key);
+    }
+  }
+};
 
 export const getMcpServersFingerprint = (
   mcpServers?: Array<Record<string, unknown>>,
@@ -1247,94 +1268,100 @@ export class AcpClient {
       terminalAutoApproveRules,
       chatSessionKey,
     });
-    const managed = await AcpClient.getOrCreateManagedClient({
-      agentId,
-      workspace,
-      modelId,
-      apiKeys,
-      mcpServers,
-      approvalMode,
-      terminalAutoApproveRules,
-      chatSessionKey,
-      onSessionUpdate: (notification) => {
-        for (const event of toAcpTurnEvents(notification, turnEventContext)) {
-          if (event.type === "text_delta") {
-            response += event.text;
-          } else if (event.type === "thought_delta") {
-            thoughtText += event.text;
-          } else if (event.type === "tool_call") {
-            toolCalls.push(event.payload);
-          } else if (event.type === "tool_result") {
-            toolResults.push(event.payload);
-          }
-          onEvent(event);
-        }
-      },
-    }).catch((error: unknown) => {
-      throw formatAcpError(error);
-    });
-
-    if (abortSignal?.aborted) {
-      await managed.client.cancel().catch(() => {});
-      AcpClient.discardManagedClient(clientKey, managed);
-      throw new Error("Turn cancelled");
-    }
-
-    let rejectInterruption: ((reason: Error) => void) | undefined;
-    const interruption = new Promise<never>((_, reject) => {
-      rejectInterruption = reject;
-    });
-    const handleAbort = () => {
-      managed.client.cancel().catch((err) => {
-        console.warn("Failed to cancel ACP prompt on abort:", err);
-      });
-      rejectInterruption?.(new Error("Turn cancelled"));
-    };
-
-    abortSignal?.addEventListener("abort", handleAbort, { once: true });
-    const promptTimeout = setTimeout(() => {
-      const error = new Error(
-        `ACP prompt exceeded the ${ACP_PROMPT_TIMEOUT_MS / 60_000}-minute timeout.`,
-      );
-      managed.client.cancel().catch((cancelError) => {
-        console.warn("Failed to cancel timed-out ACP prompt:", cancelError);
-      });
-      rejectInterruption?.(error);
-    }, ACP_PROMPT_TIMEOUT_MS);
-
-    try {
-      const promptResponse = await Promise.race([
-        managed.client.prompt(prompt),
-        interruption,
-      ]);
-      const stopReason =
-        promptResponse && typeof promptResponse === "object" &&
-        typeof (promptResponse as Record<string, unknown>).stopReason === "string"
-          ? String((promptResponse as Record<string, unknown>).stopReason)
-          : undefined;
-
-      const thoughtSteps = thoughtText.trim().length > 0 ? [thoughtText] : [];
-
-      return {
-        response,
-        thoughtText,
-        thoughtSteps,
-        toolCalls,
-        toolResults,
-        sessionId: managed.acpSessionId,
-        stopReason,
-      };
-    } catch (error) {
-      if (!abortSignal?.aborted) {
-        console.error(`ACP prompt failed for agent '${agentId}':`, error);
+    return withPromptLock(clientKey, async () => {
+      if (abortSignal?.aborted) {
+        throw new Error("Turn cancelled");
       }
-      // Failed or aborted turns can leave the session active or unusable.
-      AcpClient.discardManagedClient(clientKey, managed);
-      throw formatAcpError(error);
-    } finally {
-      clearTimeout(promptTimeout);
-      abortSignal?.removeEventListener("abort", handleAbort);
-    }
+
+      const managed = await AcpClient.getOrCreateManagedClient({
+        agentId,
+        workspace,
+        modelId,
+        apiKeys,
+        mcpServers,
+        approvalMode,
+        terminalAutoApproveRules,
+        chatSessionKey,
+        onSessionUpdate: (notification) => {
+          for (const event of toAcpTurnEvents(notification, turnEventContext)) {
+            if (event.type === "text_delta") {
+              response += event.text;
+            } else if (event.type === "thought_delta") {
+              thoughtText += event.text;
+            } else if (event.type === "tool_call") {
+              toolCalls.push(event.payload);
+            } else if (event.type === "tool_result") {
+              toolResults.push(event.payload);
+            }
+            onEvent(event);
+          }
+        },
+      }).catch((error: unknown) => {
+        throw formatAcpError(error);
+      });
+
+      if (abortSignal?.aborted) {
+        await managed.client.cancel().catch(() => {});
+        AcpClient.discardManagedClient(clientKey, managed);
+        throw new Error("Turn cancelled");
+      }
+
+      let rejectInterruption: ((reason: Error) => void) | undefined;
+      const interruption = new Promise<never>((_, reject) => {
+        rejectInterruption = reject;
+      });
+      const handleAbort = () => {
+        managed.client.cancel().catch((err) => {
+          console.warn("Failed to cancel ACP prompt on abort:", err);
+        });
+        rejectInterruption?.(new Error("Turn cancelled"));
+      };
+
+      abortSignal?.addEventListener("abort", handleAbort, { once: true });
+      const promptTimeout = setTimeout(() => {
+        const error = new Error(
+          `ACP prompt exceeded the ${ACP_PROMPT_TIMEOUT_MS / 60_000}-minute timeout.`,
+        );
+        managed.client.cancel().catch((cancelError) => {
+          console.warn("Failed to cancel timed-out ACP prompt:", cancelError);
+        });
+        rejectInterruption?.(error);
+      }, ACP_PROMPT_TIMEOUT_MS);
+
+      try {
+        const promptResponse = await Promise.race([
+          managed.client.prompt(prompt),
+          interruption,
+        ]);
+        const stopReason =
+          promptResponse && typeof promptResponse === "object" &&
+          typeof (promptResponse as Record<string, unknown>).stopReason === "string"
+            ? String((promptResponse as Record<string, unknown>).stopReason)
+            : undefined;
+
+        const thoughtSteps = thoughtText.trim().length > 0 ? [thoughtText] : [];
+
+        return {
+          response,
+          thoughtText,
+          thoughtSteps,
+          toolCalls,
+          toolResults,
+          sessionId: managed.acpSessionId,
+          stopReason,
+        };
+      } catch (error) {
+        if (!abortSignal?.aborted) {
+          console.error(`ACP prompt failed for agent '${agentId}':`, error);
+        }
+        // Failed or aborted turns can leave the session active or unusable.
+        AcpClient.discardManagedClient(clientKey, managed);
+        throw formatAcpError(error);
+      } finally {
+        clearTimeout(promptTimeout);
+        abortSignal?.removeEventListener("abort", handleAbort);
+      }
+    });
   }
 
   static discardManagedClient(key: string, managed: ManagedAcpClient): void {

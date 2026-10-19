@@ -1233,14 +1233,18 @@ describe("AcpClient command approval permissions", () => {
       abortSignal: controller.signal,
     });
     await promptStarted;
+    const nextPrompt = AcpClient.prompt({
+      ...request,
+      prompt: "a fresh turn",
+    });
+    await Promise.resolve();
+    expect(IrisClient.spawn).toHaveBeenCalledTimes(1);
     controller.abort();
 
     await expect(pendingPrompt).rejects.toThrow("Turn cancelled");
     expect(cancel).toHaveBeenCalledTimes(1);
 
-    await expect(
-      AcpClient.prompt({ ...request, prompt: "a fresh turn" }),
-    ).resolves.toMatchObject({
+    await expect(nextPrompt).resolves.toMatchObject({
       sessionId: "replacement-session",
       response: "fresh event",
     });
