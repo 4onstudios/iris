@@ -21,7 +21,7 @@ const terminalOutputListeners = new Map<
   (event: { payload: string }) => void
 >();
 
-jest.mock("xterm", () => ({
+jest.mock("@xterm/xterm", () => ({
   Terminal: jest.fn().mockImplementation(() => {
     const instance = {
       options: {},
@@ -47,12 +47,19 @@ jest.mock("../src/terminal/Xterm.css", () => ({}), { virtual: true });
 jest.mock("../src/terminal/TerminalPanel.css", () => ({}), { virtual: true });
 jest.mock("../src/terminal/TerminalSecurity.css", () => ({}), { virtual: true });
 
-jest.mock("xterm-addon-fit", () => ({
-  FitAddon: jest.fn().mockImplementation(() => ({ fit: mockFns.fit })),
+jest.mock("@xterm/addon-fit", () => ({
+  FitAddon: jest.fn().mockImplementation(() => ({
+    activate: jest.fn(),
+    dispose: jest.fn(),
+    fit: mockFns.fit,
+  })),
 }));
 
-jest.mock("xterm-addon-web-links", () => ({
-  WebLinksAddon: jest.fn().mockImplementation(() => ({})),
+jest.mock("@xterm/addon-web-links", () => ({
+  WebLinksAddon: jest.fn().mockImplementation(() => ({
+    activate: jest.fn(),
+    dispose: jest.fn(),
+  })),
 }));
 
 jest.mock("@tauri-apps/api/core", () => ({
