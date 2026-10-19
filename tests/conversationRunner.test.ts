@@ -37,6 +37,7 @@ jest.mock("../src/containers/chat/streamOrchestrator", () => ({
 import { runConversationLoop } from "../src/containers/chat/conversationRunner";
 import { knowledgeGraph } from "../src/library/knowledgeGraph";
 import { eventBus, Events } from "../src/library/eventBus";
+import { CompletionTracker } from "../src/agent/utils/contextStore";
 
 describe("runConversationLoop", () => {
   const abortSignal = new AbortController().signal;
@@ -134,6 +135,26 @@ describe("runConversationLoop", () => {
       completionReason: "loop_limit",
     });
     expect(String(result.response)).toContain("Too many iterations");
+  });
+
+  it("does not send another request after reaching the iteration limit", async () => {
+    const { params } = createParams();
+    const tracker = new CompletionTracker(1);
+    tracker.incrementIteration();
+    params.completionTracker = createCompletionTracker({
+      incrementIteration: jest.fn(() => tracker.incrementIteration()),
+      shouldForceCompletion: jest.fn(() => tracker.shouldForceCompletion()),
+      generateReport: jest.fn(() => tracker.generateReport()),
+    });
+
+    const result = await runConversationLoop(params as any);
+
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      success: true,
+      forcedCompletion: true,
+      completionReason: "max_iterations_reached",
+    });
   });
 
   it("auto-executes pending confirmations in bypass mode", async () => {
@@ -582,7 +603,7 @@ describe("runConversationLoop", () => {
     );
   });
 
-  it("renders a max-budget backend response without requesting a synthesis continuation", async () => {
+  it("renders a backend response without requesting a synthesis continuation", async () => {
     (global.fetch as jest.Mock).mockResolvedValueOnce({
         ok: true,
         status: 200,
@@ -601,8 +622,6 @@ describe("runConversationLoop", () => {
               status: "completed",
             },
           ],
-          maxStepsReached: true,
-          stepsUsed: 1,
         }),
       });
 
@@ -617,7 +636,7 @@ describe("runConversationLoop", () => {
     });
   });
 
-  it("renders an empty max-budget backend response without a retry", async () => {
+  it("renders an empty backend response without a retry", async () => {
     (global.fetch as jest.Mock).mockResolvedValueOnce({
         ok: true,
         status: 200,
@@ -627,8 +646,6 @@ describe("runConversationLoop", () => {
           response: "",
           toolCalls: [],
           executedToolResults: [],
-          maxStepsReached: true,
-          stepsUsed: 10,
         }),
       });
 
@@ -642,7 +659,7 @@ describe("runConversationLoop", () => {
     });
   });
 
-  it("leaves max tool-call budgeting to the backend across recovery requests", async () => {
+  it("does not send a max tool-call limit across recovery requests", async () => {
     localStorage.setItem("settings.agentMaxSteps", "3");
     (global.fetch as jest.Mock)
       .mockResolvedValueOnce({
@@ -657,8 +674,6 @@ describe("runConversationLoop", () => {
             { name: "readFile", result: { success: true } },
             { name: "grepSearch", result: { success: true } },
           ],
-          toolCallsUsed: 2,
-          maxStepsReached: false,
           streamRecovery: "partial-recovered",
         }),
       })
@@ -673,8 +688,6 @@ describe("runConversationLoop", () => {
           executedToolResults: [
             { name: "readFile", result: { success: true } },
           ],
-          toolCallsUsed: 1,
-          maxStepsReached: false,
         }),
       })
       ;
@@ -687,7 +700,7 @@ describe("runConversationLoop", () => {
       const requestBodies = (global.fetch as jest.Mock).mock.calls.map((call) =>
         JSON.parse(String(call?.[1]?.body || "{}")),
       );
-      expect(requestBodies.map((body) => body.maxSteps)).toEqual([3, 3]);
+      expect(requestBodies.every((body) => !("maxSteps" in body))).toBe(true);
       expect(result).toMatchObject({
         success: true,
         response: "",

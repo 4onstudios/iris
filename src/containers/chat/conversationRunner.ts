@@ -481,16 +481,10 @@ export async function runConversationLoop<T extends AnyRecord>({
   let lastAIResponse = "";
   let latestUsage: AnyRecord | undefined;
   const allExecutedToolResults: ChatToolResult[] = [];
-  let totalToolCallsUsed = 0;
   let activeRunId: string | null = null;
   let replayAfterSequenceCursor = 0;
 
   while (continueLoop) {
-    const iterationStatus = completionTracker.incrementIteration();
-    console.log(
-      `\n🔄 Iteration ${iterationStatus.current}/${iterationStatus.max} (${iterationStatus.remaining} remaining)`,
-    );
-
     const forceCheck = completionTracker.shouldForceCompletion();
     if (forceCheck.shouldForce) {
       console.warn(`⚠️ Force completion: ${forceCheck.reason}`);
@@ -511,6 +505,11 @@ export async function runConversationLoop<T extends AnyRecord>({
         completionReport: report,
       };
     }
+
+    const iterationStatus = completionTracker.incrementIteration();
+    console.log(
+      `\n🔄 Iteration ${iterationStatus.current}/${iterationStatus.max} (${iterationStatus.remaining} remaining)`,
+    );
 
     console.log("📤 Sending request to /api/agent/chat");
 
@@ -617,7 +616,6 @@ export async function runConversationLoop<T extends AnyRecord>({
 
       const apiUrl = resolveApiUrl("/api/agent/chat");
 
-      let maxSteps = 50;
       let enableSlashCommands = true;
       let useMastraObservationalMemory = false;
       let observationalModel = "google/gemini-2.5-flash";
@@ -628,14 +626,6 @@ export async function runConversationLoop<T extends AnyRecord>({
       let observationalActivateAfterIdleSeconds = 0;
       let observationalActivateOnProviderChange = true;
       try {
-        const savedMaxSteps = localStorage.getItem("settings.agentMaxSteps");
-        if (savedMaxSteps) {
-          const parsed = Number.parseInt(savedMaxSteps, 10);
-          if (Number.isFinite(parsed)) {
-            maxSteps = parsed;
-          }
-        }
-
         const savedEnableSlashCommands = localStorage.getItem(
           "settings.enableSlashCommands",
         );
@@ -713,11 +703,8 @@ export async function runConversationLoop<T extends AnyRecord>({
           );
         }
       } catch (err) {
-        console.warn("Could not load agentMaxSteps setting:", err);
+        console.warn("Could not load agent settings:", err);
       }
-
-      const maxToolCalls = Math.max(1, Math.min(100, Math.floor(maxSteps)));
-      maxSteps = maxToolCalls;
 
       const isDesktop = isTauri();
       const requestPayload = {
@@ -736,7 +723,6 @@ export async function runConversationLoop<T extends AnyRecord>({
         terminalContext: terminalContext
           ? buildTerminalContextAttachment(terminalContext)
           : null,
-        maxSteps,
         enableSlashCommands,
         useMastraObservationalMemory,
         observationalMemorySettings: {
@@ -1060,18 +1046,8 @@ export async function runConversationLoop<T extends AnyRecord>({
         reflectionAttemptCount,
         gitSafety,
         usage,
-        maxStepsReached,
-        stepsUsed,
-        maxStepsLimit,
-        toolCallsUsed,
-      } = normalizeAgentResponsePayload(response.data, maxSteps);
+      } = normalizeAgentResponsePayload(response.data);
       const normalizedExecutedToolResults = normalizeAndDedupeToolResults(executedToolResults);
-      const currentTurnToolCallsUsed =
-        toolCallsUsed ?? normalizedExecutedToolResults.length;
-      totalToolCallsUsed = Math.min(
-        maxToolCalls,
-        totalToolCallsUsed + currentTurnToolCallsUsed,
-      );
       emitWorkspaceMutations(
         getSuccessfulWorkspaceMutations(normalizedExecutedToolResults),
         workspaceRoot,
@@ -1104,8 +1080,7 @@ export async function runConversationLoop<T extends AnyRecord>({
       console.log("🔧 Tool Calls Details:", toolCalls);
       console.log("⏸️ Suspended tools:", suspendedTools?.length || 0);
       console.log("🔧 Executed Tool Results:", executedToolResults?.length || 0);
-      console.log(`📊 Steps: ${stepsUsed}/${maxStepsLimit} - Max reached: ${maxStepsReached}`);
-      console.log(`🔧 Tool calls: ${totalToolCallsUsed}/${maxToolCalls}`);
+      console.log(`🔧 Tool calls: ${normalizedExecutedToolResults.length}`);
 
       if (usedLiveSseRendering) {
         setMessages((prev) => {
@@ -1336,8 +1311,7 @@ export async function runConversationLoop<T extends AnyRecord>({
         streamRecoveryContinuationAttempts < MAX_STREAM_RECOVERY_CONTINUATIONS &&
         !askingForChoice &&
         (!suspendedTools || suspendedTools.length === 0) &&
-        (!toolCalls || toolCalls.length === 0) &&
-        !maxStepsReached
+        (!toolCalls || toolCalls.length === 0)
       ) {
         streamRecoveryContinuationAttempts += 1;
 

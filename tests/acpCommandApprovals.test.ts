@@ -1127,6 +1127,300 @@ describe("AcpClient command approval permissions", () => {
     expect(result.toolCalls?.[0].name).toBe("readFile");
   });
 
+  it("cancels and rejects an ACP prompt that exceeds its fixed deadline", async () => {
+    jest.useFakeTimers();
+    const cancel = jest.fn(async () => undefined);
+    const close = jest.fn(async () => undefined);
+    const prompt = jest.fn(() => new Promise<never>(() => undefined));
+    (IrisClient.spawn as jest.Mock).mockResolvedValue({
+      client: {
+        openSession: jest.fn(async () => "timeout-session"),
+        prompt,
+        cancel,
+        close,
+      },
+      process: { pid: 9999 },
+    });
+
+    try {
+      const pendingPrompt = AcpClient.prompt({
+        agentId: "iris",
+        workspace: process.cwd(),
+        chatSessionKey: "timeout-chat-session",
+        prompt: "this prompt will never settle",
+        onEvent: () => undefined,
+      });
+
+      await jest.advanceTimersByTimeAsync(10 * 60 * 1_000);
+
+      await expect(pendingPrompt).rejects.toThrow(
+        "ACP prompt exceeded the 10-minute timeout.",
+      );
+      expect(prompt).toHaveBeenCalledTimes(1);
+      expect(cancel).toHaveBeenCalledTimes(1);
+      await jest.runOnlyPendingTimersAsync();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("aborts ACP client setup and does not reuse a late session handshake", async () => {
+    const controller = new AbortController();
+    const firstClose = jest.fn(async () => undefined);
+    let releaseFirstHandshake: ((sessionId: string) => void) | undefined;
+    let markHandshakeStarted: (() => void) | undefined;
+    const handshakeStarted = new Promise<void>((resolve) => {
+      markHandshakeStarted = resolve;
+    });
+    (IrisClient.spawn as jest.Mock)
+      .mockImplementationOnce(async () => ({
+        client: {
+          openSession: jest.fn(() => {
+            markHandshakeStarted?.();
+            return new Promise<string>((resolve) => {
+              releaseFirstHandshake = resolve;
+            });
+          }),
+          close: firstClose,
+        },
+        process: { pid: 9999 },
+      }))
+      .mockImplementationOnce(async () => ({
+        client: {
+          openSession: jest.fn(async () => "replacement-session"),
+          prompt: jest.fn(async () => ({ stopReason: "end_turn" })),
+          cancel: jest.fn(async () => undefined),
+          close: jest.fn(async () => undefined),
+        },
+        process: { pid: 9998 },
+      }));
+
+    const request = {
+      agentId: "iris",
+      workspace: process.cwd(),
+      chatSessionKey: "aborted-setup-chat-session",
+      prompt: "setup may hang",
+      onEvent: () => undefined,
+    };
+    const pendingPrompt = AcpClient.prompt({
+      ...request,
+      abortSignal: controller.signal,
+    });
+
+    await handshakeStarted;
+    controller.abort();
+    await expect(pendingPrompt).rejects.toThrow("Turn cancelled");
+    expect(firstClose).toHaveBeenCalledTimes(1);
+
+    releaseFirstHandshake?.("late-session");
+    await expect(AcpClient.prompt({
+      ...request,
+      prompt: "use a fresh client",
+    })).resolves.toMatchObject({ sessionId: "replacement-session" });
+    expect(IrisClient.spawn).toHaveBeenCalledTimes(2);
+    expect(firstClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("applies the fixed deadline while ACP session setup is pending", async () => {
+    jest.useFakeTimers();
+    const close = jest.fn(async () => undefined);
+    let markHandshakeStarted: (() => void) | undefined;
+    const handshakeStarted = new Promise<void>((resolve) => {
+      markHandshakeStarted = resolve;
+    });
+    const openSession = jest.fn(() => {
+      markHandshakeStarted?.();
+      return new Promise<string>(() => undefined);
+    });
+    (IrisClient.spawn as jest.Mock).mockResolvedValue({
+      client: {
+        openSession,
+        prompt: jest.fn(),
+        close,
+      },
+      process: { pid: 9999 },
+    });
+
+    try {
+      const pendingPrompt = AcpClient.prompt({
+        agentId: "iris",
+        workspace: process.cwd(),
+        chatSessionKey: "timeout-setup-chat-session",
+        prompt: "setup will never settle",
+        onEvent: () => undefined,
+      });
+      const expectedRejection = expect(pendingPrompt).rejects.toThrow(
+        "ACP prompt exceeded the 10-minute timeout.",
+      );
+
+      await handshakeStarted;
+      await jest.advanceTimersByTimeAsync(10 * 60 * 1_000);
+      await expectedRejection;
+      expect(openSession).toHaveBeenCalledTimes(1);
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("rejects a queued ACP prompt immediately when its signal aborts", async () => {
+    const firstController = new AbortController();
+    const queuedController = new AbortController();
+    let markPromptStarted: (() => void) | undefined;
+    const promptStarted = new Promise<void>((resolve) => {
+      markPromptStarted = resolve;
+    });
+    const firstPromptCall = jest.fn(() => {
+      markPromptStarted?.();
+      return new Promise<never>(() => undefined);
+    });
+    const thirdPromptCall = jest.fn(async () => ({ stopReason: "end_turn" }));
+    (IrisClient.spawn as jest.Mock)
+      .mockImplementationOnce(async () => ({
+        client: {
+          openSession: jest.fn(async () => "locked-session"),
+          prompt: firstPromptCall,
+          cancel: jest.fn(async () => undefined),
+          close: jest.fn(async () => undefined),
+        },
+        process: { pid: 9999 },
+      }))
+      .mockImplementationOnce(async () => ({
+        client: {
+          openSession: jest.fn(async () => "third-session"),
+          prompt: thirdPromptCall,
+          cancel: jest.fn(async () => undefined),
+          close: jest.fn(async () => undefined),
+        },
+        process: { pid: 9998 },
+      }));
+
+    const request = {
+      agentId: "iris",
+      workspace: process.cwd(),
+      chatSessionKey: "queued-abort-chat-session",
+      prompt: "first turn",
+      onEvent: () => undefined,
+    };
+    const firstPrompt = AcpClient.prompt({
+      ...request,
+      abortSignal: firstController.signal,
+    });
+    await promptStarted;
+    const queuedPrompt = AcpClient.prompt({
+      ...request,
+      prompt: "queued turn",
+      abortSignal: queuedController.signal,
+    });
+
+    queuedController.abort();
+    await expect(queuedPrompt).rejects.toThrow("Turn cancelled");
+    const thirdPrompt = AcpClient.prompt({
+      ...request,
+      prompt: "third turn",
+    });
+    await Promise.resolve();
+    expect(firstPromptCall).toHaveBeenCalledTimes(1);
+    expect(thirdPromptCall).not.toHaveBeenCalled();
+    expect(IrisClient.spawn).toHaveBeenCalledTimes(1);
+
+    firstController.abort();
+    await expect(firstPrompt).rejects.toThrow("Turn cancelled");
+    await expect(thirdPrompt).resolves.toMatchObject({
+      sessionId: "third-session",
+    });
+    expect(thirdPromptCall).toHaveBeenCalledTimes(1);
+  });
+
+  it("discards an ACP client when abort interrupts an unsettled prompt", async () => {
+    const cancel = jest.fn(async () => undefined);
+    let firstOnSessionUpdate: ((notification: any) => void) | undefined;
+    let secondOnSessionUpdate: ((notification: any) => void) | undefined;
+    let markPromptStarted: (() => void) | undefined;
+    const promptStarted = new Promise<void>((resolve) => {
+      markPromptStarted = resolve;
+    });
+    const firstPrompt = jest.fn(() => {
+      markPromptStarted?.();
+      return new Promise<never>(() => undefined);
+    });
+    const secondPrompt = jest.fn(async () => {
+      firstOnSessionUpdate?.({
+        sessionId: "aborted-session",
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "stale event" },
+        },
+      });
+      secondOnSessionUpdate?.({
+        sessionId: "replacement-session",
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "fresh event" },
+        },
+      });
+      return { stopReason: "end_turn" };
+    });
+    (IrisClient.spawn as jest.Mock)
+      .mockImplementationOnce(async (options: any) => {
+        firstOnSessionUpdate = options.onSessionUpdate;
+        return {
+          client: {
+            openSession: jest.fn(async () => "aborted-session"),
+            prompt: firstPrompt,
+            cancel,
+            close: jest.fn(async () => undefined),
+          },
+          process: { pid: 9999 },
+        };
+      })
+      .mockImplementationOnce(async (options: any) => {
+        secondOnSessionUpdate = options.onSessionUpdate;
+        return {
+          client: {
+            openSession: jest.fn(async () => "replacement-session"),
+            prompt: secondPrompt,
+            cancel: jest.fn(async () => undefined),
+            close: jest.fn(async () => undefined),
+          },
+          process: { pid: 9998 },
+        };
+      });
+
+    const controller = new AbortController();
+    const request = {
+      agentId: "iris",
+      workspace: process.cwd(),
+      chatSessionKey: "aborted-chat-session",
+      prompt: "this prompt will never settle",
+      onEvent: () => undefined,
+    };
+
+    const pendingPrompt = AcpClient.prompt({
+      ...request,
+      abortSignal: controller.signal,
+    });
+    await promptStarted;
+    const nextPrompt = AcpClient.prompt({
+      ...request,
+      prompt: "a fresh turn",
+    });
+    await Promise.resolve();
+    expect(IrisClient.spawn).toHaveBeenCalledTimes(1);
+    controller.abort();
+
+    await expect(pendingPrompt).rejects.toThrow("Turn cancelled");
+    expect(cancel).toHaveBeenCalledTimes(1);
+
+    await expect(nextPrompt).resolves.toMatchObject({
+      sessionId: "replacement-session",
+      response: "fresh event",
+    });
+    expect(IrisClient.spawn).toHaveBeenCalledTimes(2);
+    expect(firstPrompt).toHaveBeenCalledTimes(1);
+    expect(secondPrompt).toHaveBeenCalledTimes(1);
+  });
+
   it("normalizes Codex file edits, creates, and deletes into Iris mutation results", async () => {
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "iris-codex-edit-"));
     const updatedPath = path.join(workspace, "src", "app.ts");

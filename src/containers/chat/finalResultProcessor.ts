@@ -13,10 +13,6 @@ export type NormalizedAgentResponsePayload = {
   reflectionAttemptCount: number;
   gitSafety: AnyRecord | undefined;
   usage: AnyRecord | undefined;
-  maxStepsReached: boolean;
-  stepsUsed: number;
-  maxStepsLimit: number;
-  toolCallsUsed: number | undefined;
 };
 
 const WORKSPACE_MUTATION_TOOLS = new Set([
@@ -262,7 +258,6 @@ export const extractPendingConfirmationsFromExecutedTools = (
 
 export const normalizeAgentResponsePayload = (
   responseData: AnyRecord,
-  maxStepsFallback: number,
 ): NormalizedAgentResponsePayload => {
   const rawResponse = typeof responseData?.response === "string" ? responseData.response : "";
   const aiResponse = stripRawToolCallXml(rawResponse).trim();
@@ -295,15 +290,5 @@ export const normalizeAgentResponsePayload = (
       responseData?.usage && typeof responseData.usage === "object"
         ? (responseData.usage as AnyRecord)
         : undefined,
-    maxStepsReached: Boolean(responseData?.maxStepsReached),
-    stepsUsed: Number.isFinite(responseData?.stepsUsed)
-      ? Number(responseData.stepsUsed)
-      : 0,
-    maxStepsLimit: Number.isFinite(responseData?.maxSteps)
-      ? Number(responseData.maxSteps)
-      : maxStepsFallback,
-    toolCallsUsed: Number.isFinite(responseData?.toolCallsUsed)
-      ? Math.max(0, Math.floor(Number(responseData.toolCallsUsed)))
-      : undefined,
   };
 };

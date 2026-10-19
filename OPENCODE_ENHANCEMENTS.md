@@ -23,13 +23,11 @@ We've implemented key features from OpenCode to improve our coding agent:
 
   - Permission: Full access to edit, write, delete, terminal
   - Color: Green (#4CAF50)
-  - Max Steps: 25
 
 - **plan** - Read-only agent for analysis and planning
   - Permission: Read-only, denies all file modifications
   - Only allows safe terminal commands (ls, cat, grep, git status, etc.)
   - Color: Blue (#2196F3)
-  - Max Steps: 20
   - Use case: Analyze code, create plans, review without changes
 
 #### Subagents (invoked by primary agents):
@@ -39,13 +37,11 @@ We've implemented key features from OpenCode to improve our coding agent:
   - Specialized in finding patterns and code relationships
   - Uses knowledge graph extensively
   - Color: Orange (#FF9800)
-  - Max Steps: 15
 
 - **review** - Code review focusing on quality
   - Checks for security, performance, best practices
   - Provides actionable feedback
   - Color: Purple (#9C27B0)
-  - Max Steps: 15
 
 **Agent Configuration Schema:**
 
@@ -57,7 +53,6 @@ We've implemented key features from OpenCode to improve our coding agent:
   model: { providerID, modelID }?,
   temperature: number?,
   topP: number?,
-  maxSteps: number,
   tools: { [toolName]: boolean },
   permission: {
     edit: "allow" | "deny" | "ask",
