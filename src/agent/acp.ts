@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { startAcpServer } from "@4onstudios/iris-agent";
 
 import { createCodingAgent } from "./index";
+import { parseAcpContextWindow } from "./acpAgentConfig";
 import {
   assertAcpRuntimeIsConfigured,
   hydrateDesktopApiKeys,
@@ -19,6 +20,7 @@ type AgentRuntime = Awaited<ReturnType<typeof createCodingAgent>>;
 
 type IrisAcpOptions = {
   modelId?: string;
+  contextWindow?: number;
   workspacePath?: string;
   mcpServers?: McpServerConfig[];
   preferredAgentId?: string;
@@ -43,6 +45,7 @@ const createAgentRuntime = async (
   workspacePath: string,
   mcpServers: McpServerConfig[],
   preferredAgentId?: string,
+  contextWindow?: number,
 ): Promise<AgentRuntime> => {
   const normalizedServers = sanitizeMcpServers(mcpServers);
   const normalizedPreferredAgentId = preferredAgentId?.trim() || "";
@@ -89,6 +92,11 @@ const createAgentRuntime = async (
     irisFactory: () =>
       createCodingAgent(modelId, workspacePath, {
         mcpServers: normalizedServers,
+        ...(contextWindow !== undefined ? {
+          contextWindow,
+          useMastraObservationalMemory: true,
+          observationalMemorySettings: { model: modelId, scope: "thread" as const },
+        } : {}),
       }),
     externalRegistration: manifestExternalRegistration,
   });
@@ -214,9 +222,26 @@ export const runIrisAcpAgent = async (
     "";
 
   const mcpServers = resolveMcpServers(options.mcpServers);
+  const contextWindow = parseAcpContextWindow(options.contextWindow);
 
   await hydrateDesktopApiKeys();
   assertAcpRuntimeIsConfigured(modelId);
+
+  if (contextWindow !== undefined) {
+    await startAcpServer(
+      (requestedModelId, targetWorkspace) => createAgentRuntime(
+        requestedModelId || modelId,
+        targetWorkspace || workspacePath,
+        mcpServers,
+        preferredAgentId,
+        contextWindow,
+      ),
+      workspacePath,
+      modelId,
+      { contextWindowTokens: contextWindow, useMastraObservationalMemory: true },
+    );
+    return;
+  }
 
   const runtime = await createAgentRuntime(
     modelId,
@@ -252,6 +277,10 @@ export const main = async (): Promise<void> => {
   const modelId =
     parseArgValue(argv, "modelId") || parseArgValue(argv, "model");
   const workspacePath = parseArgValue(argv, "workspace");
+  const contextWindowArg = parseArgValue(argv, "context-window");
+  const contextWindow = parseAcpContextWindow(
+    contextWindowArg ?? (argv.includes("--context-window") ? "" : undefined),
+  );
   const preferredAgentId = parseArgValue(argv, "agent");
 
   const resolvedWorkspace =
@@ -272,6 +301,7 @@ export const main = async (): Promise<void> => {
 
   await runIrisAcpAgent({
     modelId: resolvedModelId,
+    contextWindow,
     workspacePath: resolvedWorkspace,
     preferredAgentId,
     mcpServers,

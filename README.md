@@ -49,15 +49,34 @@ without reporting artificial command completion.
 Iris delegates input and output token budgeting to `iris-agent`. For OpenRouter
 models, the runtime discovers provider context and completion limits, reserves
 output headroom, and trims conversation history to the effective input allowance.
-The model selector's context-window labels are display metadata, not runtime
-token limits. Iris does not inject an automatic `IRIS_AGENT_INPUT_TOKEN_LIMIT`,
-which would bypass model discovery and reduce the runtime's output allowance.
+For the Iris ACP agent, the selected model's known context window is forwarded
+as `--context-window` (including K/M labels converted to token counts and capped
+at the runtime's 1M-token maximum). Values below 8K are rejected. The local
+ACP runner applies it to the runtime and enables thread-scoped observational
+memory, using the selected model to summarize older history. This matches the
+`iris-agent` CLI behavior regardless of the **Compress Long Chats** toggle;
+the observational model/scope settings apply to the non-ACP chat path.
+Unknown context windows are omitted; agent-managed runtimes such as Codex keep
+their own budgets.
+Changing the context window starts a separate ACP runtime rather than reusing one
+with an outdated budget.
+
+Iris does not inject an automatic `IRIS_AGENT_INPUT_TOKEN_LIMIT`, which would
+bypass model discovery and reduce the runtime's output allowance.
 
 An explicitly configured `IRIS_AGENT_INPUT_TOKEN_LIMIT` still passes through
-unchanged as an operator override. In `iris-agent` 0.5.0, this override bypasses
-provider discovery and caps output (including reasoning) at 8,192 tokens; leave
-it unset for model-aware budgeting. Restart the app/agent service and start a new
-chat after changing runtime environment settings.
+unchanged as an operator input cap. With a context window, the runtime still
+reserves output headroom and respects discovered provider limits. Leave the
+environment override unset for automatic model-aware budgeting. Restart the
+app/agent service and start a new chat after changing runtime environment settings.
+
+MCP configuration continues to reach Iris through its launch environment and
+other ACP agents through session MCP settings. The `iris-agent` 0.6 runtime
+handles JSON Schema 2019-09 and 2020-12 tool schemas and rejects invalid tool
+arguments before execution. OAuth authorization across the editor-service/ACP
+process boundary is not yet supported; use public servers or explicit access
+tokens for ACP tools. Browser OAuth sign-in in Settings does not authorize the
+separate ACP child process.
 
 ## Why AIRIS?
 

@@ -266,6 +266,7 @@ type AcpClientSpawnOptions = {
   agentId: string;
   workspace: string;
   modelId?: string;
+  contextWindow?: number;
   apiKeys?: Record<string, string>;
   mcpServers?: Array<Record<string, unknown>>;
   approvalMode?: string;
@@ -477,6 +478,7 @@ const makeClientKey = ({
   workspace,
   chatSessionKey,
   modelId,
+  contextWindow,
   apiKeys,
   mcpServers,
   approvalMode,
@@ -486,6 +488,7 @@ const makeClientKey = ({
   workspace: string;
   chatSessionKey: string;
   modelId?: string;
+  contextWindow?: number;
   apiKeys?: Record<string, string>;
   mcpServers?: Array<Record<string, unknown>>;
   approvalMode?: string;
@@ -502,7 +505,10 @@ const makeClientKey = ({
     terminalAutoApproveRules && terminalAutoApproveRules.length > 0
       ? JSON.stringify(terminalAutoApproveRules)
       : "no-rules";
-  return `${agentId}:${workspace}:${chatSessionKey}:${modelId || "default"}:${approvalMode || "default"}:${keysFp}:${mcpFp}:${rulesFp}`;
+  const contextFp = getAcpAgentConfig(agentId)?.modelSelection === "client"
+    ? contextWindow ?? "default"
+    : "default";
+  return `${agentId}:${workspace}:${chatSessionKey}:${modelId || "default"}:${contextFp}:${approvalMode || "default"}:${keysFp}:${mcpFp}:${rulesFp}`;
 };
 
 const MAX_ACP_ERROR_DETAIL_LENGTH = 800;
@@ -943,6 +949,7 @@ export class AcpClient {
     agentId,
     workspace,
     modelId,
+    contextWindow,
     apiKeys,
     mcpServers,
     approvalMode,
@@ -1042,6 +1049,7 @@ export class AcpClient {
 
     const rawArgs = config.args(workspace, {
       modelId: config.modelSelection === "client" ? modelId : undefined,
+      contextWindow: config.modelSelection === "client" ? contextWindow : undefined,
     });
     const { command, args } = resolveAgentSpawnCommand(config.command, rawArgs);
 
@@ -1209,6 +1217,7 @@ export class AcpClient {
             agentId: options.agentId,
             workspace: options.workspace,
             modelId,
+            contextWindow: options.contextWindow,
             apiKeys: options.apiKeys,
             mcpServers: options.mcpServers,
             approvalMode: options.approvalMode,
@@ -1296,6 +1305,7 @@ export class AcpClient {
     agentId,
     workspace,
     modelId,
+    contextWindow,
     apiKeys,
     mcpServers,
     approvalMode,
@@ -1308,6 +1318,7 @@ export class AcpClient {
     agentId: string;
     workspace: string;
     modelId?: string;
+    contextWindow?: number;
     apiKeys?: Record<string, string>;
     mcpServers?: Array<Record<string, unknown>>;
     approvalMode?: string;
@@ -1332,6 +1343,7 @@ export class AcpClient {
       agentId,
       workspace,
       modelId: getAcpAgentConfig(agentId)?.modelSelection === "client" ? modelId : undefined,
+      contextWindow,
       apiKeys,
       mcpServers,
       approvalMode,
@@ -1377,6 +1389,7 @@ export class AcpClient {
           agentId,
           workspace,
           modelId,
+          contextWindow,
           apiKeys,
           mcpServers,
           approvalMode,
