@@ -1833,7 +1833,7 @@ const Settings = ({
         id: "useMastraObservationalMemory",
         label: "Compress Long Chats",
         description:
-          "Recommended for long coding sessions and tool-heavy chats. Airis compresses older turns when context gets full, so the model can keep going without the full raw transcript.",
+          "Recommended for long coding sessions and tool-heavy chats. Iris ACP enables compression automatically when the selected model has a known context window, regardless of this toggle; other chat paths use this setting.",
         type: "toggle",
         value: settings.useMastraObservationalMemory,
       },

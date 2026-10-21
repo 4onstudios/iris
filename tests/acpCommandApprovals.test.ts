@@ -2310,6 +2310,32 @@ describe("AcpClient command approval permissions", () => {
     });
   });
 
+  it.each(["iris", "codex"])("keys %s client reuse by its effective context-window setting", async (agentId) => {
+    let spawnCount = 0;
+    (IrisClient.spawn as jest.Mock).mockImplementation(async () => ({
+      client: {
+        openSession: jest.fn(async () => `context-session-${++spawnCount}`),
+        prompt: jest.fn(async () => ({ stopReason: "end_turn" })),
+        close: jest.fn(async () => undefined),
+      },
+      process: { pid: 9999 },
+    }));
+    const options = {
+      agentId,
+      workspace: process.cwd(),
+      chatSessionKey: `context-budget-${agentId}`,
+      modelId: "gpt-4o",
+      prompt: "Hello",
+      onEvent: () => {},
+    };
+
+    await AcpClient.prompt({ ...options, contextWindow: 100_000 });
+    await AcpClient.prompt({ ...options, contextWindow: 100_000 });
+    expect(spawnCount).toBe(1);
+    await AcpClient.prompt({ ...options, contextWindow: 200_000 });
+    expect(spawnCount).toBe(agentId === "iris" ? 2 : 1);
+  });
+
   it("spawns a new client when MCP server command, args, or env changes on the same ID", async () => {
     let spawnCount = 0;
     (IrisClient.spawn as jest.Mock).mockImplementation(async () => {

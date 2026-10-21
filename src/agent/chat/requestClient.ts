@@ -11,6 +11,8 @@ import {
   isLocalModelId,
 } from "../../library/localRuntime";
 import { getStoredMcpServersForApi } from "../../library/mcpSettings";
+import { getModelContextWindow } from "../../components/ModelSelector";
+import { agentManagesModel, parseAcpContextWindow } from "../acpAgentConfig";
 import { getStoredTerminalAutoApproveRules } from "../../terminal/autoApproveSettings";
 import { consumeAgentChatSse } from "../../containers/utils/chatSseStream";
 import type { SseResponseLike } from "../../containers/utils/chatSseStream";
@@ -232,6 +234,10 @@ export const requestChatCompletion = async ({
       savedApprovalMode && savedApprovalMode.trim()
         ? savedApprovalMode.trim()
         : "Default Approvals";
+    const contextWindowLabel = getModelContextWindow(modelId);
+    const contextWindow = agentManagesModel(preferredAgentId) || contextWindowLabel === "Unknown"
+      ? undefined
+      : parseAcpContextWindow(contextWindowLabel);
 
     const response = await fetch(apiUrl, {
       method: "POST",
@@ -240,6 +246,7 @@ export const requestChatCompletion = async ({
         message,
         conversationHistory,
         modelId,
+        contextWindow,
         filesInContext,
         workspaceRoot,
         workspaceStructure,

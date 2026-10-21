@@ -16,7 +16,7 @@ import agentRouter, {
 import { hydrateDesktopApiKeys, sanitizeApiKeys } from "./src/agent/acpRuntime";
 import { AcpClient, buildEnrichedPrompt, isBypassApprovalMode } from "./src/agent/acpClient";
 import { installAgentShutdownHandlers } from "./src/agent/acpShutdown";
-import { DEFAULT_ACP_AGENT_ID } from "./src/agent/acpAgentConfig";
+import { DEFAULT_ACP_AGENT_ID, agentManagesModel, parseAcpContextWindow } from "./src/agent/acpAgentConfig";
 import { sanitizeMcpServers } from "./src/library/mcpSettings";
 import { startSseHeartbeat } from "./src/agent/chat/sseHeartbeat";
 
@@ -893,7 +893,11 @@ app.post(
     }
 
     let workspaceRoot: string;
+    let contextWindow: number | undefined;
     try {
+      contextWindow = agentManagesModel(agentId)
+        ? undefined
+        : parseAcpContextWindow(req.body?.contextWindow);
       workspaceRoot = await resolveWorkspaceRootForAirisConfig(requestedWorkspaceRoot);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -996,6 +1000,7 @@ app.post(
         agentId,
         workspace: workspaceRoot,
         modelId,
+        contextWindow,
         apiKeys,
         mcpServers,
         approvalMode,

@@ -30,6 +30,7 @@ jest.mock("../src/agent/acpRuntime", () => ({
 import fs from "node:fs";
 import { runIrisAcpAgent, main } from "../src/agent/acp";
 import { createCodingAgent } from "../src/agent/index";
+import { startAcpServer } from "@4onstudios/iris-agent";
 
 describe("ACP Agent MCP Server Resolution", () => {
   const originalEnv = process.env;
@@ -73,6 +74,46 @@ describe("ACP Agent MCP Server Resolution", () => {
     });
 
     expect(process.env.IRIS_AGENT_INPUT_TOKEN_LIMIT).toBe("120000");
+  });
+
+  it("applies --context-window to both ACP sessions and model-aware runtime factories", async () => {
+    process.argv = [
+      "node", "acp.js", "--context-window", "1.05M",
+      "--model", "gpt-4o", "--workspace", "/tmp/context-workspace",
+      "--mcp-servers", '[{"name":"rea","command":"rea","args":["mcp"]}]',
+    ];
+
+    await main();
+
+    expect(startAcpServer).toHaveBeenCalledWith(
+      expect.any(Function),
+      "/tmp/context-workspace",
+      "gpt-4o",
+      { contextWindowTokens: 1_000_000, useMastraObservationalMemory: true },
+    );
+    const factory = (startAcpServer as jest.Mock).mock.calls.at(-1)?.[0];
+    await factory("gemini-3.5-flash", "/tmp/context-workspace");
+    expect(createCodingAgent).toHaveBeenCalledWith(
+      "gemini-3.5-flash",
+      "/tmp/context-workspace",
+      {
+        contextWindow: 1_000_000,
+        useMastraObservationalMemory: true,
+        observationalMemorySettings: { model: "gemini-3.5-flash", scope: "thread" },
+        mcpServers: [expect.objectContaining({ name: "rea", command: "rea", args: ["mcp"] })],
+      },
+    );
+    await factory();
+    expect(createCodingAgent).toHaveBeenLastCalledWith(
+      "gpt-4o", "/tmp/context-workspace", expect.objectContaining({ contextWindow: 1_000_000 }),
+    );
+  });
+
+  it.each(["--context-window=0", "--context-window"])("rejects invalid flag %s before starting ACP", async (flag) => {
+    process.argv = ["node", "acp.js", flag];
+    await expect(main()).rejects.toThrow("Invalid context window");
+    expect(startAcpServer).not.toHaveBeenCalled();
+    expect(createCodingAgent).not.toHaveBeenCalled();
   });
 
   it("loads MCP servers from IRIS_MCP_SERVERS env var when options.mcpServers is omitted", async () => {
