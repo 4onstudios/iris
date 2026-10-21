@@ -38,6 +38,7 @@ import { runConversationLoop } from "../src/containers/chat/conversationRunner";
 import { knowledgeGraph } from "../src/library/knowledgeGraph";
 import { eventBus, Events } from "../src/library/eventBus";
 import { CompletionTracker } from "../src/agent/utils/contextStore";
+import { getModelContextWindow } from "../src/components/ModelSelector";
 
 describe("runConversationLoop", () => {
   const abortSignal = new AbortController().signal;
@@ -112,6 +113,7 @@ describe("runConversationLoop", () => {
   beforeEach(() => {
     jest.restoreAllMocks();
     global.fetch = jest.fn();
+    (getModelContextWindow as jest.Mock).mockReturnValue("10K");
     mockKnowledgeGraphNodes.clear();
     (knowledgeGraph as any).nodes = mockKnowledgeGraphNodes;
   });
@@ -288,6 +290,38 @@ describe("runConversationLoop", () => {
     const requestBody = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
     expect(requestBody.agentId).toBe("codex");
     expect(requestBody).not.toHaveProperty("modelId");
+    expect(requestBody).not.toHaveProperty("contextWindow");
+  });
+
+  it("forwards the selected context window in the editor conversation request", async () => {
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: jest.fn(() => "application/json") },
+      json: jest.fn().mockResolvedValue({ success: true, response: "Done." }),
+    });
+
+    const { params } = createParams();
+    await runConversationLoop(params as any);
+
+    const requestBody = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
+    expect(requestBody.contextWindow).toBe(10_000);
+  });
+
+  it("omits unknown context windows in the editor conversation request", async () => {
+    (getModelContextWindow as jest.Mock).mockReturnValue("Unknown");
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: jest.fn(() => "application/json") },
+      json: jest.fn().mockResolvedValue({ success: true, response: "Done." }),
+    });
+
+    const { params } = createParams();
+    await runConversationLoop(params as any);
+
+    const requestBody = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
+    expect(requestBody).not.toHaveProperty("contextWindow");
   });
 
   it("trims older history before sending a context-window-sized request", async () => {

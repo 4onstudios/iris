@@ -1,6 +1,6 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import type { ContextStore, CompletionTracker } from "../../agent/utils/contextStore";
-import { agentManagesModel } from "../../agent/acpAgentConfig";
+import { agentManagesModel, parseAcpContextWindow } from "../../agent/acpAgentConfig";
 import { eventBus, Events } from "../../library/eventBus";
 import {
   agentHeaders,
@@ -571,6 +571,10 @@ export async function runConversationLoop<T extends AnyRecord>({
       // An empty id makes getModelContextWindow return nothing, which leaves the
       // payload uncompacted and lets the agent manage its own budget.
       const contextModelId = agentManagesModel(agentId || "iris") ? "" : modelId;
+      const contextWindowLabel = contextModelId ? getModelContextWindow(modelId) : "Unknown";
+      const contextWindow = contextWindowLabel === "Unknown"
+        ? undefined
+        : parseAcpContextWindow(contextWindowLabel);
 
       const {
         filesInContext: compressedFilesInContext,
@@ -715,6 +719,7 @@ export async function runConversationLoop<T extends AnyRecord>({
         runId: activeRunId || undefined,
         conversationHistory: compressedConversationHistory,
         modelId: agentManagesModel(agentId || "iris") ? undefined : modelId,
+        contextWindow,
         filesInContext: compactedContext.filesInContext,
         workspaceRoot,
         workspaceStructure,

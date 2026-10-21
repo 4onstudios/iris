@@ -57,7 +57,7 @@ export const parseAcpContextWindow = (value: unknown): number | undefined => {
     ? /^(\d+(?:\.\d+)?)\s*([kKmM]?)$/.exec(String(value).trim().replaceAll(",", ""))
     : null;
   const tokens = match
-    ? Number(match[1]) * (match[2].toLowerCase() === "m" ? 1_000_000 : match[2].toLowerCase() === "k" ? 1_000 : 1)
+    ? Number(`${match[1]}e${match[2].toLowerCase() === "m" ? 6 : match[2].toLowerCase() === "k" ? 3 : 0}`)
     : NaN;
   if (!Number.isSafeInteger(tokens) || tokens < 8_000) {
     throw new Error("Invalid context window. Use at least 8K tokens, such as 100000, 100K, or 1M.");
