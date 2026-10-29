@@ -107,18 +107,26 @@ local agent service; they are not available in the browser app.
 
 ### Connect from the Terminal
 
-Start an AHP host separately, then run Iris from the repository with its service
-environment configured:
+Start an AHP host separately, then launch the Iris desktop development app from
+the repository with its service environment configured:
 
 ```sh
-IRIS_AHP_URL=ws://127.0.0.1:8765/ahp IRIS_AHP_PROVIDER=iris npm start
+IRIS_AHP_URL=ws://127.0.0.1:8765/ahp IRIS_AHP_PROVIDER=iris npm run tauri:dev
 ```
 
 `IRIS_AHP_URL` selects the host. `IRIS_AHP_PROVIDER` is an optional provider
 override; otherwise Iris sends the selected agent ID (`iris` or `codex`). The host
 must already expose that provider, for example through an ACP-to-AHP gateway
-running `iris-agent --acp`. The command starts the Iris service, not the AHP host.
-For a desktop launch, supply these variables to the agent service process.
+running `iris-agent --acp`. The command starts Iris and its authenticated desktop
+service, not the AHP host. For other desktop launches, supply these variables to
+the agent service process.
+
+<CalloutBox tone="warning">
+AHP chat requires the authenticated desktop service, a loopback connection, and
+the desktop app's per-launch token. Standalone, non-bundled `npm start` rejects
+AHP turns with HTTP 403, even when a host is configured through the environment
+or saved Settings. Local ACP and the explicit legacy API flow are unchanged.
+</CalloutBox>
 
 <CalloutBox tone="info">
 An explicit `IRIS_AHP_URL` overrides the saved Settings connection. Settings shows

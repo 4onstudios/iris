@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
 import express from "express";
-import { createAhpConnectionRouter, createAhpConnectionStore } from "../src/agent/ahpConnection";
+import { createAhpChatAuth, createAhpConnectionRouter, createAhpConnectionStore } from "../src/agent/ahpConnection";
 import { testAhpConnection } from "../src/agent/ahpClient";
 
 jest.mock("../src/agent/ahpClient", () => ({
@@ -128,5 +128,76 @@ describe("saved AHP connection", () => {
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
+  });
+
+  it("requires authentication for configured AHP turns but preserves local ACP and legacy requests", async () => {
+    const app = express();
+    app.use(express.json());
+    let activeConfig: typeof config | null = config;
+    const status = jest.fn(async () => ({ source: activeConfig ? "settings" as const : "default" as const, config: activeConfig }));
+    const dispatch = jest.fn();
+    const authenticate = jest.fn((req: express.Request, res: express.Response, next: express.NextFunction) => {
+      if (req.headers["x-desktop-token"] !== "test-token") {
+        res.sendStatus(403);
+        return;
+      }
+      next();
+    });
+    app.post("/chat", createAhpChatAuth({ status }, authenticate), (_req, res) => {
+      dispatch(res.locals.ahpConfig);
+      res.json({ success: true, config: res.locals.ahpConfig || null });
+    });
+    const server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing test server address");
+    const url = `http://127.0.0.1:${address.port}/chat`;
+    const post = (body: Record<string, unknown>, token?: string) => fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://untrusted.example", ...(token ? { "X-Desktop-Token": token } : {}) },
+      body: JSON.stringify(body),
+    });
+    try {
+      for (const token of [undefined, "wrong-token"]) {
+        const response = await post({ message: "Run a tool", approvalMode: "Default Approvals" }, token);
+        expect(response.status).toBe(403);
+        expect(response.headers.get("content-type")).not.toContain("text/event-stream");
+      }
+      expect(dispatch).not.toHaveBeenCalled();
+      const authorized = await post({ message: "Hello" }, "test-token");
+      expect(authorized.status).toBe(200);
+      await expect(authorized.json()).resolves.toEqual({ success: true, config });
+      activeConfig = null;
+      authenticate.mockClear();
+      const local = await post({ message: "Local ACP" });
+      expect(local.status).toBe(200);
+      expect(authenticate).not.toHaveBeenCalled();
+      activeConfig = config;
+      status.mockClear();
+      for (const body of [{ useLegacyApi: true }, { useAcp: false }]) {
+        expect((await post(body)).status).toBe(200);
+      }
+      expect(status).not.toHaveBeenCalled();
+      expect(authenticate).not.toHaveBeenCalled();
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  it("authenticates and dispatches the same connection snapshot", async () => {
+    const replacement = { url: "wss://replacement.example/ahp", provider: "iris" };
+    let activeConfig = config;
+    const status = jest.fn(async () => ({ source: "settings" as const, config: activeConfig }));
+    const request = { body: { message: "Hello" } } as express.Request;
+    const response = { locals: {} } as express.Response;
+    const next = jest.fn();
+    const middleware = createAhpChatAuth({ status }, (_req, _res, authorized) => {
+      activeConfig = replacement;
+      authorized();
+    });
+    await middleware(request, response, next);
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(status).toHaveBeenCalledTimes(1);
+    expect(response.locals.ahpConfig).toEqual(config);
   });
 });

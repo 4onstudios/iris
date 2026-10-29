@@ -16,7 +16,7 @@ import agentRouter, {
 import { hydrateDesktopApiKeys, sanitizeApiKeys } from "./src/agent/acpRuntime";
 import { AcpClient, buildEnrichedPrompt, isBypassApprovalMode } from "./src/agent/acpClient";
 import { getAhpConfig, promptAhp } from "./src/agent/ahpClient";
-import { createAhpConnectionRouter, createAhpConnectionStore } from "./src/agent/ahpConnection";
+import { createAhpChatAuth, createAhpConnectionRouter, createAhpConnectionStore } from "./src/agent/ahpConnection";
 import { installAgentShutdownHandlers } from "./src/agent/acpShutdown";
 import { DEFAULT_ACP_AGENT_ID, agentManagesModel, parseAcpContextWindow } from "./src/agent/acpAgentConfig";
 import { sanitizeMcpServers } from "./src/library/mcpSettings";
@@ -865,6 +865,7 @@ app.get("/api/agent/acp-agents", requireDesktopAuthIfBundled, (_req: Request, re
 app.post(
   "/api/agent/chat",
   requireDesktopAuthIfBundled,
+  createAhpChatAuth(ahpConnectionStore, requireDesktopAuth),
   async (req: Request, res: Response, next: NextFunction) => {
     const isLegacyRequested =
       req.body?.useLegacyApi === true ||
@@ -901,7 +902,7 @@ app.post(
     let contextWindow: number | undefined;
     let ahpConfig: ReturnType<typeof getAhpConfig>;
     try {
-      ahpConfig = (await ahpConnectionStore.status()).config || undefined;
+      ahpConfig = res.locals.ahpConfig;
       contextWindow = ahpConfig || agentManagesModel(agentId)
         ? undefined
         : parseAcpContextWindow(req.body?.contextWindow);

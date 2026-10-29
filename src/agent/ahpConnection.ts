@@ -105,3 +105,24 @@ export const createAhpConnectionRouter = (
   });
   return router;
 };
+
+export const createAhpChatAuth = (
+  store: Pick<ReturnType<typeof createAhpConnectionStore>, "status">,
+  authenticate: RequestHandler,
+): RequestHandler => async (req, res, next) => {
+  if (req.body?.useLegacyApi === true || req.body?.useAcp === false) {
+    next();
+    return;
+  }
+  try {
+    const { config } = await store.status();
+    res.locals.ahpConfig = config || undefined;
+    if (config) {
+      authenticate(req, res, next);
+      return;
+    }
+    next();
+  } catch (error) {
+    res.status(400).json({ success: false, error: error instanceof Error ? error.message : "Unable to read the AHP connection." });
+  }
+};

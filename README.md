@@ -55,15 +55,19 @@ ACP. Failed connection attempts leave the previous selection unchanged.
 The connection is stored server-side in `~/.iris/ahp-connection.json` with
 owner-only permissions; URLs containing tokens are masked in Settings.
 
-Alternatively, set the agent service environment before startup:
+Alternatively, set the environment when launching the desktop development app:
 
 ```sh
-IRIS_AHP_URL=ws://127.0.0.1:8765/ahp IRIS_AHP_PROVIDER=iris npm start
+IRIS_AHP_URL=ws://127.0.0.1:8765/ahp IRIS_AHP_PROVIDER=iris npm run tauri:dev
 ```
 
-This command starts Iris connected to an existing AHP host; it does not start
-the host itself. The web Settings reference also covers both connection methods
-at `/docs/settings-reference#ahp-connections`.
+This command launches Iris and its authenticated desktop agent service connected
+to an existing AHP host; it does not start the host itself. AHP chat requires the
+desktop service's loopback connection and per-launch token. Standalone,
+non-bundled `npm start` rejects AHP turns with HTTP 403, including connections
+selected through environment variables or saved Settings. Local ACP is unchanged.
+The web Settings reference also covers both connection methods at
+`/docs/settings-reference#ahp-connections`.
 
 `IRIS_AHP_PROVIDER` is optional and overrides the provider ID sent to the host;
 otherwise Iris sends the selected agent ID (`iris` or `codex`). The host must
