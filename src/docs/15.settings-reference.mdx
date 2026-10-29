@@ -2,7 +2,7 @@ import { DashboardTabs, CalloutBox, StepList } from "../components/DocsComponent
 
 export const meta = {
   title: "Settings reference",
-  description: "Every setting in AIRIS — IDE config, agent behaviour, skills, API keys, and MCP servers.",
+  description: "Every setting in AIRIS — IDE config, agent behaviour, skills, API keys, MCP servers, and AHP connections.",
 };
 
 Open Settings with `⌘,` on macOS or `Ctrl+,` on Windows and Linux. Settings are saved automatically and persist across sessions on the device where you configure them.
@@ -84,6 +84,64 @@ Limits: max 10 servers, command length 300 characters, 40 args per server, 60 en
 <CalloutBox tone="info">
 MCP servers are only available in the desktop app. The browser version does not support local process execution.
 </CalloutBox>
+
+## AHP Connections
+
+Agent Host Protocol (AHP) connects Iris to an existing local or remote agent-session
+host. Iris acts as an AHP client, not an AHP server. The current local ACP/SSE chat
+flow remains the default until you select an AHP connection.
+
+### Connect from Settings (desktop only)
+
+<StepList steps={[
+  { label: "Open Settings > AHP", detail: "The Chat Connection status shows Local ACP (default), AHP selected, or an environment-managed connection." },
+  { label: "Enter the connection", detail: "Set Host URL, for example ws://127.0.0.1:8765/ahp. Provider is optional; leave it blank to use the selected agent ID, or enter the provider ID exposed by your host." },
+  { label: "Select Connect AHP", detail: "Iris tests the protocol handshake with a ten-second timeout. Only a successful test saves the connection and routes subsequent chat requests through it. A failed attempt leaves the previous selection unchanged." },
+  { label: "Disconnect to return to local ACP", detail: "Select Disconnect to remove the saved host and restore the default flow. No service restart is needed for Settings changes." },
+]} />
+
+Saved connections persist across restarts in `~/.iris/ahp-connection.json` with
+owner-only permissions. Host URLs are masked in Settings because they may contain
+access tokens. The connection controls require the desktop app's authenticated
+local agent service; they are not available in the browser app.
+
+### Connect from the Terminal
+
+Start an AHP host separately, then run Iris from the repository with its service
+environment configured:
+
+```sh
+IRIS_AHP_URL=ws://127.0.0.1:8765/ahp IRIS_AHP_PROVIDER=iris npm start
+```
+
+`IRIS_AHP_URL` selects the host. `IRIS_AHP_PROVIDER` is an optional provider
+override; otherwise Iris sends the selected agent ID (`iris` or `codex`). The host
+must already expose that provider, for example through an ACP-to-AHP gateway
+running `iris-agent --acp`. The command starts the Iris service, not the AHP host.
+For a desktop launch, supply these variables to the agent service process.
+
+<CalloutBox tone="info">
+An explicit `IRIS_AHP_URL` overrides the saved Settings connection. Settings shows
+Managed by environment and makes the form read-only. To restore local ACP,
+restart the service without that environment override, then disconnect any saved
+host in Settings. Removing the override alone may reactivate a saved connection.
+</CalloutBox>
+
+### Security and Current Limits
+
+Use `wss://` for remote hosts. Plaintext `ws://` is allowed only for loopback hosts.
+Configure authentication as supported by your host and keep token-bearing URLs
+private. Connect only to trusted hosts: chat prompts include the workspace context
+you select. Local API keys, MCP configuration, context-window overrides, and
+approval-bypass settings are not forwarded; configure the agent runtime on its
+host instead. Workspace paths and model IDs must be valid on that host.
+
+The initial adapter streams text, reasoning, and host-run tool activity. It does
+not yet provide AHP session browsing, automatic reconnect/replay, background turns,
+file or terminal channels, client-executed tools, or interactive approvals/input.
+Requests needing interactive approval or input fail explicitly rather than being
+auto-approved. Stopping or disconnecting the chat UI cancels its turn, and turns
+time out after ten minutes. Host failures do not silently retry through ACP.
 
 <CalloutBox tone="tip">
 If a provider setting changes, save it before retrying the model. A model error usually means the key, endpoint, or model slug does not match the selected provider.

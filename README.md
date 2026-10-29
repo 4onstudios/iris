@@ -44,6 +44,55 @@ being silently treated as completed. Provider-managed ACP commands retain their
 provider's execution policy; stream heartbeats keep quiet ACP turns connected
 without reporting artificial command completion.
 
+### Optional AHP connection
+
+Iris includes the official `@microsoft/agent-host-protocol` client SDK.
+The existing local ACP/SSE chat flow remains the default. In desktop builds,
+open **Settings > AHP**, enter the host URL and optional provider ID, and select
+**Connect AHP**. Iris verifies the protocol handshake before saving the connection
+and routing subsequent chat requests through it. **Disconnect** restores local
+ACP. Failed connection attempts leave the previous selection unchanged.
+The connection is stored server-side in `~/.iris/ahp-connection.json` with
+owner-only permissions; URLs containing tokens are masked in Settings.
+
+Alternatively, set the agent service environment before startup:
+
+```sh
+IRIS_AHP_URL=ws://127.0.0.1:8765/ahp IRIS_AHP_PROVIDER=iris npm start
+```
+
+This command starts Iris connected to an existing AHP host; it does not start
+the host itself. The web Settings reference also covers both connection methods
+at `/docs/settings-reference#ahp-connections`.
+
+`IRIS_AHP_PROVIDER` is optional and overrides the provider ID sent to the host;
+otherwise Iris sends the selected agent ID (`iris` or `codex`). The host must
+already expose that provider, for example through an ACP-to-AHP gateway running
+`iris-agent --acp`. This integration is an AHP client, not an AHP server.
+For desktop use, supply these variables to the agent service process. An explicit
+`IRIS_AHP_URL` takes precedence over the saved connection and makes the Settings
+form read-only until that environment override is removed and the service restarted.
+Remote hosts require `wss://`; plaintext `ws://` is restricted to loopback.
+Configure host authentication on the connection as supported by your host,
+and treat URLs containing access tokens as secrets.
+
+The adapter preserves the existing SSE UI, streams text/reasoning and host-run
+tool activity, and reuses host sessions by endpoint, provider, workspace, chat,
+and model. The selected model ID is sent with each message and must be supported
+by the host. Workspace paths must be valid on the host. API keys, local MCP
+configuration, context-window overrides, and approval-bypass settings are not
+forwarded; configure the remote runtime on its host. The enriched prompt still
+contains the workspace context selected for chat, so connect only to trusted hosts.
+
+This initial integration does not include AHP session browsing, automatic
+reconnect/replay, background turns, file/terminal channels, client-executed tools,
+or interactive approval/input controls. Requests needing approval or interactive
+input fail explicitly instead of being auto-approved. Stopping or disconnecting
+the UI cancels its turn; requests time out after ten minutes. Host failures do not
+silently retry through ACP. To restore the default flow, remove any environment
+override and disconnect the saved host in Settings. The explicitly selected
+legacy API flow is unchanged.
+
 ### Agent token budgets
 
 Iris delegates input and output token budgeting to `iris-agent`. For OpenRouter

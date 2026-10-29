@@ -58,6 +58,7 @@ import {
   TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS_STORAGE_KEY,
 } from "../terminal/linkSettings";
 import { getAvailableModels } from "./ModelSelector";
+import AhpConnectionSettings from "./AhpConnectionSettings";
 import "../styles/Settings.css";
 
 type SettingsProps = {
@@ -1733,6 +1734,11 @@ const Settings = ({
             label: "MCP",
             icon: <AiAgent width={ICON_SIZE.control} height={ICON_SIZE.control} />,
           },
+          {
+            id: "ahp",
+            label: "AHP",
+            icon: <AiAgent width={ICON_SIZE.control} height={ICON_SIZE.control} />,
+          },
         ]
       : []),
   ];
@@ -2260,6 +2266,8 @@ const Settings = ({
 
   const renderTabContent = () => {
     switch (activeTab) {
+      case "ahp":
+        return <AhpConnectionSettings />;
       case "skills":
         return (
           <div className="settings-list">

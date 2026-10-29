@@ -15,6 +15,8 @@ import agentRouter, {
 } from "@4onstudios/iris-agent/api/agent";
 import { hydrateDesktopApiKeys, sanitizeApiKeys } from "./src/agent/acpRuntime";
 import { AcpClient, buildEnrichedPrompt, isBypassApprovalMode } from "./src/agent/acpClient";
+import { getAhpConfig, promptAhp } from "./src/agent/ahpClient";
+import { createAhpConnectionRouter, createAhpConnectionStore } from "./src/agent/ahpConnection";
 import { installAgentShutdownHandlers } from "./src/agent/acpShutdown";
 import { DEFAULT_ACP_AGENT_ID, agentManagesModel, parseAcpContextWindow } from "./src/agent/acpAgentConfig";
 import { sanitizeMcpServers } from "./src/library/mcpSettings";
@@ -852,6 +854,9 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 app.use(express.json({ limit: REQUEST_BODY_LIMIT }));
 app.use(express.urlencoded({ extended: true, limit: REQUEST_BODY_LIMIT }));
 
+const ahpConnectionStore = createAhpConnectionStore();
+app.use("/api/agent/ahp-connection", createAhpConnectionRouter(ahpConnectionStore, requireDesktopAuth));
+
 // API routes
 app.get("/api/agent/acp-agents", requireDesktopAuthIfBundled, (_req: Request, res: Response) => {
   res.json({ agents: AcpClient.listAgents(), defaultAgentId: DEFAULT_ACP_AGENT_ID });
@@ -894,8 +899,10 @@ app.post(
 
     let workspaceRoot: string;
     let contextWindow: number | undefined;
+    let ahpConfig: ReturnType<typeof getAhpConfig>;
     try {
-      contextWindow = agentManagesModel(agentId)
+      ahpConfig = (await ahpConnectionStore.status()).config || undefined;
+      contextWindow = ahpConfig || agentManagesModel(agentId)
         ? undefined
         : parseAcpContextWindow(req.body?.contextWindow);
       workspaceRoot = await resolveWorkspaceRootForAirisConfig(requestedWorkspaceRoot);
@@ -988,7 +995,7 @@ app.post(
     });
 
     try {
-      if (mcpServers) {
+      if (mcpServers && !ahpConfig) {
         mcpServers = await Promise.all(
           mcpServers.map(async (server) => ({
             ...server,
@@ -996,7 +1003,10 @@ app.post(
           })),
         );
       }
-      const result = await AcpClient.prompt({
+      const prompt = ahpConfig
+        ? (options: Parameters<typeof AcpClient.prompt>[0]) => promptAhp(ahpConfig, options)
+        : AcpClient.prompt.bind(AcpClient);
+      const result = await prompt({
         agentId,
         workspace: workspaceRoot,
         modelId,
@@ -1025,7 +1035,7 @@ app.post(
         toolCalls: result.toolCalls,
         toolResults: result.toolResults,
         executedToolResults: result.toolResults,
-        acp: {
+        [ahpConfig ? "ahp" : "acp"]: {
           agentId,
           sessionId: result.sessionId,
           stopReason: result.stopReason,
@@ -1036,7 +1046,7 @@ app.post(
       const message = error instanceof Error ? error.message : String(error);
       writeEvent("done", {
         success: false,
-        error: message || "ACP chat failed",
+        error: message || (ahpConfig ? "AHP chat failed" : "ACP chat failed"),
       });
     } finally {
       turnFinished = true;

@@ -228,6 +228,10 @@ const PAGE_HEADINGS: Record<string, TocEntry[]> = {
     h2("Skills"),
     h2("API Keys (desktop only)"),
     h2("MCP Servers (desktop only)"),
+    h2("AHP Connections"),
+    h3("Connect from Settings (desktop only)"),
+    h3("Connect from the Terminal"),
+    h3("Security and Current Limits"),
   ],
   "extensions": [
     h2("Extensions panel"),
