@@ -9,6 +9,12 @@ export const createAhpConnectionStore = (
   filePath = path.join(os.homedir(), ".iris", "ahp-connection.json"),
   env: NodeJS.ProcessEnv = process.env,
 ) => {
+  let pendingMutation = Promise.resolve();
+  const serializeMutation = <T>(mutation: () => Promise<T>): Promise<T> => {
+    const result = pendingMutation.then(mutation);
+    pendingMutation = result.then(() => undefined, () => undefined);
+    return result;
+  };
   const status = async () => {
     const configured = getAhpConfig(env);
     if (configured) return { source: "environment" as const, config: configured };
@@ -32,32 +38,36 @@ export const createAhpConnectionStore = (
   };
   return {
     status,
-    async connect(input: unknown) {
-      assertEditable();
-      if (!input || typeof input !== "object") throw new Error("Enter an AHP host URL.");
-      const { url, provider } = input as Partial<AhpConfig>;
-      if (typeof url !== "string" || !url.trim()) throw new Error("Enter an AHP host URL.");
-      if (provider !== undefined && typeof provider !== "string") throw new Error("Provider must be a string.");
-      const config = getAhpConfig({ IRIS_AHP_URL: url, IRIS_AHP_PROVIDER: provider })!;
-      try {
-        await testAhpConnection(config);
-      } catch {
-        throw new Error("Could not complete the AHP handshake. Check the host, credentials, and protocol version.");
-      }
-      const temporaryPath = `${filePath}.${crypto.randomUUID()}.tmp`;
-      try {
-        await fs.mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
-        await fs.writeFile(temporaryPath, JSON.stringify(config), { mode: 0o600, flag: "wx" });
-        await fs.rename(temporaryPath, filePath);
-      } finally {
-        await fs.rm(temporaryPath, { force: true });
-      }
-      return status();
+    connect(input: unknown) {
+      return serializeMutation(async () => {
+        assertEditable();
+        if (!input || typeof input !== "object") throw new Error("Enter an AHP host URL.");
+        const { url, provider } = input as Partial<AhpConfig>;
+        if (typeof url !== "string" || !url.trim()) throw new Error("Enter an AHP host URL.");
+        if (provider !== undefined && typeof provider !== "string") throw new Error("Provider must be a string.");
+        const config = getAhpConfig({ IRIS_AHP_URL: url, IRIS_AHP_PROVIDER: provider })!;
+        try {
+          await testAhpConnection(config);
+        } catch {
+          throw new Error("Could not complete the AHP handshake. Check the host, credentials, and protocol version.");
+        }
+        const temporaryPath = `${filePath}.${crypto.randomUUID()}.tmp`;
+        try {
+          await fs.mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
+          await fs.writeFile(temporaryPath, JSON.stringify(config), { mode: 0o600, flag: "wx" });
+          await fs.rename(temporaryPath, filePath);
+        } finally {
+          await fs.rm(temporaryPath, { force: true });
+        }
+        return status();
+      });
     },
-    async disconnect() {
-      assertEditable();
-      await fs.rm(filePath, { force: true });
-      return status();
+    disconnect() {
+      return serializeMutation(async () => {
+        assertEditable();
+        await fs.rm(filePath, { force: true });
+        return status();
+      });
     },
   };
 };

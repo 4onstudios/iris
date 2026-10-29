@@ -173,14 +173,29 @@ export const promptAhp = async (
         case "chat/toolCallReady": {
           if (!action.confirmed) throw new Error("This AHP tool requires approval. Use the default ACP flow or another AHP client; Iris AHP approval controls are not yet supported.");
           if (action.contributor?.kind === "client") throw new Error("Client-executed AHP tools are not supported.");
-          const payload = { toolCallId: action.toolCallId, toolName: toolNames.get(action.toolCallId) || "tool", args: action.toolInput };
+          let args: unknown = action.toolInput ?? {};
+          if (typeof action.toolInput === "string") {
+            try {
+              args = JSON.parse(action.toolInput);
+            } catch {
+              args = { input: action.toolInput };
+            }
+            if (!args || typeof args !== "object" || Array.isArray(args)) args = { input: action.toolInput };
+          }
+          const payload = { toolCallId: action.toolCallId, name: toolNames.get(action.toolCallId) || "tool", args };
           toolCalls.push(payload);
           options.onEvent({ type: "tool_call", payload });
           break;
         }
         case "chat/toolCallComplete": {
           if (action.requiresResultConfirmation) throw new Error("AHP tool result confirmation is not yet supported in Iris.");
-          const payload = { toolCallId: action.toolCallId, toolName: toolNames.get(action.toolCallId) || "tool", result: action.result };
+          const toolCall = toolCalls.find((call) => call.toolCallId === action.toolCallId);
+          const payload = {
+            toolCallId: action.toolCallId,
+            name: toolCall?.name || toolNames.get(action.toolCallId) || "tool",
+            args: toolCall?.args || {},
+            result: action.result,
+          };
           toolResults.push(payload);
           options.onEvent({ type: "tool_result", payload });
           break;
@@ -193,7 +208,7 @@ export const promptAhp = async (
           throw new Error("Turn cancelled");
         case "chat/turnComplete":
           dispatched = false;
-          return { response, thoughtText, toolCalls, toolResults, sessionId, stopReason: "end_turn" };
+          return { response, thoughtText, thoughtSteps: thoughtText.trim() ? [thoughtText] : [], toolCalls, toolResults, sessionId, stopReason: "end_turn" };
       }
     }
     throw new Error("The AHP connection closed before the turn completed.");

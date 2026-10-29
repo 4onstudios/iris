@@ -3,6 +3,7 @@ import { AhpErrorCodes, MessageKind } from "@microsoft/agent-host-protocol";
 import { AhpClient, RpcError } from "@microsoft/agent-host-protocol/client";
 import { WebSocketTransport } from "@microsoft/agent-host-protocol/ws";
 import { getAhpConfig, promptAhp, testAhpConnection } from "../src/agent/ahpClient";
+import { applyStreamEventToState, createInitialStreamReducerState } from "../src/containers/chat/streamReducer";
 
 jest.mock("@microsoft/agent-host-protocol/client", () => {
   const actual = jest.requireActual("@microsoft/agent-host-protocol/client");
@@ -100,7 +101,7 @@ describe("optional AHP chat", () => {
   it("streams a remote turn using the current Iris event format", async () => {
     const input = options();
     const result = await promptAhp(config, input);
-    expect(result).toMatchObject({ response: "Hi there", thoughtText: "Thinking", stopReason: "end_turn" });
+    expect(result).toMatchObject({ response: "Hi there", thoughtText: "Thinking", thoughtSteps: ["Thinking"], stopReason: "end_turn" });
     expect(input.onEvent).toHaveBeenCalledWith({ type: "text_delta", text: "Hi" });
     expect(input.onEvent).toHaveBeenCalledWith({ type: "thought_delta", text: "Thinking" });
     expect(client.request).toHaveBeenCalledWith("createSession", expect.objectContaining({
@@ -111,6 +112,52 @@ describe("optional AHP chat", () => {
       message: { text: "Hello", origin: { kind: MessageKind.User }, model: { id: "test-model" } },
     }));
     expect(client.shutdown).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves host-run tool names and inputs in streaming and completed results", async () => {
+    actions = [
+      { type: "chat/responsePart", part: { kind: "reasoning", id: "thought", content: "Check the workspace. " } },
+      { type: "chat/reasoning", partId: "thought", content: "Run pwd." },
+      { type: "chat/toolCallStart", toolCallId: "tool-1", toolName: "runTerminalCommand" },
+      { type: "chat/toolCallReady", toolCallId: "tool-1", toolInput: '{"command":"pwd"}', confirmed: "not-needed" },
+      { type: "chat/toolCallStart", toolCallId: "tool-2", toolName: "runTerminalCommand" },
+      { type: "chat/toolCallReady", toolCallId: "tool-2", toolInput: '{"command":"ls"}', confirmed: "not-needed" },
+      { type: "chat/toolCallComplete", toolCallId: "tool-2", result: { success: true, pastTenseMessage: "Listed files" } },
+      { type: "chat/toolCallComplete", toolCallId: "tool-1", result: { success: true, pastTenseMessage: "Read working directory" } },
+      { type: "chat/turnComplete", duration: 1 },
+    ];
+    const input = options();
+    const result = await promptAhp(config, input);
+    const events = input.onEvent.mock.calls.map(([event]) => event);
+    expect(events.filter((event) => event.type === "tool_call").map((event) => event.payload)).toEqual([
+      { toolCallId: "tool-1", name: "runTerminalCommand", args: { command: "pwd" } },
+      { toolCallId: "tool-2", name: "runTerminalCommand", args: { command: "ls" } },
+    ]);
+    expect(result.toolResults).toEqual([
+      { toolCallId: "tool-2", name: "runTerminalCommand", args: { command: "ls" }, result: { success: true, pastTenseMessage: "Listed files" } },
+      { toolCallId: "tool-1", name: "runTerminalCommand", args: { command: "pwd" }, result: { success: true, pastTenseMessage: "Read working directory" } },
+    ]);
+    expect(events.filter((event) => event.type === "tool_result").map((event) => event.payload)).toEqual(result.toolResults);
+    const state = events.reduce(applyStreamEventToState, createInitialStreamReducerState());
+    expect(state.streamedToolResults).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "runTerminalCommand", args: { command: "pwd" }, result: expect.objectContaining({ toolCallId: "tool-1", success: true }) }),
+      expect.objectContaining({ name: "runTerminalCommand", args: { command: "ls" }, result: expect.objectContaining({ toolCallId: "tool-2", success: true }) }),
+    ]));
+    expect(result.thoughtSteps).toEqual(["Check the workspace. Run pwd."]);
+    expect(JSON.parse(JSON.stringify({ thoughtSteps: result.thoughtSteps })).thoughtSteps).toEqual(["Check the workspace. Run pwd."]);
+  });
+
+  it.each(["pwd", "null", "42", "[]"])("keeps non-object tool inputs available: %s", async (toolInput) => {
+    actions = [
+      { type: "chat/toolCallStart", toolCallId: "tool-1", toolName: "runTerminalCommand" },
+      { type: "chat/toolCallReady", toolCallId: "tool-1", toolInput, confirmed: "not-needed" },
+      { type: "chat/toolCallComplete", toolCallId: "tool-1", result: { success: true } },
+      { type: "chat/turnComplete", duration: 1 },
+    ];
+    const result = await promptAhp(config, options());
+    expect(result.toolCalls![0].args).toEqual({ input: toolInput });
+    expect(result.toolResults[0].args).toEqual({ input: toolInput });
+    expect(result.thoughtSteps).toEqual([]);
   });
 
   it("reuses the same host session for subsequent prompts", async () => {

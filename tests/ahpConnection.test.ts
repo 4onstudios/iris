@@ -55,6 +55,34 @@ describe("saved AHP connection", () => {
     await expect(store.status()).resolves.toEqual({ source: "default", config: null });
   });
 
+  it("does not report a disconnect before an earlier connect can finish saving", async () => {
+    let finishHandshake!: () => void;
+    (testAhpConnection as jest.Mock).mockReturnValueOnce(new Promise<void>((resolve) => { finishHandshake = resolve; }));
+    const connecting = store.connect(config);
+    const disconnected = jest.fn();
+    const disconnecting = store.disconnect().then((status) => {
+      disconnected();
+      return status;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(testAhpConnection).toHaveBeenCalled();
+    expect(disconnected).not.toHaveBeenCalled();
+    finishHandshake();
+    await expect(connecting).resolves.toEqual({ source: "settings", config });
+    await expect(disconnecting).resolves.toEqual({ source: "default", config: null });
+    await expect(store.status()).resolves.toEqual({ source: "default", config: null });
+  });
+
+  it("continues queued mutations after a connection failure", async () => {
+    (testAhpConnection as jest.Mock).mockRejectedValueOnce(new Error("Unavailable"));
+    const connecting = expect(store.connect(config)).rejects.toThrow("Could not complete the AHP handshake");
+    const disconnecting = store.disconnect();
+    await connecting;
+    await expect(disconnecting).resolves.toEqual({ source: "default", config: null });
+    await expect(store.connect(config)).resolves.toEqual({ source: "settings", config });
+  });
+
   it("keeps environment configuration authoritative", async () => {
     const managed = createAhpConnectionStore(filePath, { IRIS_AHP_URL: config.url });
     await expect(managed.status()).resolves.toMatchObject({ source: "environment", config: { url: config.url } });
