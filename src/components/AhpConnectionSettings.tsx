@@ -80,6 +80,7 @@ const AhpConnectionSettings = () => {
   };
 
   const managed = connection?.source === "environment";
+  const canDisconnect = connection?.source === "settings" || (Boolean(error) && !managed);
   const disabled = busy || managed || !connection;
   return (
     <div className="settings-list ahp-connection-settings">
@@ -111,7 +112,7 @@ const AhpConnectionSettings = () => {
             <Integrate width={ICON_SIZE.control} height={ICON_SIZE.control} />
             Connect AHP
           </button>
-          {connection?.source === "settings" && <button type="button" className="api-keys-test-btn" disabled={busy} onClick={() => void updateConnection("DELETE")}>
+          {canDisconnect && <button type="button" className="api-keys-test-btn" disabled={busy || managed} onClick={() => void updateConnection("DELETE")}>
             <Close width={ICON_SIZE.control} height={ICON_SIZE.control} />
             Disconnect
           </button>}

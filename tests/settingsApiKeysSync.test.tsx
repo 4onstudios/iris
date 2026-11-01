@@ -347,6 +347,38 @@ describe("Settings API key sync UX", () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it("allows disconnecting an invalid saved AHP connection from the load error state", async () => {
+    const originalFetch = global.fetch;
+    let disconnected = false;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith("/ahp-connection")) return originalFetch(input, init);
+      if (init?.method === "DELETE") {
+        disconnected = true;
+        return createMockResponse({ success: true, source: "default", config: null });
+      }
+      return createMockResponse({ success: false, error: "Unable to read the saved AHP connection." }, { ok: false, status: 500 });
+    });
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<Settings isOpen onClose={jest.fn()} />);
+    });
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".settings-tab"))
+        .find((element) => element.textContent?.trim() === "AHP")!.click();
+    });
+    await flushPromises();
+    expect(container.querySelector('[role="alert"]')!.textContent).toContain("Unable to read the saved AHP connection");
+    const disconnect = Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
+      .find((element) => element.textContent?.trim() === "Disconnect");
+    expect(disconnect).toBeDefined();
+    await act(async () => { disconnect!.click(); });
+    await flushPromises();
+    expect(disconnected).toBe(true);
+    expect(container.textContent).toContain("Local ACP (default)");
+    expect(container.textContent).toContain("Disconnected. Local ACP restored.");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it("cancels OAuth polling and allows reconnecting without a stale result", async () => {
     localStorage.setItem("settings.mcpServers", JSON.stringify([{
       id: "miro", name: "Miro", command: "", url: "https://mcp.miro.com/",

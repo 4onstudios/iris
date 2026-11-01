@@ -200,4 +200,30 @@ describe("saved AHP connection", () => {
     expect(status).toHaveBeenCalledTimes(1);
     expect(response.locals.ahpConfig).toEqual(config);
   });
+
+  it("does not continue chat after the client disconnects during status lookup", async () => {
+    let finishStatus!: (value: { source: "settings"; config: typeof config }) => void;
+    const status = jest.fn(() => new Promise<{ source: "settings"; config: typeof config }>((resolve) => {
+      finishStatus = resolve;
+    }));
+    const authenticate = jest.fn();
+    const response = {
+      destroyed: false,
+      writableEnded: false,
+      locals: {},
+      status: jest.fn(),
+      json: jest.fn(),
+    } as unknown as express.Response;
+    const request = { body: { message: "run command" }, aborted: false } as express.Request;
+    const next = jest.fn();
+    const middleware = createAhpChatAuth({ status }, authenticate);
+    const pending = middleware(request, response, next);
+
+    (response as unknown as { destroyed: boolean }).destroyed = true;
+    finishStatus({ source: "settings", config });
+    await pending;
+
+    expect(authenticate).not.toHaveBeenCalled();
+    expect(next).not.toHaveBeenCalled();
+  });
 });

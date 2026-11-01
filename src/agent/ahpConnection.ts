@@ -116,6 +116,7 @@ export const createAhpChatAuth = (
   }
   try {
     const { config } = await store.status();
+    if (req.aborted || res.destroyed || res.writableEnded) return;
     res.locals.ahpConfig = config || undefined;
     if (config) {
       authenticate(req, res, next);
@@ -123,6 +124,7 @@ export const createAhpChatAuth = (
     }
     next();
   } catch (error) {
+    if (req.aborted || res.destroyed || res.writableEnded) return;
     res.status(400).json({ success: false, error: error instanceof Error ? error.message : "Unable to read the AHP connection." });
   }
 };

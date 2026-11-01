@@ -1,4 +1,4 @@
-import { agentHeaders, initDesktopConnection, resolveApiUrl } from "../../library/agentApi";
+import { agentHeaders, initDesktopConnection, refreshDesktopConnection, resolveApiUrl } from "../../library/agentApi";
 import { isTauri } from "../../library/tauri";
 import {
   checkLocalRuntimeConnectionCached,
@@ -10,6 +10,34 @@ import {
   isOpenRouterModelId,
 } from "./conversationHelpers";
 
+const AHP_STATUS_ATTEMPTS = 3;
+
+const getAhpConnectionStatus = async () => {
+  let lastError: Error | undefined;
+  for (let attempt = 0; attempt < AHP_STATUS_ATTEMPTS; attempt += 1) {
+    try {
+      if (attempt === 0) {
+        await initDesktopConnection();
+      } else {
+        await refreshDesktopConnection();
+      }
+      const response = await fetch(resolveApiUrl("/api/agent/ahp-connection"), {
+        headers: agentHeaders(),
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        throw new Error(`Failed to check the AHP connection (HTTP ${response.status}).`);
+      }
+      const status = await response.json();
+      if (!status?.success) throw new Error("Failed to check the AHP connection.");
+      return status;
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error("Failed to check the AHP connection.");
+    }
+  }
+  throw lastError || new Error("Failed to check the AHP connection.");
+};
+
 export const runModelProviderPreflight = async (
   modelId: string,
   agentManagesModel = false,
@@ -20,15 +48,7 @@ export const runModelProviderPreflight = async (
 
   if (isTauri()) {
     try {
-      await initDesktopConnection();
-      const connectionRes = await fetch(resolveApiUrl("/api/agent/ahp-connection"), {
-        headers: agentHeaders(),
-        cache: "no-store",
-      });
-      if (!connectionRes.ok) {
-        throw new Error(`Failed to check the AHP connection (HTTP ${connectionRes.status}).`);
-      }
-      const connection = await connectionRes.json();
+      const connection = await getAhpConnectionStatus();
       if (connection?.success && connection?.config) {
         return { success: true };
       }
