@@ -218,6 +218,167 @@ describe("Settings API key sync UX", () => {
     expect(localStorage.getItem("settings.agentMaxSteps")).toBeNull();
   });
 
+  it("connects AHP from Settings and disconnects back to the default flow", async () => {
+    const originalFetch = global.fetch;
+    let activeConfig: { url: string; provider?: string } | null = null;
+    const connectionFetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith("/ahp-connection")) return originalFetch(input, init);
+      if (init?.method === "PUT") activeConfig = JSON.parse(String(init.body));
+      if (init?.method === "DELETE") activeConfig = null;
+      return createMockResponse({ success: true, source: activeConfig ? "settings" : "default", config: activeConfig });
+    });
+    global.fetch = connectionFetch;
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<Settings isOpen onClose={jest.fn()} />);
+    });
+    await act(async () => {
+      const tab = Array.from(container.querySelectorAll<HTMLButtonElement>(".settings-tab"))
+        .find((element) => element.textContent?.trim() === "AHP");
+      expect(tab).toBeDefined();
+      tab!.click();
+    });
+    await flushPromises();
+    expect(container.textContent).toContain("Local ACP (default)");
+    const setInput = (id: string, value: string) => {
+      const input = container.querySelector<HTMLInputElement>(`#${id}`)!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    await act(async () => {
+      setInput("ahp-host-url", "ws://127.0.0.1:8765/ahp");
+      setInput("ahp-provider", "iris");
+    });
+    await act(async () => {
+      container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flushPromises();
+    expect(activeConfig).toEqual({ url: "ws://127.0.0.1:8765/ahp", provider: "iris" });
+    expect(container.textContent).toContain("AHP selected");
+    expect(container.textContent).toContain("Connection verified and saved.");
+    await act(async () => {
+      const disconnect = Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
+        .find((element) => element.textContent?.trim() === "Disconnect");
+      disconnect!.click();
+    });
+    await flushPromises();
+    expect(activeConfig).toBeNull();
+    expect(container.textContent).toContain("Local ACP (default)");
+    expect(container.textContent).toContain("Disconnected. Local ACP restored.");
+  });
+
+  it("shows environment-managed AHP configuration without allowing edits", async () => {
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith("/ahp-connection")) return originalFetch(input, init);
+      return createMockResponse({ success: true, source: "environment", config: { url: "wss://host.example/ahp", provider: "iris" } });
+    });
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<Settings isOpen onClose={jest.fn()} />);
+    });
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".settings-tab"))
+        .find((element) => element.textContent?.trim() === "AHP")!.click();
+    });
+    await flushPromises();
+    expect(container.textContent).toContain("Managed by environment");
+    expect(container.querySelector<HTMLInputElement>("#ahp-host-url")!.disabled).toBe(true);
+    expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+  });
+
+  it("keeps local ACP selected when connecting to AHP fails", async () => {
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith("/ahp-connection")) return originalFetch(input, init);
+      return init?.method === "PUT"
+        ? createMockResponse({ success: false, error: "Could not complete the AHP handshake." }, { ok: false, status: 400 })
+        : createMockResponse({ success: true, source: "default", config: null });
+    });
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<Settings isOpen onClose={jest.fn()} />);
+    });
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".settings-tab"))
+        .find((element) => element.textContent?.trim() === "AHP")!.click();
+    });
+    await flushPromises();
+    await act(async () => {
+      const input = container.querySelector<HTMLInputElement>("#ahp-host-url")!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "wss://unavailable.example/ahp");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flushPromises();
+    expect(container.querySelector('[role="alert"]')!.textContent).toContain("Could not complete the AHP handshake");
+    expect(container.textContent).toContain("Local ACP (default)");
+    expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(false);
+  });
+
+  it("retries loading AHP settings after a service error", async () => {
+    const originalFetch = global.fetch;
+    let attempts = 0;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith("/ahp-connection")) return originalFetch(input, init);
+      attempts++;
+      if (attempts === 1) throw new Error("Service unavailable");
+      return createMockResponse({ success: true, source: "default", config: null });
+    });
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<Settings isOpen onClose={jest.fn()} />);
+    });
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".settings-tab"))
+        .find((element) => element.textContent?.trim() === "AHP")!.click();
+    });
+    await flushPromises();
+    expect(container.querySelector('[role="alert"]')!.textContent).toBe("Service unavailable");
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
+        .find((element) => element.textContent?.trim() === "Retry")!.click();
+    });
+    await flushPromises();
+    expect(attempts).toBe(2);
+    expect(container.textContent).toContain("Local ACP (default)");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("allows disconnecting an invalid saved AHP connection from the load error state", async () => {
+    const originalFetch = global.fetch;
+    let disconnected = false;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith("/ahp-connection")) return originalFetch(input, init);
+      if (init?.method === "DELETE") {
+        disconnected = true;
+        return createMockResponse({ success: true, source: "default", config: null });
+      }
+      return createMockResponse({ success: false, error: "Unable to read the saved AHP connection." }, { ok: false, status: 500 });
+    });
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<Settings isOpen onClose={jest.fn()} />);
+    });
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".settings-tab"))
+        .find((element) => element.textContent?.trim() === "AHP")!.click();
+    });
+    await flushPromises();
+    expect(container.querySelector('[role="alert"]')!.textContent).toContain("Unable to read the saved AHP connection");
+    const disconnect = Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
+      .find((element) => element.textContent?.trim() === "Disconnect");
+    expect(disconnect).toBeDefined();
+    await act(async () => { disconnect!.click(); });
+    await flushPromises();
+    expect(disconnected).toBe(true);
+    expect(container.textContent).toContain("Local ACP (default)");
+    expect(container.textContent).toContain("Disconnected. Local ACP restored.");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it("cancels OAuth polling and allows reconnecting without a stale result", async () => {
     localStorage.setItem("settings.mcpServers", JSON.stringify([{
       id: "miro", name: "Miro", command: "", url: "https://mcp.miro.com/",

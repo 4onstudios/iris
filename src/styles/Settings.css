@@ -1,5 +1,53 @@
 /* Settings Modal Styles - VS Code inspired */
 
+.ahp-connection-form,
+.ahp-connection-field,
+.ahp-connection-status {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ahp-connection-form {
+  gap: 20px;
+}
+
+.ahp-connection-settings .api-key-input-group {
+  width: 100%;
+  min-width: 0;
+}
+
+.ahp-connection-settings .setting-text-input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.ahp-connection-actions {
+  flex-wrap: wrap;
+}
+
+.ahp-connection-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.ahp-connection-settings [role="alert"],
+.ahp-connection-settings [role="status"] {
+  overflow-wrap: anywhere;
+}
+
+.ahp-connection-feedback {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.ahp-connection-feedback.error {
+  color: var(--color-error, #e05252);
+}
+
 .settings-overlay {
   position: fixed;
   top: 0;
