@@ -4,8 +4,8 @@ jest.mock("../src/library/tauri", () => ({
 
 jest.mock("../src/library/agentApi", () => ({
   initDesktopConnection: jest.fn(),
-  agentHeaders: jest.fn(),
-  resolveApiUrl: jest.fn(),
+  agentHeaders: jest.fn(() => ({ "X-Desktop-Token": "test-token" })),
+  resolveApiUrl: jest.fn((path: string) => path),
 }));
 
 jest.mock("../src/library/localRuntime", () => ({
@@ -15,14 +15,17 @@ jest.mock("../src/library/localRuntime", () => ({
 }));
 
 import { runModelProviderPreflight } from "../src/containers/chat/providerPreflight";
-import { checkLocalRuntimeConnectionCached } from "../src/library/localRuntime";
+import { checkLocalRuntimeConnectionCached, getLocalRuntimeConfigFromStorage } from "../src/library/localRuntime";
 import { isTauri } from "../src/library/tauri";
 import { initDesktopConnection } from "../src/library/agentApi";
 
 describe("runModelProviderPreflight", () => {
   beforeEach(() => {
     (isTauri as jest.Mock).mockReturnValue(false);
+    (initDesktopConnection as jest.Mock).mockResolvedValue(undefined);
+    (getLocalRuntimeConfigFromStorage as jest.Mock).mockReturnValue({ baseUrl: "http://localhost", apiKey: "test" });
     jest.clearAllMocks();
+    (globalThis as typeof globalThis & { fetch: jest.Mock }).fetch = jest.fn();
   });
 
   it("does not check the Iris model provider when the ACP agent manages its model", async () => {
@@ -40,6 +43,56 @@ describe("runModelProviderPreflight", () => {
       success: true,
     });
     expect(initDesktopConnection).not.toHaveBeenCalled();
+    expect(checkLocalRuntimeConnectionCached).not.toHaveBeenCalled();
+  });
+
+  it("skips local runtime and credential checks when AHP is configured", async () => {
+    (isTauri as jest.Mock).mockReturnValue(true);
+    (globalThis.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, source: "settings", config: { url: "wss://host.example/ahp" } }),
+    });
+
+    await expect(runModelProviderPreflight("ollama/model")).resolves.toEqual({ success: true });
+    expect(initDesktopConnection).toHaveBeenCalled();
+    expect(globalThis.fetch).toHaveBeenCalledWith("/api/agent/ahp-connection", expect.objectContaining({
+      headers: { "X-Desktop-Token": "test-token" },
+      cache: "no-store",
+    }));
+    expect(checkLocalRuntimeConnectionCached).not.toHaveBeenCalled();
+  });
+
+  it("checks whether an environment-managed AHP connection is active", async () => {
+    (isTauri as jest.Mock).mockReturnValue(true);
+    (globalThis.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, source: "environment", config: { url: "wss://host.example/ahp" } }),
+    });
+
+    await expect(runModelProviderPreflight("openrouter/model")).resolves.toEqual({ success: true });
+    expect(checkLocalRuntimeConnectionCached).not.toHaveBeenCalled();
+  });
+
+  it("continues normal local provider checks when no AHP connection is selected", async () => {
+    (isTauri as jest.Mock).mockReturnValue(true);
+    (globalThis.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, source: "default", config: null }),
+    });
+    (checkLocalRuntimeConnectionCached as jest.Mock).mockResolvedValue({ ok: false, probeUrl: "http://localhost", message: "offline" });
+
+    await expect(runModelProviderPreflight("ollama/model")).resolves.toMatchObject({ success: false });
+    expect(checkLocalRuntimeConnectionCached).toHaveBeenCalled();
+  });
+
+  it("fails preflight when the authenticated AHP status cannot be read", async () => {
+    (isTauri as jest.Mock).mockReturnValue(true);
+    (globalThis.fetch as jest.Mock).mockResolvedValue({ ok: false, status: 403 });
+
+    await expect(runModelProviderPreflight("ollama/model")).resolves.toEqual({
+      success: false,
+      error: "Failed to check the AHP connection (HTTP 403).",
+    });
     expect(checkLocalRuntimeConnectionCached).not.toHaveBeenCalled();
   });
 });

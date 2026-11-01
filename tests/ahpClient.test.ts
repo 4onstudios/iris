@@ -134,8 +134,8 @@ describe("optional AHP chat", () => {
       { toolCallId: "tool-2", name: "runTerminalCommand", args: { command: "ls" } },
     ]);
     expect(result.toolResults).toEqual([
-      { toolCallId: "tool-2", name: "runTerminalCommand", args: { command: "ls" }, result: { success: true, pastTenseMessage: "Listed files" } },
-      { toolCallId: "tool-1", name: "runTerminalCommand", args: { command: "pwd" }, result: { success: true, pastTenseMessage: "Read working directory" } },
+      { toolCallId: "tool-2", name: "runTerminalCommand", args: { command: "ls" }, status: "completed", result: { success: true, pastTenseMessage: "Listed files" } },
+      { toolCallId: "tool-1", name: "runTerminalCommand", args: { command: "pwd" }, status: "completed", result: { success: true, pastTenseMessage: "Read working directory" } },
     ]);
     expect(events.filter((event) => event.type === "tool_result").map((event) => event.payload)).toEqual(result.toolResults);
     const state = events.reduce(applyStreamEventToState, createInitialStreamReducerState());
@@ -145,6 +145,25 @@ describe("optional AHP chat", () => {
     ]));
     expect(result.thoughtSteps).toEqual(["Check the workspace. Run pwd."]);
     expect(JSON.parse(JSON.stringify({ thoughtSteps: result.thoughtSteps })).thoughtSteps).toEqual(["Check the workspace. Run pwd."]);
+  });
+
+  it("marks failed host tools failed in streaming and completed results", async () => {
+    actions = [
+      { type: "chat/toolCallStart", toolCallId: "tool-failed", toolName: "runTerminalCommand" },
+      { type: "chat/toolCallReady", toolCallId: "tool-failed", toolInput: '{"command":"false"}', confirmed: "not-needed" },
+      { type: "chat/toolCallComplete", toolCallId: "tool-failed", result: { success: false, pastTenseMessage: "Failed to run command", error: { message: "exit code 1" } } },
+      { type: "chat/turnComplete", duration: 1 },
+    ];
+    const input = options();
+    const result = await promptAhp(config, input);
+    const resultEvent = input.onEvent.mock.calls
+      .map(([event]) => event)
+      .find((event) => event.type === "tool_result");
+    expect(resultEvent.payload.status).toBe("failed");
+    expect(result.toolResults[0].status).toBe("failed");
+    const state = applyStreamEventToState(createInitialStreamReducerState(), resultEvent);
+    expect(state.streamedToolResults[0].status).toBe("failed");
+    expect(state.streamedToolResults[0].result.success).toBe(false);
   });
 
   it.each(["pwd", "null", "42", "[]"])("keeps non-object tool inputs available: %s", async (toolInput) => {

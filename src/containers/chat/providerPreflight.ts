@@ -18,6 +18,27 @@ export const runModelProviderPreflight = async (
     return { success: true };
   }
 
+  if (isTauri()) {
+    try {
+      await initDesktopConnection();
+      const connectionRes = await fetch(resolveApiUrl("/api/agent/ahp-connection"), {
+        headers: agentHeaders(),
+        cache: "no-store",
+      });
+      if (!connectionRes.ok) {
+        throw new Error(`Failed to check the AHP connection (HTTP ${connectionRes.status}).`);
+      }
+      const connection = await connectionRes.json();
+      if (connection?.success && connection?.config) {
+        return { success: true };
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to check the AHP connection.";
+      console.warn("[chat] AHP connection preflight failed:", message);
+      return { success: false, error: message };
+    }
+  }
+
   if (isLocalModelId(modelId)) {
     const { baseUrl, apiKey } = getLocalRuntimeConfigFromStorage();
     const health = await checkLocalRuntimeConnectionCached(baseUrl, apiKey);

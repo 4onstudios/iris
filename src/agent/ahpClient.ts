@@ -194,6 +194,7 @@ export const promptAhp = async (
             toolCallId: action.toolCallId,
             name: toolCall?.name || toolNames.get(action.toolCallId) || "tool",
             args: toolCall?.args || {},
+            status: action.result.success ? "completed" : "failed",
             result: action.result,
           };
           toolResults.push(payload);
