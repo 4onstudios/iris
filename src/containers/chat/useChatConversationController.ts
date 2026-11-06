@@ -442,13 +442,9 @@ const blobUrlToDataUrl = async (blobUrl: string): Promise<string | null> => {
   }
 };
 
-const resolveAttachmentPreviewUrl = async (
+export const resolveAttachmentPreviewUrl = async (
   file: AnyRecord,
 ): Promise<string | undefined> => {
-  if (getContextFileReference(file)) {
-    return undefined;
-  }
-
   const previewSource = getContextPreviewSource(file);
   if (!previewSource) {
     return undefined;

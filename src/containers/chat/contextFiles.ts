@@ -116,11 +116,7 @@ export const isExcludedContextEntry = (
 export const getContextFileReference = (
   file: AnyRecord,
 ): AnyRecord | null => {
-  if (
-    typeof file.content === "string" &&
-    file.content.length > 0 &&
-    file.content.length <= MAX_INLINE_CONTEXT_FILE_SIZE
-  ) {
+  if (typeof file.content === "string") {
     return null;
   }
 

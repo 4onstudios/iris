@@ -296,7 +296,7 @@ export const buildEnrichedPrompt = (params: {
 
   if (Array.isArray(params.filesInContext) && params.filesInContext.length > 0) {
     const validFiles = params.filesInContext.filter(
-      (f) => f && (f.path || f.name) && typeof f.content === "string" && f.content.length > 0,
+      (f) => f && (f.path || f.name) && typeof f.content === "string",
     );
     if (validFiles.length > 0) {
       const formattedFiles = validFiles
@@ -308,7 +308,7 @@ export const buildEnrichedPrompt = (params: {
     const referencedFiles = params.filesInContext.filter(
       (file) => file && typeof file.path === "string" &&
         /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(file.path) &&
-        !(typeof file.content === "string" && file.content.length > 0),
+        typeof file.content !== "string",
     );
     if (referencedFiles.length > 0) {
       sections.push(

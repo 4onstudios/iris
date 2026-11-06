@@ -8,6 +8,7 @@ import {
   buildContextFilePayload,
   getContextFileReference,
 } from "../src/containers/chat/contextFiles";
+import { resolveAttachmentPreviewUrl } from "../src/containers/chat/useChatConversationController";
 
 describe("chat context entry helpers", () => {
   it.each(["/workspace/photo.png", "C:\\workspace\\photo.png", "\\\\server\\share\\photo.png"])(
@@ -47,6 +48,15 @@ describe("chat context entry helpers", () => {
   it("preserves existing small inline content such as unsaved editor text", () => {
     expect(getContextFileReference({
       path: "/workspace/notes.txt", content: "Unsaved notes",
+    })).toBeNull();
+  });
+
+  it("preserves explicitly supplied empty and oversized text snapshots", () => {
+    expect(getContextFileReference({
+      path: "/workspace/empty.txt", content: "",
+    })).toBeNull();
+    expect(getContextFileReference({
+      path: "/workspace/large.txt", content: "x".repeat(1024 * 1024 + 1),
     })).toBeNull();
   });
 
@@ -94,6 +104,15 @@ describe("chat context entry helpers", () => {
         path: "/workspace/chart.png",
       }),
     ).toBeNull();
+  });
+
+  it("keeps image previews for filesystem-backed attachments", async () => {
+    const imageDataUrl = "data:image/png;base64,AAAA";
+    await expect(resolveAttachmentPreviewUrl({
+      type: "image/png",
+      path: "/workspace/chart.png",
+      imageDataUrl,
+    })).resolves.toBe(imageDataUrl);
   });
 
   it("estimates image and file tokens from content, image data, or size", () => {

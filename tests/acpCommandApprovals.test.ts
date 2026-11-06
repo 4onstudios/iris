@@ -145,6 +145,22 @@ describe("buildEnrichedPrompt", () => {
     expect(prompt.match(/notes\.txt/g)).toHaveLength(1);
   });
 
+  it("keeps empty and oversized text snapshots inline instead of referencing their paths", () => {
+    const largeText = "x".repeat(1024 * 1024 + 1);
+    const prompt = buildEnrichedPrompt({
+      message: "Inspect the attached snapshots.",
+      filesInContext: [
+        { name: "empty.txt", path: "/workspace/empty.txt", content: "" },
+        { name: "large.txt", path: "/workspace/large.txt", content: largeText },
+      ],
+    });
+
+    expect(prompt).toContain("### File: /workspace/empty.txt");
+    expect(prompt).toContain("### File: /workspace/large.txt");
+    expect(prompt).toContain(largeText);
+    expect(prompt).not.toContain("## Attached File References");
+  });
+
   it("tells the agent which workspace directory to use for commands", () => {
     const prompt = buildEnrichedPrompt({
       message: "Run the Django checks.",
