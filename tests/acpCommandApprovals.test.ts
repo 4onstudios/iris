@@ -125,6 +125,26 @@ describe("ACP MCP server transports", () => {
 });
 
 describe("buildEnrichedPrompt", () => {
+  it("includes filesystem references alongside inline text without browser-only paths", () => {
+    const prompt = buildEnrichedPrompt({
+      message: "Inspect the attached files.",
+      filesInContext: [
+        { name: "photo.png", path: "/workspace/photo.png", content: null },
+        { name: "large.csv", path: "C:\\workspace\\large.csv" },
+        { name: "notes.txt", path: "/workspace/notes.txt", content: "Unsaved notes" },
+        { name: "upload.png", path: "blob:browser-only" },
+      ],
+    });
+
+    expect(prompt).toContain("## Attached File References");
+    expect(prompt).toContain(JSON.stringify("/workspace/photo.png"));
+    expect(prompt).toContain(JSON.stringify("C:\\workspace\\large.csv"));
+    expect(prompt).toContain("Use your file or image tools");
+    expect(prompt).toContain("Unsaved notes");
+    expect(prompt).not.toContain("blob:browser-only");
+    expect(prompt.match(/notes\.txt/g)).toHaveLength(1);
+  });
+
   it("tells the agent which workspace directory to use for commands", () => {
     const prompt = buildEnrichedPrompt({
       message: "Run the Django checks.",

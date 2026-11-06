@@ -4,8 +4,65 @@ import {
   getContextPreviewSource,
   stripContextPreviewFields,
 } from "../src/containers/chat/contextEntry";
+import {
+  buildContextFilePayload,
+  getContextFileReference,
+} from "../src/containers/chat/contextFiles";
 
 describe("chat context entry helpers", () => {
+  it.each(["/workspace/photo.png", "C:\\workspace\\photo.png", "\\\\server\\share\\photo.png"])(
+    "passes a filesystem path without reading or encoding the file: %s",
+    async (filePath) => {
+      const fileObject = {
+        size: 100 * 1024 * 1024,
+        type: "image/png",
+        arrayBuffer: jest.fn(),
+        text: jest.fn(),
+      };
+      await expect(buildContextFilePayload(fileObject, {
+        name: "photo.png", path: filePath, fileObject,
+      })).resolves.toEqual({
+        name: "photo.png", path: filePath,
+        size: fileObject.size, type: "image/png", content: null,
+      });
+      expect(fileObject.arrayBuffer).not.toHaveBeenCalled();
+      expect(fileObject.text).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["photo.png", "blob:preview", "data:image/png;base64,AAAA", "https://example.com/photo.png"])(
+    "does not treat a browser-only location as an agent filesystem path: %s",
+    (filePath) => {
+      expect(getContextFileReference({ path: filePath })).toBeNull();
+    },
+  );
+
+  it("still reads browser uploads that have no agent-accessible path", async () => {
+    const fileObject = { name: "notes.txt", type: "text/plain", text: jest.fn().mockResolvedValue("notes") };
+    await expect(buildContextFilePayload(fileObject, { name: "notes.txt", path: "notes.txt" }))
+      .resolves.toMatchObject({ content: "notes" });
+    expect(fileObject.text).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves existing small inline content such as unsaved editor text", () => {
+    expect(getContextFileReference({
+      path: "/workspace/notes.txt", content: "Unsaved notes",
+    })).toBeNull();
+  });
+
+  it("keeps metadata from a file object without reading large text files", async () => {
+    const fileObject = {
+      size: 2 * 1024 * 1024, type: "text/csv", text: jest.fn(),
+    };
+    await expect(buildContextFilePayload(fileObject, {
+      name: "large.csv", path: "/workspace/large.csv",
+    })).resolves.toEqual({
+      name: "large.csv", path: "/workspace/large.csv",
+      size: fileObject.size, type: "text/csv", content: null,
+    });
+    expect(fileObject.text).not.toHaveBeenCalled();
+  });
+
   it("detects folder, image, and file entries", () => {
     expect(getContextEntryKind({ type: "folder" })).toBe("folder");
     expect(getContextEntryKind({ type: "image" })).toBe("image");

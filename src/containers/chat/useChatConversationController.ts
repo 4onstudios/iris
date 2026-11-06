@@ -6,7 +6,7 @@ import { clearAllDiffs } from "../../library/diff";
 import { getWorkspaceRoot, getWorkspaceTree } from "../../library/workspaceIdentity";
 import { isTauri } from "../../library/tauri";
 import { tauriImport } from "../../library/tauriImport";
-import { buildContextFilePayload, getContextFileId } from "./contextFiles";
+import { buildContextFilePayload, getContextFileId, getContextFileReference } from "./contextFiles";
 import { getContextEntryKind, getContextPreviewSource } from "./contextEntry";
 import { runModelProviderPreflight } from "./providerPreflight";
 import { initializeConversationSetup } from "./conversationSetup";
@@ -445,6 +445,10 @@ const blobUrlToDataUrl = async (blobUrl: string): Promise<string | null> => {
 const resolveAttachmentPreviewUrl = async (
   file: AnyRecord,
 ): Promise<string | undefined> => {
+  if (getContextFileReference(file)) {
+    return undefined;
+  }
+
   const previewSource = getContextPreviewSource(file);
   if (!previewSource) {
     return undefined;
@@ -1182,6 +1186,15 @@ export const useChatConversationController = ({
               console.group(`📄 Processing: ${file.name}`);
             }
 
+            const reference = getContextFileReference(file);
+            if (reference) {
+              filesWithContent.push(reference);
+              if (isDevelopment) {
+                console.groupEnd();
+              }
+              continue;
+            }
+
             const skippedReason = getSkippedContextReason(file);
             if (skippedReason) {
               if (isDevelopment) {
@@ -1325,6 +1338,12 @@ export const useChatConversationController = ({
           }
 
           for (const file of filesInContext) {
+            const reference = getContextFileReference(file);
+            if (reference) {
+              filesWithContent.push(reference);
+              continue;
+            }
+
             const skippedReason = getSkippedContextReason(file);
             if (skippedReason) {
               filesWithContent.push({
