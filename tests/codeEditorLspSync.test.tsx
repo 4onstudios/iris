@@ -7,6 +7,7 @@ import ReactDOM from "react-dom";
 import { act } from "react-dom/test-utils";
 
 const changeListeners: Array<() => void> = [];
+let cursorPositionListener: ((event: { position: { lineNumber: number; column: number } }) => void) | null = null;
 let modelValue = "const value = 1;";
 const registeredActions: Array<{ id: string; run?: (editor: any) => Promise<void> | void }> = [];
 const registeredDefinitionProviders: Array<{ language: string; provider: any }> = [];
@@ -42,7 +43,10 @@ const mockEditor = {
     modelValue = edits?.[0]?.text ?? modelValue;
     return true;
   }),
-  onDidChangeCursorPosition: jest.fn(() => ({ dispose: jest.fn() })),
+  onDidChangeCursorPosition: jest.fn((listener: typeof cursorPositionListener) => {
+    cursorPositionListener = listener;
+    return { dispose: jest.fn() };
+  }),
   onDidFocusEditorText: jest.fn(() => ({ dispose: jest.fn() })),
   onMouseDown: jest.fn(() => ({ dispose: jest.fn() })),
   onDidChangeCursorSelection: jest.fn(() => ({ dispose: jest.fn() })),
@@ -231,6 +235,7 @@ describe("CodeEditor LSP sync", () => {
   beforeEach(() => {
     jest.useFakeTimers();
     changeListeners.length = 0;
+    cursorPositionListener = null;
     registeredActions.length = 0;
     registeredDefinitionProviders.length = 0;
     registeredDeclarationProviders.length = 0;
@@ -338,6 +343,27 @@ describe("CodeEditor LSP sync", () => {
       "/api/agent/lsp/diagnostics",
       expect.objectContaining({ method: "POST" }),
     );
+  });
+
+  it("defers active-line decorations after a cursor click", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        <CodeEditor
+          {...baseProps}
+          currentFile={{ path: "src/example.ts", name: "example.ts" }}
+        />,
+        container,
+      );
+    });
+
+    expect(cursorPositionListener).not.toBeNull();
+    const decorationCallsBeforeClick = mockEditor.deltaDecorations.mock.calls.length;
+
+    act(() => {
+      cursorPositionListener?.({ position: { lineNumber: 1, column: 2 } });
+    });
+
+    expect(mockEditor.deltaDecorations).toHaveBeenCalledTimes(decorationCallsBeforeClick);
   });
 
   it("defers inline blame decoration clearing until after model content dispatch", async () => {

@@ -2930,7 +2930,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
     editor.onDidChangeCursorPosition((event) => {
       setCursorPosition({ line: event.position.lineNumber, col: event.position.column });
-      updateActiveLineIndicator(event.position.lineNumber);
+      scheduleActiveLineIndicator(event.position.lineNumber);
       scheduleInlineBlame(event.position.lineNumber);
     });
 
