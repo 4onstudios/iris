@@ -60,6 +60,16 @@ describe("chat context entry helpers", () => {
     })).toBeNull();
   });
 
+  it("keeps explicit snapshots in payloads without reading the saved file", async () => {
+    for (const content of ["", "x".repeat(1024 * 1024 + 1)]) {
+      const fileObject = { type: "text/plain", text: jest.fn() };
+      await expect(buildContextFilePayload(fileObject, {
+        path: "/workspace/notes.txt", content,
+      })).resolves.toMatchObject({ content });
+      expect(fileObject.text).not.toHaveBeenCalled();
+    }
+  });
+
   it("keeps metadata from a file object without reading large text files", async () => {
     const fileObject = {
       size: 2 * 1024 * 1024, type: "text/csv", text: jest.fn(),
@@ -113,6 +123,32 @@ describe("chat context entry helpers", () => {
       path: "/workspace/chart.png",
       imageDataUrl,
     })).resolves.toBe(imageDataUrl);
+  });
+
+  it("skips blob and oversized preview conversion for filesystem references", async () => {
+    const imageSpy = jest.spyOn(window, "Image");
+    const fetchSpy = jest.spyOn(global, "fetch");
+    try {
+      for (const previewUrl of ["blob:preview", `data:image/png;base64,${"A".repeat(180_000)}`]) {
+        await expect(resolveAttachmentPreviewUrl({
+          path: "/workspace/chart.png", type: "image/png", previewUrl,
+        })).resolves.toBeUndefined();
+      }
+      expect(imageSpy).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      imageSpy.mockRestore();
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("retains a small thumbnail even when the original image data is oversized", async () => {
+    const previewUrl = "data:image/png;base64,AAAA";
+    await expect(resolveAttachmentPreviewUrl({
+      path: "/workspace/chart.png", type: "image/png",
+      imageDataUrl: `data:image/png;base64,${"A".repeat(180_000)}`,
+      previewUrl,
+    })).resolves.toBe(previewUrl);
   });
 
   it("estimates image and file tokens from content, image data, or size", () => {

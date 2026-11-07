@@ -445,6 +445,14 @@ const blobUrlToDataUrl = async (blobUrl: string): Promise<string | null> => {
 export const resolveAttachmentPreviewUrl = async (
   file: AnyRecord,
 ): Promise<string | undefined> => {
+  if (getContextFileReference(file)) {
+    return [file.imageDataUrl, file.previewUrl, file.imageUrl].find(
+      (source): source is string => typeof source === "string" &&
+        source.startsWith("data:image/") &&
+        source.length <= MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH,
+    );
+  }
+
   const previewSource = getContextPreviewSource(file);
   if (!previewSource) {
     return undefined;
@@ -542,7 +550,7 @@ export const executeCommandConfirmation = async ({
 
     if (!terminalRef.current?.isTerminalReady()) {
       const terminalReady = await raceWithAbort(
-        waitForCondition(() => terminalRef.current?.isTerminalReady(), TERMINAL_READY_TIMEOUT),
+        waitForCondition(() => terminalRef.current?.isTerminalReady() ?? false, TERMINAL_READY_TIMEOUT),
         abortSignal,
       );
 

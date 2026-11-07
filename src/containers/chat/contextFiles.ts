@@ -152,11 +152,11 @@ export const buildContextFilePayload = async (
     path: baseFile.path,
     size: fileObject?.size ?? baseFile.size,
     type: fileObject?.type || baseFile.type,
-    content: null,
+    content: typeof baseFile.content === "string" ? baseFile.content : null,
     skippedReason: undefined,
   };
 
-  if (!fileObject) {
+  if (typeof baseFile.content === "string" || !fileObject) {
     return contextFile;
   }
 
