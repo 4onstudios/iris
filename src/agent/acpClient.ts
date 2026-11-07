@@ -278,7 +278,13 @@ export const buildEnrichedPrompt = (params: {
   message: string;
   workspaceRoot?: string | null;
   conversationHistory?: Array<{ role?: string; content?: string }>;
-  filesInContext?: Array<{ path?: string; name?: string; content?: string }>;
+  filesInContext?: Array<{
+    path?: string;
+    name?: string;
+    content?: string | null;
+    compressedByKnowledgeGraph?: boolean;
+    compressedToPreserveContextBudget?: boolean;
+  }>;
   contextSummary?: Array<{ id?: string; preview?: string; content?: string }>;
   terminalContext?: string | Record<string, unknown> | null;
   workspaceStructure?: string | null;
@@ -296,13 +302,29 @@ export const buildEnrichedPrompt = (params: {
 
   if (Array.isArray(params.filesInContext) && params.filesInContext.length > 0) {
     const validFiles = params.filesInContext.filter(
-      (f) => f && (f.path || f.name) && typeof f.content === "string" && f.content.length > 0,
+      (f) => f && (f.path || f.name) && typeof f.content === "string",
     );
     if (validFiles.length > 0) {
       const formattedFiles = validFiles
         .map((f) => `### File: ${f.path || f.name}\n\`\`\`\n${f.content}\n\`\`\``)
         .join("\n\n");
       sections.push(`## Attached Files in Context\n${formattedFiles}`);
+    }
+
+    const referencedFiles = params.filesInContext.filter(
+      (file) => file && typeof file.path === "string" &&
+        /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(file.path) &&
+        typeof file.content !== "string" &&
+        !file.compressedByKnowledgeGraph &&
+        !file.compressedToPreserveContextBudget,
+    );
+    if (referencedFiles.length > 0) {
+      sections.push(
+        "## Attached File References\n" +
+        "These files were attached by path, not loaded into the chat. " +
+        "Use your file or image tools to inspect them as needed; their contents are not included below.\n" +
+        referencedFiles.map((file) => `- ${JSON.stringify(file.path)}`).join("\n"),
+      );
     }
   }
 

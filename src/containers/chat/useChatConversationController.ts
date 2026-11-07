@@ -6,7 +6,7 @@ import { clearAllDiffs } from "../../library/diff";
 import { getWorkspaceRoot, getWorkspaceTree } from "../../library/workspaceIdentity";
 import { isTauri } from "../../library/tauri";
 import { tauriImport } from "../../library/tauriImport";
-import { buildContextFilePayload, getContextFileId } from "./contextFiles";
+import { buildContextFilePayload, getContextFileId, getContextFileReference } from "./contextFiles";
 import { getContextEntryKind, getContextPreviewSource } from "./contextEntry";
 import { runModelProviderPreflight } from "./providerPreflight";
 import { initializeConversationSetup } from "./conversationSetup";
@@ -442,9 +442,17 @@ const blobUrlToDataUrl = async (blobUrl: string): Promise<string | null> => {
   }
 };
 
-const resolveAttachmentPreviewUrl = async (
+export const resolveAttachmentPreviewUrl = async (
   file: AnyRecord,
 ): Promise<string | undefined> => {
+  if (getContextFileReference(file)) {
+    return [file.imageDataUrl, file.previewUrl, file.imageUrl].find(
+      (source): source is string => typeof source === "string" &&
+        source.startsWith("data:image/") &&
+        source.length <= MAX_PERSISTED_ATTACHMENT_PREVIEW_LENGTH,
+    );
+  }
+
   const previewSource = getContextPreviewSource(file);
   if (!previewSource) {
     return undefined;
@@ -542,7 +550,7 @@ export const executeCommandConfirmation = async ({
 
     if (!terminalRef.current?.isTerminalReady()) {
       const terminalReady = await raceWithAbort(
-        waitForCondition(() => terminalRef.current?.isTerminalReady(), TERMINAL_READY_TIMEOUT),
+        waitForCondition(() => terminalRef.current?.isTerminalReady() ?? false, TERMINAL_READY_TIMEOUT),
         abortSignal,
       );
 
@@ -1182,6 +1190,15 @@ export const useChatConversationController = ({
               console.group(`📄 Processing: ${file.name}`);
             }
 
+            const reference = getContextFileReference(file);
+            if (reference) {
+              filesWithContent.push(reference);
+              if (isDevelopment) {
+                console.groupEnd();
+              }
+              continue;
+            }
+
             const skippedReason = getSkippedContextReason(file);
             if (skippedReason) {
               if (isDevelopment) {
@@ -1325,6 +1342,12 @@ export const useChatConversationController = ({
           }
 
           for (const file of filesInContext) {
+            const reference = getContextFileReference(file);
+            if (reference) {
+              filesWithContent.push(reference);
+              continue;
+            }
+
             const skippedReason = getSkippedContextReason(file);
             if (skippedReason) {
               filesWithContent.push({

@@ -125,6 +125,60 @@ describe("ACP MCP server transports", () => {
 });
 
 describe("buildEnrichedPrompt", () => {
+  it("includes filesystem references alongside inline text without browser-only paths", () => {
+    const prompt = buildEnrichedPrompt({
+      message: "Inspect the attached files.",
+      filesInContext: [
+        { name: "photo.png", path: "/workspace/photo.png", content: null },
+        { name: "large.csv", path: "C:\\workspace\\large.csv" },
+        { name: "notes.txt", path: "/workspace/notes.txt", content: "Unsaved notes" },
+        { name: "upload.png", path: "blob:browser-only" },
+      ],
+    });
+
+    expect(prompt).toContain("## Attached File References");
+    expect(prompt).toContain(JSON.stringify("/workspace/photo.png"));
+    expect(prompt).toContain(JSON.stringify("C:\\workspace\\large.csv"));
+    expect(prompt).toContain("Use your file or image tools");
+    expect(prompt).toContain("Unsaved notes");
+    expect(prompt).not.toContain("blob:browser-only");
+    expect(prompt.match(/notes\.txt/g)).toHaveLength(1);
+  });
+
+  it("keeps empty and oversized text snapshots inline instead of referencing their paths", () => {
+    const largeText = "x".repeat(1024 * 1024 + 1);
+    const prompt = buildEnrichedPrompt({
+      message: "Inspect the attached snapshots.",
+      filesInContext: [
+        { name: "empty.txt", path: "/workspace/empty.txt", content: "" },
+        { name: "large.txt", path: "/workspace/large.txt", content: largeText },
+      ],
+    });
+
+    expect(prompt).toContain("### File: /workspace/empty.txt");
+    expect(prompt).toContain("### File: /workspace/large.txt");
+    expect(prompt).toContain(largeText);
+    expect(prompt).not.toContain("## Attached File References");
+  });
+
+  it.each(["compressedByKnowledgeGraph", "compressedToPreserveContextBudget"] as const)(
+    "does not classify %s snapshots as filesystem references",
+    (compressionFlag) => {
+      const prompt = buildEnrichedPrompt({
+        message: "Inspect the attached snapshots.",
+        filesInContext: [
+          { path: "/workspace/unsaved.txt", content: null, [compressionFlag]: true },
+          { path: "/workspace/photo.png", content: null },
+        ],
+        contextSummary: [{ id: "snapshot", preview: "Summary of unsaved text" }],
+      });
+
+      expect(prompt).not.toContain("/workspace/unsaved.txt");
+      expect(prompt).toContain(JSON.stringify("/workspace/photo.png"));
+      expect(prompt).toContain("Summary of unsaved text");
+    },
+  );
+
   it("tells the agent which workspace directory to use for commands", () => {
     const prompt = buildEnrichedPrompt({
       message: "Run the Django checks.",
@@ -1666,7 +1720,7 @@ describe("AcpClient command approval permissions", () => {
             result: { success: false, error: "ACP file change is outside the workspace" },
           }),
         ]);
-        expect(result.toolCalls[0]).toMatchObject({ args: {} });
+        expect(result.toolCalls?.[0]).toMatchObject({ args: {} });
         expect(readSpy).not.toHaveBeenCalledWith(outside, "utf8");
         expect(JSON.stringify(events)).not.toContain("private contents");
         expect(JSON.stringify(events)).not.toContain(outside);

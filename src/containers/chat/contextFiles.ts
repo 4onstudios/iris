@@ -113,20 +113,50 @@ export const isExcludedContextEntry = (
   return CONTEXT_EXCLUSION_MATCHERS.some((matcher) => matcher(file));
 };
 
+export const getContextFileReference = (
+  file: AnyRecord,
+): AnyRecord | null => {
+  if (typeof file.content === "string") {
+    return null;
+  }
+
+  const filePath = typeof file.path === "string" ? file.path : "";
+  if (
+    !filePath.startsWith("/") &&
+    !/^[A-Za-z]:[\\/]/.test(filePath) &&
+    !filePath.startsWith("\\\\")
+  ) {
+    return null;
+  }
+
+  return {
+    name: file.name,
+    path: filePath,
+    size: file.size ?? file.fileObject?.size,
+    type: file.type || file.fileObject?.type,
+    content: null,
+  };
+};
+
 export const buildContextFilePayload = async (
   fileObject: AnyRecord | null | undefined,
   baseFile: AnyRecord,
 ): Promise<AnyRecord> => {
+  const reference = getContextFileReference({ ...baseFile, fileObject });
+  if (reference) {
+    return reference;
+  }
+
   const contextFile = {
     name: baseFile.name,
     path: baseFile.path,
     size: fileObject?.size ?? baseFile.size,
     type: fileObject?.type || baseFile.type,
-    content: null,
+    content: typeof baseFile.content === "string" ? baseFile.content : null,
     skippedReason: undefined,
   };
 
-  if (!fileObject) {
+  if (typeof baseFile.content === "string" || !fileObject) {
     return contextFile;
   }
 

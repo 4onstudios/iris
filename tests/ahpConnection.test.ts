@@ -134,7 +134,9 @@ describe("saved AHP connection", () => {
     const app = express();
     app.use(express.json());
     let activeConfig: typeof config | null = config;
-    const status = jest.fn(async () => ({ source: activeConfig ? "settings" as const : "default" as const, config: activeConfig }));
+    const status = jest.fn(async () => activeConfig
+      ? { source: "settings" as const, config: activeConfig }
+      : { source: "default" as const, config: null });
     const dispatch = jest.fn();
     const authenticate = jest.fn((req: express.Request, res: express.Response, next: express.NextFunction) => {
       if (req.headers["x-desktop-token"] !== "test-token") {
