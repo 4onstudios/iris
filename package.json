@@ -25,7 +25,7 @@
     "cli-spinners": "^3.4.0",
     "diff": "^9.0.0",
     "express": "^5.3.0",
-    "glob": "^13.0.0",
+    "glob": "^14.0.2",
     "isomorphic-git": "^1.44.4",
     "katex": "^0.19.1",
     "material-icon-theme": "^5.39.0",
