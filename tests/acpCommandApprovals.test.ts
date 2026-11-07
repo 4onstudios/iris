@@ -1702,7 +1702,7 @@ describe("AcpClient command approval permissions", () => {
             result: { success: false, error: "ACP file change is outside the workspace" },
           }),
         ]);
-        expect(result.toolCalls[0]).toMatchObject({ args: {} });
+        expect(result.toolCalls?.[0]).toMatchObject({ args: {} });
         expect(readSpy).not.toHaveBeenCalledWith(outside, "utf8");
         expect(JSON.stringify(events)).not.toContain("private contents");
         expect(JSON.stringify(events)).not.toContain(outside);
