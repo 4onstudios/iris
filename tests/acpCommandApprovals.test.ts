@@ -161,6 +161,24 @@ describe("buildEnrichedPrompt", () => {
     expect(prompt).not.toContain("## Attached File References");
   });
 
+  it.each(["compressedByKnowledgeGraph", "compressedToPreserveContextBudget"] as const)(
+    "does not classify %s snapshots as filesystem references",
+    (compressionFlag) => {
+      const prompt = buildEnrichedPrompt({
+        message: "Inspect the attached snapshots.",
+        filesInContext: [
+          { path: "/workspace/unsaved.txt", content: null, [compressionFlag]: true },
+          { path: "/workspace/photo.png", content: null },
+        ],
+        contextSummary: [{ id: "snapshot", preview: "Summary of unsaved text" }],
+      });
+
+      expect(prompt).not.toContain("/workspace/unsaved.txt");
+      expect(prompt).toContain(JSON.stringify("/workspace/photo.png"));
+      expect(prompt).toContain("Summary of unsaved text");
+    },
+  );
+
   it("tells the agent which workspace directory to use for commands", () => {
     const prompt = buildEnrichedPrompt({
       message: "Run the Django checks.",

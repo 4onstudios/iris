@@ -346,10 +346,12 @@ describe("CodeEditor LSP sync", () => {
   });
 
   it("defers active-line decorations after a cursor click", async () => {
+    modelValue = "const value = 1;\nconst other = 2;";
     await act(async () => {
       ReactDOM.render(
         <CodeEditor
           {...baseProps}
+          code={modelValue.split("\n")}
           currentFile={{ path: "src/example.ts", name: "example.ts" }}
         />,
         container,
@@ -360,10 +362,24 @@ describe("CodeEditor LSP sync", () => {
     const decorationCallsBeforeClick = mockEditor.deltaDecorations.mock.calls.length;
 
     act(() => {
-      cursorPositionListener?.({ position: { lineNumber: 1, column: 2 } });
+      cursorPositionListener?.({ position: { lineNumber: 2, column: 2 } });
     });
 
     expect(mockEditor.deltaDecorations).toHaveBeenCalledTimes(decorationCallsBeforeClick);
+
+    act(() => {
+      jest.advanceTimersByTime(16);
+    });
+
+    expect(mockEditor.deltaDecorations.mock.calls.slice(decorationCallsBeforeClick)).toContainEqual([
+      expect.any(Array),
+      [expect.objectContaining({
+        range: expect.objectContaining({ startLineNumber: 2, endLineNumber: 2 }),
+        options: expect.objectContaining({
+          overviewRuler: expect.objectContaining({ position: mockMonaco.editor.OverviewRulerLane.Full }),
+        }),
+      })],
+    ]);
   });
 
   it("defers inline blame decoration clearing until after model content dispatch", async () => {

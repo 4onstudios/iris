@@ -278,7 +278,13 @@ export const buildEnrichedPrompt = (params: {
   message: string;
   workspaceRoot?: string | null;
   conversationHistory?: Array<{ role?: string; content?: string }>;
-  filesInContext?: Array<{ path?: string; name?: string; content?: string | null }>;
+  filesInContext?: Array<{
+    path?: string;
+    name?: string;
+    content?: string | null;
+    compressedByKnowledgeGraph?: boolean;
+    compressedToPreserveContextBudget?: boolean;
+  }>;
   contextSummary?: Array<{ id?: string; preview?: string; content?: string }>;
   terminalContext?: string | Record<string, unknown> | null;
   workspaceStructure?: string | null;
@@ -308,7 +314,9 @@ export const buildEnrichedPrompt = (params: {
     const referencedFiles = params.filesInContext.filter(
       (file) => file && typeof file.path === "string" &&
         /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(file.path) &&
-        typeof file.content !== "string",
+        typeof file.content !== "string" &&
+        !file.compressedByKnowledgeGraph &&
+        !file.compressedToPreserveContextBudget,
     );
     if (referencedFiles.length > 0) {
       sections.push(
